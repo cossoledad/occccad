@@ -22,7 +22,10 @@ void append_u32(std::vector<uint8_t>& output, const uint32_t value) {
 void append_float(std::vector<uint8_t>& output, const float value) {
     static_assert(sizeof(float) == sizeof(uint32_t));
     uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
+    // A reused face packet and a cold mesh can have opposite signs on an
+    // exact zero normal or coordinate. Encode the same display value.
+    if (value != 0.0f)
+        std::memcpy(&bits, &value, sizeof(bits));
     append_u32(output, bits);
 }
 
@@ -106,6 +109,9 @@ std::vector<uint8_t> make_glb(const TessellationResult& mesh, const std::string&
                 append_float(binary, static_cast<float>(values[i]));
             }
         });
+        for (auto* bound : {&lo, &hi})
+            for (auto& value : *bound)
+                if (value == 0.0) value = 0.0;
         std::ostringstream bounds;
         bounds.precision(std::numeric_limits<double>::max_digits10);
         bounds << ",\"min\":[" << lo[0] << ',' << lo[1] << ',' << lo[2] << "],\"max\":[" << hi[0]
