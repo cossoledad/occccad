@@ -35,6 +35,10 @@ try {
   assert.equal(booleanDefinitionReady("target","REMOVE",[{bodyId:"future-body",featureId:"future"}],stages),false);
   assert.equal(booleanDefinitionReady("target","INTERSECT",tools,stages),true);
   assert.deepEqual(booleanInputStages(features,"missing"),[]);
+  for (const evaluationStatus of ["FAILED","BLOCKED","SUPPRESSED"]) {
+    const failed={id:"unavailable",type:"SECTION_SOLID",bodyId:"tool",evaluationStatus};
+    assert.deepEqual(booleanInputStages([failed]),[],"an unavailable material stage cannot drive an exact Boolean preview");
+  }
   assert.deepEqual(solidParameterEdit("length","12.3456789","12.3456789","mm"),{},"untouched UI must not rewrite exact Quantity");
   assert.deepEqual(solidParameterEdit("length","Width / 2","Width / 2","mm"),{},"untouched expression remains a source");
   assert.equal(solidParameterEdit("length2","2 cm","1","mm").value,20);

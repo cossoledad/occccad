@@ -470,4 +470,80 @@ TEST(FilletBoundary, RejectsNonTangentConsumedCornerPatches) {
         }
     }
 }
+
+TEST(FilletBoundary, HousingLidRimAndUprightMatchJointRollingBall) {
+    const double w = 64, d = 37, h = 16;
+    for (const double radius : {0.6, 1.0, 2.5}) {
+        gp_Trsf pose;
+        pose.SetRotation(gp_Ax1(gp::Origin(), gp_Dir(1, 2, 3)), .47);
+        pose.SetTranslationPart(gp_Vec(42, -7, 13));
+        const auto stock =
+            BRepPrimAPI_MakeBox(gp_Ax2(gp::Origin(), gp::DZ()).Transformed(pose), w, d, h).Shape();
+        BRepFilletAPI_MakeFillet rim(stock), all(stock);
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(stock, TopAbs_EDGE, edges);
+        TopoDS_Edge upright;
+        std::vector<TopoDS_Edge> lid;
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            const auto edge = TopoDS::Edge(edges(i));
+            BRepAdaptor_Curve c(edge);
+            const auto p = c.Value(c.FirstParameter()).Transformed(pose.Inverted());
+            const auto q = c.Value(c.LastParameter()).Transformed(pose.Inverted());
+            if (std::abs(p.Z() - h) < 1e-7 && std::abs(q.Z() - h) < 1e-7) {
+                lid.push_back(edge);
+                rim.Add(radius, edge);
+                all.Add(radius, edge);
+            }
+            if (std::hypot(p.X(), p.Y()) < 1e-7 && std::hypot(q.X(), q.Y()) < 1e-7)
+                upright = edge;
+        }
+        ASSERT_EQ(lid.size(), 4u);
+        ASSERT_FALSE(upright.IsNull());
+        all.Add(radius, upright);
+        all.Build();
+        rim.Build();
+        ASSERT_TRUE(all.IsDone());
+        ASSERT_TRUE(rim.IsDone());
+        ASSERT_EQ(rim.Modified(upright).Extent(), 1);
+        const auto pick = rim.Modified(upright).First();
+        const auto result = detail::rebuild_fillet_boundary(rim.Shape(), {pick}, radius);
+        ASSERT_TRUE(result.IsDone());
+        EXPECT_TRUE(BRepCheck_Analyzer(result.Shape()).IsValid());
+        // Compare the occupied material in both directions, including the
+        // spherical corner that merely intersecting two cylinders would miss.
+        for (bool reverse : {false, true}) {
+            BRepAlgoAPI_Cut diff(reverse ? result.Shape() : all.Shape(),
+                                 reverse ? all.Shape() : result.Shape());
+            ASSERT_TRUE(diff.IsDone());
+            GProp_GProps mass;
+            BRepGProp::VolumeProperties(diff.Shape(), mass);
+            EXPECT_NEAR(mass.Mass(), 0, 1e-6);
+        }
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(result.Shape(), TopAbs_FACE, faces);
+        int sphereCount = 0;
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            BRepAdaptor_Surface s(TopoDS::Face(faces(i)));
+            if (s.GetType() == GeomAbs_Sphere) {
+                ++sphereCount;
+                EXPECT_NEAR(s.Sphere().Radius(), radius, 1e-7);
+            }
+        }
+        EXPECT_EQ(sphereCount, 1);
+        for (const auto& edge : lid) {
+            for (const auto& old : rim.Generated(edge)) {
+                if (old.ShapeType() != TopAbs_FACE)
+                    continue;
+                bool retained = faces.Contains(old);
+                for (const auto& continuation : result.history->Modified(old))
+                    retained |= faces.Contains(continuation);
+                EXPECT_TRUE(retained) << "earlier rim face lost its history";
+            }
+        }
+        bool generated = false;
+        for (const auto& image : result.history->Generated(pick))
+            generated |= faces.Contains(image);
+        EXPECT_TRUE(generated) << "new round lost its generating edge";
+    }
+}
 }  // namespace occccad::kernel

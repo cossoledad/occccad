@@ -169,10 +169,18 @@ func setGeometryTolerancePolicy(d *GeometricFeatureDefinition) error {
 	return nil
 }
 
-func isGeometryBodyFeature(kind string) bool {
-	return kind == "CYLINDRICAL_WRAP" || kind == "THICKEN" || kind == "SECTION_SOLID" || kind == "CLOSE_SURFACE" || kind == "MOVE_PLANAR_FACE" || kind == "RESIZE_BORE"
-}
+func isGeometryBodyFeature(kind string) bool { return slices.Contains(geometryBodyKinds, kind) }
 
+func EditableGeometryKinds() []string {
+	result := make([]string, 0, len(geometryKinds))
+	for kind := range geometryKinds {
+		if kind != "IMPORTED" {
+			result = append(result, kind)
+		}
+	}
+	slices.Sort(result)
+	return result
+}
 func geometryResultReference(f Feature) *modelcore.GeometryResultReference {
 	if f.Result == nil {
 		return nil

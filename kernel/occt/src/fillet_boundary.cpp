@@ -2,6 +2,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Check.hxx>
+#include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -25,6 +26,7 @@
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
+#include <Message_ProgressScope.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopExp.hxx>
@@ -78,12 +80,20 @@ struct Stage {
                   << '\n';
     }
 };
-bool material_difference(const TopoDS_Shape& left,const TopoDS_Shape& right) {
+bool material_difference(const TopoDS_Shape& left, const TopoDS_Shape& right,
+                         const Message_ProgressRange& progress = {}) {
     BRepAlgoAPI_Cut difference;
-    TopTools_ListOfShape arguments,tools;arguments.Append(left);tools.Append(right);
-    difference.SetArguments(arguments);difference.SetTools(tools);difference.SetNonDestructive(Standard_True);
-    difference.Build();
-    if(!difference.IsDone()||difference.HasErrors())throw std::runtime_error("FILLET_BOUNDARY_MATERIAL_CHECK_FAILED");
+    TopTools_ListOfShape arguments, tools;
+    arguments.Append(left);
+    tools.Append(right);
+    difference.SetArguments(arguments);
+    difference.SetTools(tools);
+    difference.SetNonDestructive(Standard_True);
+    difference.Build(progress);
+    if (progress.UserBreak())
+        throw std::runtime_error("EVALUATION_CANCELLED");
+    if (!difference.IsDone() || difference.HasErrors())
+        throw std::runtime_error("FILLET_BOUNDARY_MATERIAL_CHECK_FAILED");
     return has_solid_material(difference.Shape());
 }
 
@@ -199,7 +209,8 @@ void check_tolerance(const TopoDS_Shape& input, FilletBoundaryResult& result,
 template <class Op>
 TopoDS_Shape boolean_shape(const TopoDS_Shape& a, const TopoDS_Shape& b,
                            Handle(BRepTools_History) & history, const char* stage,
-                           GeneratedFaces* generated = nullptr) {
+                           GeneratedFaces* generated = nullptr,
+                           const Message_ProgressRange& progress = {}) {
     Stage timing{stage};
     Op op;
     TopTools_ListOfShape objects, tools;
@@ -208,7 +219,9 @@ TopoDS_Shape boolean_shape(const TopoDS_Shape& a, const TopoDS_Shape& b,
     op.SetArguments(objects);
     op.SetTools(tools);
     op.SetNonDestructive(Standard_True);
-    op.Build();
+    op.Build(progress);
+    if (progress.UserBreak())
+        throw std::runtime_error("EVALUATION_CANCELLED");
     if (!op.IsDone() || op.HasErrors())
         throw std::runtime_error(std::string("FILLET_BOUNDARY_") + stage + "_INTERSECTION_FAILED");
     TopTools_ListOfShape args;
@@ -252,8 +265,8 @@ std::vector<TopoDS_Shape> descendants(const TopoDS_Shape& face,
             result.push_back(it.Value());
     return result;
 }
-TopoDS_Shape common_edge(const std::vector<TopoDS_Shape>& first,
-                         const std::vector<TopoDS_Shape>& second) {
+TopoDS_Shape unique_common_edge(const std::vector<TopoDS_Shape>& first,
+                                const std::vector<TopoDS_Shape>& second) {
     TopTools_IndexedMapOfShape found;
     for (const auto& a : first)
         for (const auto& b : second) {
@@ -263,9 +276,14 @@ TopoDS_Shape common_edge(const std::vector<TopoDS_Shape>& first,
                 if (edges.Contains(e.Current()))
                     found.Add(e.Current());
         }
-    if (found.Extent() != 1)
+    return found.Extent() == 1 ? found(1) : TopoDS_Shape{};
+}
+TopoDS_Shape common_edge(const std::vector<TopoDS_Shape>& first,
+                         const std::vector<TopoDS_Shape>& second) {
+    auto edge = unique_common_edge(first, second);
+    if (edge.IsNull())
         throw std::runtime_error("FILLET_BOUNDARY_SUPPORT_INTERSECTION_AMBIGUOUS");
-    return found(1);
+    return edge;
 }
 void check_corner_tangency(const TopoDS_Shape& shape) {
     Stage timing{"corner_tangency"};
@@ -309,6 +327,149 @@ void check_corner_tangency(const TopoDS_Shape& shape) {
         }
     }
 }
+// At equal rolling radii the bounded spine may end exactly on an existing
+// blend axis. Reconstruct the sharp supports, then solve the connected junction
+// as one contour network. Only tangent convex cylinders qualify for removal.
+FilletBoundaryResult round_existing_junction(const TopoDS_Shape& input,
+                                             const std::vector<TopoDS_Shape>& selected,
+                                             double radius, const Message_ProgressRange& progress) {
+    Message_ProgressScope steps(progress, "Fillet junction", 7);
+    TopTools_IndexedDataMapOfShapeListOfShape edge_faces, vertex_faces;
+    TopExp::MapShapesAndAncestors(input, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+    TopExp::MapShapesAndAncestors(input, TopAbs_VERTEX, TopAbs_FACE, vertex_faces);
+    using Pair = std::pair<TopoDS_Shape, TopoDS_Shape>;
+    std::vector<Pair> requested, prior;
+    TopTools_IndexedMapOfShape candidates, blends;
+    for (const auto& edge : selected) {
+        if (edge.ShapeType() != TopAbs_EDGE ||
+            BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() != GeomAbs_Line)
+            return {};
+        const auto& pair = edge_faces.FindFromKey(edge);
+        if (pair.Extent() != 2)
+            return {};
+        for (const auto& face : pair)
+            if (BRepAdaptor_Surface(TopoDS::Face(face)).GetType() != GeomAbs_Plane)
+                return {};
+        requested.emplace_back(pair.First(), pair.Last());
+        for (TopExp_Explorer v(edge, TopAbs_VERTEX); v.More(); v.Next())
+            for (const auto& f : vertex_faces.FindFromKey(v.Current()))
+                candidates.Add(f);
+    }
+    for (int i = 1; i <= candidates.Extent(); ++i) {
+        const auto f = TopoDS::Face(candidates(i));
+        BRepAdaptor_Surface surface(f);
+        if (surface.GetType() != GeomAbs_Cylinder || !convex_cylinder(f))
+            continue;
+        const auto cylinder = surface.Cylinder();
+        if (std::abs(cylinder.Radius() - radius) > Precision::Confusion())
+            continue;
+        TopTools_IndexedMapOfShape supports, neighbours;
+        for (TopExp_Explorer e(f, TopAbs_EDGE); e.More(); e.Next()) {
+            for (const auto& side : edge_faces.FindFromKey(e.Current())) {
+                if (side.IsSame(f))
+                    continue;
+                const auto adjacent = BRepAdaptor_Surface(TopoDS::Face(side));
+                if (adjacent.GetType() == GeomAbs_Cylinder)
+                    neighbours.Add(side);
+                if (adjacent.GetType() != GeomAbs_Plane)
+                    continue;
+                const auto plane = adjacent.Plane();
+                if (plane.Axis().Direction().IsNormal(cylinder.Axis().Direction(),
+                                                      Precision::Angular()) &&
+                    std::abs(plane.Distance(cylinder.Location()) - radius) <=
+                        Precision::Confusion())
+                    supports.Add(side);
+            }
+        }
+        if (supports.Extent() != 2)
+            continue;
+        blends.Add(f);
+        prior.emplace_back(supports(1), supports(2));
+        for (int j = 1; j <= neighbours.Extent(); ++j)
+            candidates.Add(neighbours(j));
+    }
+    if (prior.empty())
+        return {};
+    BRepAlgoAPI_Defeaturing heal;
+    heal.SetShape(input);
+    heal.SetToFillHistory(true);
+    for (int i = 1; i <= blends.Extent(); ++i)
+        heal.AddFaceToRemove(blends(i));
+    heal.Build(steps.Next());
+    if (progress.UserBreak())
+        throw std::runtime_error("EVALUATION_CANCELLED");
+    if (!heal.IsDone() || heal.HasWarnings() || heal.HasErrors())
+        return {};
+    for (int i = 1; i <= blends.Extent(); ++i)
+        if (!heal.IsDeleted(blends(i)))
+            return {};
+    const auto sharp = [&](const Pair& pair) {
+        return unique_common_edge(descendants(pair.first, heal.History(), heal.Shape()),
+                                  descendants(pair.second, heal.History(), heal.Shape()));
+    };
+    // Build in the common support frame so that the rolling computation uses
+    // the same parameters for translated and rotated instances.
+    const auto line = BRepAdaptor_Curve(TopoDS::Edge(selected.front())).Line();
+    gp_Trsf local;
+    local.SetTransformation(
+        gp_Ax3(line.Location(), line.Direction(), normal(TopoDS::Face(requested.front().first))));
+    BRepBuilderAPI_Transform to_local(heal.Shape(), local, Standard_True);
+    BRepFilletAPI_MakeFillet joint(to_local.Shape()), restored(to_local.Shape());
+    for (auto* builder : {&joint, &restored})
+        builder->SetParams(1e-2, 1e-8, 1e-8, 1e-8, 1e-8, 1e-4);
+    for (const auto& p : prior) {
+        const auto source = sharp(p);
+        if (source.IsNull())
+            return {};
+        const auto e = TopoDS::Edge(to_local.ModifiedShape(source));
+        if (!restored.Contour(e))
+            restored.Add(radius, e);
+        if (!joint.Contour(e))
+            joint.Add(radius, e);
+    }
+    // Only use the healed supports if replaying the old blends reconstructs
+    // the original stock. This excludes unintended edits away from the corner.
+    restored.Build(steps.Next());
+    if (progress.UserBreak())
+        throw std::runtime_error("EVALUATION_CANCELLED");
+    if (!restored.IsDone())
+        return {};
+    const auto original =
+        BRepBuilderAPI_Transform(restored.Shape(), local.Inverted(), Standard_True).Shape();
+    if (material_difference(input, original, steps.Next()) ||
+        material_difference(original, input, steps.Next()))
+        return {};
+    std::vector<TopoDS_Edge> edges;
+    for (const auto& p : requested) {
+        const auto source = sharp(p);
+        if (source.IsNull())
+            return {};
+        edges.push_back(TopoDS::Edge(to_local.ModifiedShape(source)));
+        if (!joint.Contour(edges.back()))
+            joint.Add(radius, edges.back());
+    }
+    joint.Build(steps.Next());
+    if (progress.UserBreak())
+        throw std::runtime_error("EVALUATION_CANCELLED");
+    if (!joint.IsDone())
+        return {};
+    BRepBuilderAPI_Transform placed(joint.Shape(), local.Inverted(), Standard_True);
+    valid(placed.Shape(), "JOINT");
+    if (material_difference(placed.Shape(), input, steps.Next()))
+        return {};
+    FilletBoundaryResult result;
+    result.history = new BRepTools_History();
+    for (size_t i = 0; i < edges.size(); ++i)
+        for (const auto& patch : joint.Generated(edges[i]))
+            result.history->AddGenerated(selected[i], placed.ModifiedShape(patch));
+    result.shape = boolean_shape<BRepAlgoAPI_Common>(placed.Shape(), input, result.history,
+                                                     "joint_stock", nullptr, steps.Next());
+    valid(result.shape, "JOINT_STOCK");
+    check_tolerance(input, result);
+    result.diagnostics.push_back("FILLET_CONNECTED_JUNCTION");
+    return result;
+}
+
 // Parallel-capped convex prisms may include cylindrical side supports.
 // Extend the actual cap and its boundary, preserving exact curve provenance.
 FilletBoundaryResult prism_boundary(const TopoDS_Shape& input,
@@ -433,7 +594,7 @@ FilletBoundaryResult prism_boundary(const TopoDS_Shape& input,
 }  // namespace
 FilletBoundaryResult rebuild_fillet_boundary(const TopoDS_Shape& input,
                                              const std::vector<TopoDS_Shape>& selected,
-                                             double radius) {
+                                             double radius, const Message_ProgressRange& progress) {
     Stage total{"total"};
     TopTools_IndexedMapOfShape faces, vertices, solids;
     TopExp::MapShapes(input, TopAbs_FACE, faces);
@@ -448,6 +609,11 @@ FilletBoundaryResult rebuild_fillet_boundary(const TopoDS_Shape& input,
     if (!std::isfinite(radius) || radius <= 0 ||
         radius > 100 * gp_Pnt(bx0, by0, bz0).Distance(gp_Pnt(bx1, by1, bz1)))
         throw std::invalid_argument("FILLET_BOUNDARY_SUPPORT_EXTENSION_LIMIT");
+    auto junction = round_existing_junction(input, selected, radius, progress);
+    if (progress.UserBreak())
+        throw std::runtime_error("EVALUATION_CANCELLED");
+    if (junction.IsDone())
+        return junction;
     auto prismatic = prism_boundary(input, selected, radius);
     if (prismatic.IsDone())
         return prismatic;

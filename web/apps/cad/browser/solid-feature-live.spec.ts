@@ -2368,3 +2368,30 @@ test('grid locators preview all output bodies and preserve skipped slot identity
  expect(inserted.part.features.filter((f:any)=>f.type==='PATTERN_RESULT').map((f:any)=>f.bodyId)).toEqual(children.map((f:any)=>f.bodyId));
 
 });
+
+test('bearing seat rounds a whole mounting face and reopens the face definition',async({page})=>{
+ await login(page);
+ const id=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','轴承座孔口圆角');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketchId=v.part!.features.at(-1)!.id;
+  await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[10,4].map(radius=>({type:'ADD_ENTITY',entity:{id:crypto.randomUUID(),kind:'CIRCLE',role:'PROFILE',center:{x:0,y:0},radius}}))});
+  await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId,generator:'LINEAR_EXTRUDE',operation:'ADD',length:12});
+  return id;
+ });
+ await page.goto('/documents/'+id);await expect(page.locator('canvas')).toBeVisible();
+ await openCommand(page,'圆角');
+ const dialog=page.getByRole('dialog').last();await dialog.getByText('整面',{exact:true}).click();
+ await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await clickWorld(page,[7,1,12]);await ready(page,dialog);
+ await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ await page.reload();const view=await current(page,id),f=view.part.features.at(-1);
+ expect(f.type).toBe('FILLET');expect(f.selections.map((p:any)=>p.selection.expectedType)).toEqual(['FACE']);
+ expect(await measuredArtifactVolume(page,view.artifacts[view.part.bodies[0].geometryKey])).toBeCloseTo(Math.PI*84*12-28*Math.PI*(1-Math.PI/4),4);
+ await expect(page.locator('canvas')).toBeVisible();await treeNavigator(page)(f.name);
+ await page.getByRole('treeitem').filter({hasText:f.name}).first().dblclick();
+ const edit=page.getByRole('dialog',{name:'编辑 圆角',exact:true});await ready(page,edit);
+ await expect(edit.getByText('圆角面',{exact:true})).toBeVisible();
+ await edit.getByRole('button',{name:/取\s*消/}).click();
+ expect((await current(page,id)).document.versionId).toBe(view.document.versionId);
+});

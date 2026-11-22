@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/occccad/occccad/internal/workspace"
@@ -64,5 +65,32 @@ func TestAutomationRectangleVerificationRequiresClosedGeometry(t *testing.T) {
 	sketch.Entities[3].End = point(80, 50)
 	if _, _, ok = rectangleDimensions(sketch, 1e-6); ok {
 		t.Fatal("open/duplicated geometry with the same bounds was accepted as a rectangle")
+	}
+}
+
+func TestAuthoringContractIncludesSolidOperationFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		schema, field string
+		operations    []string
+	}{
+		{"workspace.Feature", "type", []string{"LINEAR_EXTRUDE", "REVOLVE", "SWEEP", "LOFT", "HOLE", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_BODY", "SPLIT_FACE", "SOLID_PATTERN", "BOOLEAN", "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE", "SECTION_SOLID", "CYLINDRICAL_WRAP"}},
+		{"workspace.GeometricFeatureDefinition", "kind", []string{"HELIX", "SECTION_SOLID", "CYLINDRICAL_WRAP", "SURFACE_MUTUAL_TRIM"}},
+	} {
+		schema, err := DescribeType(tc.schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		props := schema["properties"].(map[string]any)
+		values := props[tc.field].(map[string]any)["enum"].([]string)
+		for _, kind := range tc.operations {
+			if !slices.Contains(values, kind) {
+				t.Errorf("%s omits %s", tc.schema, kind)
+			}
+		}
+		for _, generated := range []string{"SPLIT_RESULT", "PATTERN_RESULT", "IMPORT_BODY", "IMPORTED"} {
+			if slices.Contains(values, generated) {
+				t.Errorf("%s exposes generated stage %s", tc.schema, generated)
+			}
+		}
 	}
 }

@@ -321,3 +321,109 @@ func TestGearboxSplitThroughRouter(t *testing.T) {
 	}
 
 }
+
+// A bearing seat has two sharp, oppositely oriented circular boundaries on
+// its mounting face. Both must participate when the face drives a dress-up.
+func TestBearingSeatWholeFaceDressingThroughRouter(t *testing.T) {
+	for _, kind := range []string{"FILLET", "CHAMFER"} {
+		t.Run(kind, func(t *testing.T) {
+			s, _, _, _, _ := featureAssociationRuntimeService(t)
+			ctx := t.Context()
+			view, err := s.CreateDocument(ctx, workspace.CreateDocumentRequest{Type: "PART", Name: "Bearing seat " + kind, ActorID: p6Actor})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seq := 0
+			request := func(r workspace.CommandRequest) workspace.CommandRequest {
+				seq++
+				r.ActorID = p6Actor
+				r.RequestID = fmt.Sprintf("%s-seat-%d", view.Document.ID, seq)
+				return r
+			}
+			apply := func(r workspace.CommandRequest) {
+				t.Helper()
+				view, err = s.ApplyCommand(ctx, view.Document.ID, request(r))
+				if err != nil {
+					t.Fatal(r.Type, err)
+				}
+			}
+			last := func() workspace.Feature { return view.Part.Features[len(view.Part.Features)-1] }
+			apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+			profile := last().ID
+			for _, radius := range []float64{10, 4} {
+				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: profile, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: fmt.Sprintf("circle-%g", radius), Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{}, Radius: radius}}}})
+			}
+			apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: profile, Generator: "LINEAR_EXTRUDE", Operation: "ADD", Length: 12})
+			pad := last()
+			pick := findP7TopologyPick(t, s, view, "FACE", func(_ workspace.TopologyElementProperties, p modelcore.PersistentSelection) bool {
+				return p.Anchor.FeatureID == pad.ID && strings.HasPrefix(p.Anchor.OutputSlot, "END_CAP/")
+			})
+			f := workspace.Feature{Type: kind, BodyID: pad.BodyID, Length: 1, Selections: []workspace.FeatureSelection{{Selection: pick.Selection, SourceVersionID: pick.SourceVersionID}}}
+			r := request(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &f})
+			prev, err := s.PreviewCommand(ctx, view.Document.ID, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head := view.Document.VersionID
+			view, err = s.GetDocument(ctx, view.Document.ID)
+			if err != nil || head != view.Document.VersionID {
+				t.Fatal("preview changed document", err)
+			}
+			r.PreviewID = prev.PreviewID
+			view, err = s.ApplyCommand(ctx, view.Document.ID, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			modifier := last()
+			if len(modifier.Selections) != 1 || modifier.Selections[0].Selection.ExpectedType != modelcore.PersistentTopologyFace {
+				t.Fatal("lost face intent")
+			}
+			check := func(size float64) {
+				t.Helper()
+				fraction := .5
+				if kind == "FILLET" {
+					fraction = 1 - math.Pi/4
+				}
+				want := math.Pi*84*12 - 2*math.Pi*14*fraction*size*size
+				if got := measuredArtifactVolume(t, activeBodyArtifact(t, view)); math.Abs(got-want) > 1e-4 {
+					t.Fatalf("volume %.8f want %.8f", got, want)
+				}
+			}
+			check(1)
+			apply(workspace.CommandRequest{Type: "SET_PARAMETER_VALUE", ParameterID: "parameter:" + modifier.ID + ":length", Value: 1.5, Unit: "mm"})
+			check(1.5)
+			apply(workspace.CommandRequest{Type: "UNDO"})
+			check(1)
+			apply(workspace.CommandRequest{Type: "REDO"})
+			view, err = s.GetDocument(ctx, view.Document.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(1.5)
+			if kind == "FILLET" {
+				f.FilletMode = "VARIABLE_MIDPOINT"
+				f.Length2 = 2
+				if _, err := s.PreviewCommand(ctx, view.Document.ID, request(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &f})); err == nil {
+					t.Fatal("accepted variable whole-face round")
+				}
+			}
+			// The cylindrical wall has a periodic seam and is already tangent
+			// to the upper blend. Only its lower sharp rim should remove metal.
+			if kind == "FILLET" {
+				wall := findP7TopologyPick(t, s, view, "FACE", func(_ workspace.TopologyElementProperties, p modelcore.PersistentSelection) bool {
+					ev := p.CreationEvidence
+					return ev.GeometryType == "CYLINDER" && ev.RadiusMM != nil && math.Abs(*ev.RadiusMM-10) < 1e-6
+				})
+				before := measuredArtifactVolume(t, activeBodyArtifact(t, view))
+				apply(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &workspace.Feature{Type: kind, BodyID: pad.BodyID, Length: .5, Selections: []workspace.FeatureSelection{{Selection: wall.Selection, SourceVersionID: wall.SourceVersionID}}}})
+				got := before - measuredArtifactVolume(t, activeBodyArtifact(t, view))
+				const r = .5
+				want := 2 * math.Pi * (10*r*r*(1-math.Pi/4) - r*r*r*(5.0/6-math.Pi/4))
+				if math.Abs(got-want) > 1e-4 {
+					t.Fatalf("lower outer lip removed %g want %g", got, want)
+				}
+			}
+
+		})
+	}
+}

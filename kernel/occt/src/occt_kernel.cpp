@@ -1,3 +1,4 @@
+#include <internal/geometry_numbers.hpp>
 #include "internal/named_boundary_index.hpp"
 #include "internal/body_validation.hpp"
 #include "internal/plane_partition.hpp"
@@ -541,7 +542,7 @@ std::vector<uint8_t> write_brep(const TopoDS_Shape& shape) {
     if (!stream.good()) {
         throw std::runtime_error("B-Rep serialization failed");
     }
-    const std::string bytes = stream.str();
+    const auto bytes = detail::canonical_geometry_numbers(stream.str());
     return {bytes.begin(), bytes.end()};
 }
 
@@ -1824,10 +1825,10 @@ std::string boundary_evidence_digest(const TopoDS_Shape& shape) {
         if(!curve.IsNull())GeomTools::Write(curve,out);
         std::vector<std::string> vertices;
         for(TopExp_Explorer it(edge,TopAbs_VERTEX);it.More();it.Next()){
-            const auto point=BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));std::ostringstream value;value.precision(17);value<<point.X()<<','<<point.Y()<<','<<point.Z();vertices.push_back(value.str());
+            const auto point=BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));std::ostringstream value;value.precision(17);value<<point.X()<<','<<point.Y()<<','<<point.Z();vertices.push_back(detail::canonical_geometry_numbers(value.str()));
         }
         std::sort(vertices.begin(),vertices.end());for(const auto& vertex:vertices)out<<'|'<<vertex;
-        return out.str();
+        return detail::canonical_geometry_numbers(out.str());
     };
     if(shape.ShapeType()==TopAbs_EDGE)return make_geometry_id(edge_geometry(TopoDS::Edge(shape)));
     std::ostringstream out;out.precision(17);out<<"boundary-evidence-v8|";
@@ -1841,13 +1842,26 @@ std::string boundary_evidence_digest(const TopoDS_Shape& shape) {
                 const auto edge=TopoDS::Edge(uses.Current());double first,last;
                 const auto pcurve=BRep_Tool::CurveOnSurface(edge,face,first,last);
                 std::ostringstream curve;curve.precision(17);curve<<int(edge.Orientation())<<'|'<<edge_geometry(edge)<<'|'<<first<<'|'<<last<<'|';
-                if(!pcurve.IsNull())GeomTools::Write(pcurve,curve);curves.push_back(make_geometry_id(curve.str()));
+                if(!pcurve.IsNull())GeomTools::Write(pcurve,curve);curves.push_back(make_geometry_id(detail::canonical_geometry_numbers(curve.str())));
             }
             std::sort(curves.begin(),curves.end());std::ostringstream wire;wire<<int(loops.Current().Orientation());for(const auto& curve:curves)wire<<'|'<<curve;wires.push_back(wire.str());
         }
         std::sort(wires.begin(),wires.end());for(const auto& wire:wires)out<<'|'<<wire;
     }else BRepTools::Write(shape,out,Standard_False,Standard_False,TopTools_FormatVersion_CURRENT);
-    return make_geometry_id(out.str());
+    return make_geometry_id(detail::canonical_geometry_numbers(out.str()));
+}
+
+// Normalize the typed evidence as well as the OCCT text used by its digest.
+void canonicalize_support_evidence(SelectionEvidence& evidence) {
+    const auto positive_zero = [](double value) { return value == 0.0 ? 0.0 : value; };
+    const auto vector = [&](Vec3& value) {
+        value = {positive_zero(value.x), positive_zero(value.y), positive_zero(value.z)};
+    };
+    vector(evidence.origin);
+    vector(evidence.direction);
+    if (evidence.x_direction) vector(*evidence.x_direction);
+    if (evidence.parameter_start) evidence.parameter_start = positive_zero(*evidence.parameter_start);
+    if (evidence.parameter_end) evidence.parameter_end = positive_zero(*evidence.parameter_end);
 }
 
 SelectionEvidence face_evidence(const TopoDS_Face& face, ShapeFacts* facts = nullptr) {
@@ -1890,6 +1904,7 @@ SelectionEvidence face_evidence(const TopoDS_Face& face, ShapeFacts* facts = nul
     if (surface.GetType() == GeomAbs_Plane || surface.GetType() == GeomAbs_Cylinder ||
         surface.GetType() == GeomAbs_Sphere || surface.GetType() == GeomAbs_Cone)
         evidence.material_side = analytic_material_side(face, surface);
+    canonicalize_support_evidence(evidence);
     std::ostringstream canonical;
     canonical.precision(17);
     canonical << boundary_evidence_digest(face) << '|' << evidence.geometry_type << '|'
@@ -1963,6 +1978,7 @@ SelectionEvidence edge_evidence(const TopoDS_Edge& edge) {
         const auto x = ellipse.XAxis().Direction();
         evidence.x_direction = Vec3{x.X(), x.Y(), x.Z()};
     }
+    canonicalize_support_evidence(evidence);
     std::ostringstream canonical;
     canonical.precision(17);
     canonical << boundary_evidence_digest(edge) << '|' << evidence.geometry_type << '|' << evidence.origin.x << ',' << evidence.origin.y
@@ -1981,6 +1997,7 @@ SelectionEvidence vertex_evidence(const TopoDS_Vertex& vertex) {
     SelectionEvidence evidence;
     evidence.geometry_type = "POINT";
     evidence.origin = to_vec3(BRep_Tool::Pnt(vertex));
+    canonicalize_support_evidence(evidence);
     std::ostringstream canonical;
     canonical.precision(17);
     canonical << evidence.geometry_type << '|' << evidence.origin.x << ','
@@ -4092,6 +4109,35 @@ BodyOperationResult replace_seat_face(const TopoDS_Shape& stock,
 
 // Local modifiers use the exact upstream shape and semantic references. No
 // saved local topology index, geometry search, or nearest-element recovery.
+// Keep the face itself as the persisted design intent. Expand its current
+// boundary only on the exact Body stage being evaluated.
+std::vector<TopoDS_Shape> dressup_face_edges(const TopoDS_Shape& stock, const TopoDS_Face& face,
+                                             const std::string& generator) {
+    TopTools_IndexedDataMapOfShapeListOfShape adjacent;
+    TopExp::MapShapesAndUniqueAncestors(stock, TopAbs_EDGE, TopAbs_FACE, adjacent);
+    TopTools_IndexedMapOfShape seen;
+    std::vector<TopoDS_Shape> result;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const auto edge = TopoDS::Edge(it.Current());
+        if (edge.Orientation() == TopAbs_INTERNAL || BRep_Tool::Degenerated(edge) ||
+            BRep_Tool::IsClosed(edge, face) || seen.Contains(edge))
+            continue;
+        seen.Add(edge);
+        const auto& pair = adjacent.FindFromKey(edge);
+        if (pair.Extent() != 2)
+            throw std::invalid_argument("MODIFIER_FACE_NON_MANIFOLD");
+        if (BRepLib::ContinuityOfFaces(edge, TopoDS::Face(pair.First()), TopoDS::Face(pair.Last()),
+                                       Precision::Angular()) >= GeomAbs_G1)
+            continue;
+        result.push_back(edge);
+        if (result.size() > 128)
+            throw std::invalid_argument("MODIFIER_FACE_EDGE_LIMIT");
+    }
+    if (result.empty())
+        throw std::invalid_argument(generator + "_FACE_NO_BOUNDARY");
+    return result;
+}
+
 BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                                          const std::vector<NamedShape>& upstream_named,
                                          const ProfilePadSpec& spec, ShapeFacts* facts = nullptr) {
@@ -4111,9 +4157,9 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                 matches.push_back(item.shape);
         if (matches.size() != 1)
             throw std::invalid_argument("MODIFIER_SELECTION_MISSING_OR_AMBIGUOUS");
-        const auto expected =
-            (spec.generator == "FILLET" || spec.generator == "CHAMFER") ? TopAbs_EDGE : TopAbs_FACE;
-        if (matches.front().ShapeType() != expected && !(spec.generator=="CHAMFER" && matches.front().ShapeType()==TopAbs_FACE))
+        const bool edge_modifier = spec.generator == "FILLET" || spec.generator == "CHAMFER";
+        const auto type = matches.front().ShapeType();
+        if (type != TopAbs_FACE && !(edge_modifier && type == TopAbs_EDGE))
             throw std::invalid_argument("MODIFIER_SELECTION_TYPE_MISMATCH");
         if (std::none_of(selected.begin(), selected.end(),
                          [&](const auto& shape) { return shape.IsSame(matches.front()); }))
@@ -4234,6 +4280,11 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
     }
     if (spec.generator == "FILLET") {
         validate_positive(spec.pad_length, "fillet radius");
+        if (std::any_of(selected.begin(), selected.end(), [](const auto& s) { return s.ShapeType()==TopAbs_FACE; })) {
+            if (spec.second_length != 0) throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
+            if (selected.size() != 1) throw std::invalid_argument("FILLET_SELECTION_INVALID");
+            selected = dressup_face_edges(input, TopoDS::Face(selected.front()), spec.generator);
+        }
         // A selection is a set; construction and history must not depend on
         // the order in which the user picked its members.
         const auto semantic_key = [&](const TopoDS_Shape& shape) {
@@ -4269,7 +4320,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                 algorithm.Add(law, edge);
                 if (algorithm.NbContours() != 1 || algorithm.NbEdges(1) != 1)
                     throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
-            } else
+            } else if (!algorithm.Contour(edge))
                 algorithm.Add(spec.pad_length, edge);
         }
         const auto started = std::chrono::steady_clock::now();
@@ -4302,7 +4353,10 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         for (int i = 1; i <= algorithm.NbFaultyContours(); ++i)
             std::clog << "fillet stage=generic contour_status="
                       << algorithm.StripeStatus(algorithm.FaultyContour(i)) << '\n';
-        auto rebuilt = detail::rebuild_fillet_boundary(input, selected, spec.pad_length);
+        const Handle(Message_ProgressIndicator) progress =
+            new PartProgress(facts ? facts->cancelled : std::function<bool()>{});
+        auto rebuilt = detail::rebuild_fillet_boundary(input, selected, spec.pad_length, progress->Start());
+        if (facts) facts->check();
         if (rebuilt.IsDone()) {
             auto output = finish(rebuilt);
             output.diagnostics = rebuilt.diagnostics;
@@ -4380,16 +4434,8 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         TopTools_IndexedMapOfShape edges;
         const bool whole_face = selected.size() == 1 && selected.front().ShapeType() == TopAbs_FACE;
         if (whole_face) {
-            const auto face = TopoDS::Face(selected.front());
-            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
-                const auto edge = TopoDS::Edge(it.Current());
-                if (edge.Orientation() == TopAbs_INTERNAL || BRep_Tool::Degenerated(edge) ||
-                    BRep_Tool::IsClosed(edge, face))
-                    continue;
+            for (const auto& edge : dressup_face_edges(input, TopoDS::Face(selected.front()), spec.generator))
                 edges.Add(edge);
-            }
-            if (edges.IsEmpty())
-                throw std::invalid_argument("CHAMFER_FACE_NO_BOUNDARY");
         } else
             for (const auto& shape : selected)
                 if (shape.ShapeType() == TopAbs_EDGE)

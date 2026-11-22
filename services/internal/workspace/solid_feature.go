@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,10 +15,24 @@ import (
 	"github.com/occccad/occccad/internal/modelcore"
 )
 
-func isLocalModifier(kind string) bool {
-	return kind == "FILLET" || kind == "CHAMFER" || kind == "DRAFT" || kind == "SHELL" || kind == "DELETE_FACE" || kind == "REPLACE_FACE" || kind == "SPLIT_FACE" || kind == "SPLIT_BODY"
-}
+var profileGenerators = []string{"PAD", "LINEAR_EXTRUDE", "REVOLVE", "SWEEP"}
+var localModifiers = []string{"FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY"}
+var geometryBodyKinds = []string{"CYLINDRICAL_WRAP", "THICKEN", "SECTION_SOLID", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE"}
 
+// EditableFeatureKinds supplies the discriminator vocabulary to command clients.
+// Imported stages and generated Body-result stages are created by their owners.
+func EditableFeatureKinds() []string {
+	result := []string{"SKETCH", "LOFT", "HOLE", "BOOLEAN", "SOLID_PATTERN", "SKETCH_PATTERN", "GEOMETRY"}
+	result = append(result, profileGenerators...)
+	result = append(result, localModifiers...)
+	result = append(result, geometryBodyKinds...)
+	slices.Sort(result)
+	return result
+}
+func isLocalModifier(kind string) bool { return slices.Contains(localModifiers, kind) }
+func isSolidGenerator(kind string) bool {
+	return slices.Contains(profileGenerators, strings.ToUpper(kind))
+}
 func isBodyFeature(kind string) bool {
 	return kind == "PATTERN_RESULT" || kind == "SPLIT_RESULT" || isGeometryBodyFeature(kind) || kind == "HOLE" || kind == "SOLID_PATTERN" || kind == "LOFT" || isLocalModifier(kind) || isSolidGenerator(kind) || kind == "IMPORT_BODY" || kind == "BOOLEAN"
 }
@@ -116,17 +131,17 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 			return err
 		}
 	}
-	if f.Type == "CHAMFER" && f.ChamferMode == "" && len(f.Selections) > 1 {
+	if (f.Type == "FILLET" || f.Type == "CHAMFER") && f.ChamferMode == "" && len(f.Selections) > 1 {
 		for _, p := range f.Selections {
 			if p.Selection.ExpectedType == modelcore.PersistentTopologyFace {
-				return fmt.Errorf("%w: CHAMFER_SELECTION_INVALID", ErrValidation)
+				return fmt.Errorf("%w: %s_SELECTION_INVALID", ErrValidation, f.Type)
 			}
 		}
 	}
 	if f.Type == "REPLACE_FACE" && len(f.Selections) != 1 {
 		return fmt.Errorf("%w: REPLACE_SINGLE_FACE_REQUIRED", ErrValidation)
 	}
-	if f.FilletMode != "" && (f.Type != "FILLET" || f.FilletMode != "VARIABLE_MIDPOINT" || len(f.Selections) != 1 || !positiveFinite(f.Length2)) {
+	if f.FilletMode != "" && (f.Type != "FILLET" || f.FilletMode != "VARIABLE_MIDPOINT" || len(f.Selections) != 1 || f.Selections[0].Selection.ExpectedType != modelcore.PersistentTopologyEdge || !positiveFinite(f.Length2)) {
 		return fmt.Errorf("%w: FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED", ErrValidation)
 	}
 	if f.Type == "FILLET" && f.FilletMode == "" && f.Length2 != 0 {
@@ -185,7 +200,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 		}
 		for _, pick := range f.Selections {
 			expected := modelcore.PersistentTopologyFace
-			if f.Type == "FILLET" || f.Type == "CHAMFER" && pick.Selection.ExpectedType != modelcore.PersistentTopologyFace {
+			if (f.Type == "FILLET" || f.Type == "CHAMFER") && pick.Selection.ExpectedType != modelcore.PersistentTopologyFace {
 				expected = modelcore.PersistentTopologyEdge
 			}
 			if err := pick.Selection.Validate(); err != nil {

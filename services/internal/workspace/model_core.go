@@ -880,15 +880,6 @@ func applySketchOperationsCandidate(sketch *SketchFeature, operations []SketchOp
 	return nil
 }
 
-func isSolidGenerator(featureType string) bool {
-	switch strings.ToUpper(featureType) {
-	case "PAD", "LINEAR_EXTRUDE", "REVOLVE", "SWEEP":
-		return true
-	default:
-		return false
-	}
-}
-
 func isDimensionalConstraint(kind string) bool {
 	return kind == "DISTANCE" || kind == "LENGTH" || kind == "RADIUS" || kind == "DIAMETER" || kind == "ANGLE" || kind == "MAJOR_RADIUS" || kind == "MINOR_RADIUS" || kind == "HORIZONTAL_DISTANCE" || kind == "VERTICAL_DISTANCE"
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <BRepTools_History.hxx>
 #include <TopoDS_Shape.hxx>
+#include <Message_ProgressRange.hxx>
 
 #include <string>
 #include <vector>
@@ -22,5 +23,5 @@ struct FilletBoundaryResult {
 // Only analytic, locally bounded constructions. Empty means unsupported, not success.
 FilletBoundaryResult rebuild_fillet_boundary(const TopoDS_Shape& input,
                                              const std::vector<TopoDS_Shape>& selected,
-                                             double radius);
+                                             double radius, const Message_ProgressRange& progress = {});
 }  // namespace occccad::kernel::detail

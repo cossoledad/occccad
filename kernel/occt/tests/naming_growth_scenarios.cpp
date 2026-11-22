@@ -1,5 +1,6 @@
 #include <internal/occt_kernel.hpp>
 #include <internal/naming_digest.hpp>
+#include <internal/geometry_numbers.hpp>
 #include <internal/retained_prefix_budget.hpp>
 #include <set>
 #include <sstream>
@@ -15,6 +16,13 @@
 
 namespace {
 using namespace occccad::kernel;
+
+TEST(GeometryIncrementalHistory, ExactZeroInBrepAndBoundaryEvidence) {
+    const std::string record = "-0 -1 -0.00000000000001 1e-01\n-0|x=-0,-0,0|+1 -2 0\n";
+    const std::string expected = "0 -1 -0.00000000000001 1e-01\n0|x=0,0,0|+1 -2 0\n";
+    EXPECT_EQ(detail::canonical_geometry_numbers(record), expected);
+    EXPECT_EQ(detail::canonical_geometry_numbers(expected), expected);
+}
 
 TEST(GeometryIncrementalHistory, SharedSourceListsPreserveMutableAliasesAndFrozenReaders) {
     SharedVector<std::string> source{"one","two"};

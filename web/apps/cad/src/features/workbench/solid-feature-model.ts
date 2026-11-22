@@ -21,7 +21,7 @@ export function defaultModifierFeature(type: ModifierType, bodyId?: string): Fea
 }
 export function booleanInputStages(features: Feature[], editedId?: string): Feature[] {
     const boundary = editedId ? features.findIndex(feature => feature.id === editedId) : features.length;
-    return features.slice(0, Math.max(0, boundary)).filter(feature => bodyFeatureTypes.has(feature.type.toUpperCase()) && !feature.suppressed);
+    return features.slice(0, Math.max(0, boundary)).filter(feature => isSolidStage(feature) && !feature.suppressed && !feature.evaluationStatus);
 }
 export function booleanDefinitionReady(target: string | undefined, operation: Feature["operation"], tools: NonNullable<Feature["tools"]>, stages: Feature[]): boolean {
     return !!target && stages.some(feature => feature.bodyId === target) && tools.length > 0 &&

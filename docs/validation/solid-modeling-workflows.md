@@ -27,6 +27,15 @@
 
 工作台 `rib workbench picks` 从视区选择中心线，保存并重新打开改筋厚；`split a flange face` 从树选分割平面，再从视区选线端点和圆心，提交 M4 贯穿孔并核对成品体积。`GearboxPlanePartitionKeepsSignedSides` 在内核验证平移分割平面后的两侧体积、同一公共面、外移及相切拒绝。`TestGearboxSplitThroughRouter` 用 80×60×30 箱体毛坯验证业务身份。分型面位于 X=25，原 Body 保留正侧时两件分别为 99 000 和 45 000 mm³。将面移到 X=35，翻转保留侧，重开并分别选取两个 Body 的真实截面。两侧各钻一个 Ø4 贯穿孔后将面移回 X=28，两件材料分别为 50 400 − 120π 和 93 600 − 120π mm³。该流程还覆盖撤销、重做、抑制、恢复、拒绝相切预览以及失败预览期间 Head 保持原值。
 
+## 连续圆角与整面修饰
+
+| 样件 | 几何与流程判据 | 执行入口 |
+|---|---|---|
+| 64×37×16 箱盖，先加工顶面四条边，再按同半径加工一条立边 | 在旋转、平移后的毛坯上分别取 0.6、1、2.5 mm 半径。与一次加工五边的参考实体作双向材料差；交角应出现一个指定半径的球面，旧四条圆角的面和新边生成面均应有后继 | 原生单测 `HousingLidRimAndUprightMatchJointRollingBall` |
+| 外半径 10、孔半径 4、高 12 的轴承座，选整个端面圆角或倒角 | 外缘及孔口同时加工。恒半径 r 的解析去料为 28π(1−π/4)r²，等距倒角 d 的去料为 14πd²，单位 mm³。保存一个端面引用，半径从 1 改为 1.5 后检查撤销、重做和重开。再选外圆柱面，仅余一个折边可加工，同时检验光滑过渡和周期接缝的过滤 | Router/Worker `TestBearingSeatWholeFaceDressingThroughRouter`；浏览器 `bearing seat rounds a whole mounting face` 检查点面、提交和重新编辑 |
+
+外壁沉孔的历史回归 `TestEngineeringHoleOnShellOuterWallThroughRouter` 在 30 mm 箱体抽壳后于外壁开沉孔，将壁厚从 1 改为 2 mm。检查支撑面、Undo/Redo 和重开的几何身份，并对冷重建的 BREP 与 Naming 摘要逐一比对。
+
 ## 本轮执行边界
 
 - 真实 Router/Worker 已通过上述六个法兰分支，包括标准孔改规格与 Undo/Redo、斜壁筋、分面平移后下游草图支撑，以及倒角侧壁顶点位置。放样镜像与成员位置重执行回归也已通过。
