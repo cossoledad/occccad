@@ -239,9 +239,9 @@ func TestParametricPatternsSharedUpdateThroughRouter(t *testing.T) {
 	apply(&blade, workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch.ID, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{}, Second: &workspace.SketchPoint2{X: 2, Y: 3}}}})
 	apply(&blade, workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: sketch.ID, Generator: "LINEAR_EXTRUDE", Operation: "ADD", Length: 5})
 	seed := blade.Part.Features[len(blade.Part.Features)-1]
-	apply(&blade, workspace.CommandRequest{Type: "CREATE_PATTERN", Feature: &workspace.Feature{Type: "SOLID_PATTERN", BodyID: seed.BodyID, Operation: "ADD", Pattern: &workspace.FeaturePattern{PatternDefinition: workspace.PatternDefinition{Kind: "LINEAR", Distribution: "FIXED_STEP", Count: 3, Spacing: 10, Direction: [3]float64{1, 0, 0}}, Source: workspace.FeatureStageRef{BodyID: seed.BodyID, FeatureID: seed.ID}, SourceKind: "GENERATOR_TOOL", ResultMode: "INDEPENDENT"}}})
+	apply(&blade, workspace.CommandRequest{Type: "CREATE_PATTERN", Feature: &workspace.Feature{Type: "SOLID_PATTERN", BodyID: seed.BodyID, Operation: "ADD", Pattern: &workspace.FeaturePattern{PatternDefinition: workspace.PatternDefinition{Kind: "LINEAR", Distribution: "FIXED_STEP", Count: 3, Spacing: 10, Direction: [3]float64{1, 0, 0}}, Source: workspace.FeatureStageRef{BodyID: seed.BodyID, FeatureID: seed.ID}, SourceKind: "GENERATOR_TOOL", ResultMode: "COMBINE"}}})
 	if math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, blade))-90) > 1e-6 {
-		t.Fatal("independent solid pattern geometry incorrect")
+		t.Fatal("combined solid pattern geometry incorrect")
 	}
 	patternFeature := blade.Part.Features[len(blade.Part.Features)-1]
 	memberPick := findP7TopologyPick(t, service, blade, "FACE", func(_ workspace.TopologyElementProperties, selection modelcore.PersistentSelection) bool {

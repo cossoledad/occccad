@@ -3643,10 +3643,10 @@ TEST(GeometryExchange, MirrorLoftAdditiveRangeAndExplicitBodyStageRemainDistinct
         EXPECT_EQ(kernel.getTopology(result.geometry_id).solid_count,1U);
     }
     mirror.pattern_source_kind="BODY_STAGE";mirror.pattern_start_feature_id="";
-    mirror.pattern_result_mode="INDEPENDENT";mirror.pattern_placements[1].matrix[3]=100;
+    mirror.pattern_result_mode="MEMBER_TOOLS";mirror.pattern_placements[1].matrix[3]=100;
     auto whole=kernel.evaluateProfilePadsWithHistory({base,loft,mirror});
-    EXPECT_NEAR(kernel.getVolume(whole.geometry_id),8800,1e-6);
-    EXPECT_EQ(kernel.getTopology(whole.geometry_id).solid_count,2U);
+    EXPECT_NEAR(kernel.getVolume(whole.geometry_id),4400,1e-6);
+    EXPECT_EQ(kernel.getTopology(whole.geometry_id).solid_count,1U);
     ASSERT_TRUE(whole.feature_results.back().topology_history_complete);
 }
 }
@@ -4784,6 +4784,32 @@ TEST(GeometryExchange, PatternReexecutionResolvesEveryMemberAgainstFrozenSlopedT
 
  }
 }
+TEST(GeometryExchange, PatternReexecutesCutAndChamferOnMirroredSlopedStock) {
+ OcctKernel kernel;
+ ProfilePadSpec stock;stock.feature_id="stock";stock.body_id="body";stock.profile_feature_id="stock-profile";stock.generator="LINEAR_EXTRUDE";stock.plane="XZ";stock.pad_length=50;stock.body_operation="ADD";
+ ProfileRegionSpec wedge;wedge.id="wedge";wedge.outer.id="wedge-loop";const std::vector<Vec2> p{{0,0},{30,0},{30,20},{0,10}};for(int i=0;i<4;i++){ProfileCurveSpec c;c.entity_id="wedge-"+std::to_string(i);c.kind="LINE";c.start=p[i];c.end=p[(i+1)%4];wedge.outer.curves.push_back(c);}stock.regions={wedge};
+ ProfilePadSpec cut;cut.feature_id="cut";cut.body_id="body";cut.profile_feature_id="cut-profile";cut.generator="LINEAR_EXTRUDE";cut.body_operation="REMOVE";cut.extent="TO_NEXT";cut.plane="XY";ProfileCurveSpec c;c.kind="CIRCLE";c.entity_id="circle";c.center={5,-10};c.radius=1;cut.regions={{"cut-region",{"cut-loop",{c}}, {}}};
+ const auto cavity=kernel.evaluateProfilePadsWithHistory({stock,cut});
+ ProfilePadSpec bevel;bevel.feature_id="bevel";bevel.body_id="body";bevel.input_feature_id="cut";bevel.generator="CHAMFER";bevel.pad_length=.25;
+ for(const auto& out:cavity.feature_results.back().semantic_outputs) {
+    if(out.topology_type==PersistentTopologyType::edge && out.evidence.geometry_type=="CIRCLE" && std::abs(out.evidence.origin.z)<1e-7) {
+        bevel.selections.push_back({out.semantic_ref.feature_id,out.semantic_ref.output_slot,out.semantic_ref.source_ids});break;
+    }
+ }
+ ASSERT_EQ(bevel.selections.size(),1U);
+ const auto seed=kernel.evaluateProfilePadsWithHistory({stock,cut,bevel});
+ auto bevelVolume=kernel.getVolume(cavity.geometry_id)-kernel.getVolume(seed.geometry_id);
+ ASSERT_GT(bevelVolume,0);
+ ProfilePadSpec pattern;pattern.feature_id="mirror";pattern.body_id="body";pattern.generator="SOLID_PATTERN";pattern.input_feature_id="bevel";pattern.body_operation="REMOVE";
+ pattern.pattern_source_feature_id="bevel";pattern.pattern_start_feature_id="cut";pattern.pattern_source_kind="FEATURE_REEXECUTION";
+ pattern.pattern_placements={{0,{1,0,0,0,0,1,0,0,0,0,1,0}},{1,{-1,0,0,30,0,1,0,0,0,0,1,0}}};
+ const auto result=kernel.evaluateProfilePadsWithHistory({stock,cut,bevel,pattern});
+ EXPECT_NEAR(kernel.getVolume(result.geometry_id),22500-30*std::acos(-1.0)-2*bevelVolume,1e-5);
+ EXPECT_TRUE(result.feature_results.back().topology_history_complete);
+ OcctKernel cold;const auto rebuilt=cold.evaluateProfilePadsWithHistory({stock,cut,bevel,pattern});
+ EXPECT_EQ(result.feature_results.back().topology_history.evidence_digest,rebuilt.feature_results.back().topology_history.evidence_digest);
+}
+
 TEST(GeometryExchange, PatternReexecutionActuallyRebuildsAllSupportedGenerators) {
  const double pi=std::acos(-1.0);const std::array<double,12> identity{1,0,0,0,0,1,0,0,0,0,1,0};
  for(const std::string kind:{"LINEAR_EXTRUDE","REVOLVE","SWEEP","LOFT","HOLE"}) {

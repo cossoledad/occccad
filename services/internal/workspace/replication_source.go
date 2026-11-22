@@ -1,5 +1,7 @@
 package workspace
 
+import "slices"
+
 // ReplicationSource describes intrinsic geometry contracts, not a promise to
 // replay an arbitrary feature at another position. It is derived read data.
 type ReplicationSource struct {
@@ -14,11 +16,16 @@ type ReplicationSource struct {
 	Diagnostic     string `json:"diagnostic,omitempty"`
 }
 
-func replicationSource(f Feature) ReplicationSource {
+func replicationSource(f Feature, prior ...map[string]Feature) ReplicationSource {
 	c := ReplicationSource{BodyStage: isBodyFeature(f.Type)}
 	switch f.Type {
 	case "SOLID_PATTERN":
-		c.Tool = f.Pattern != nil && !f.Pattern.Suppressed && patternHasAdditionalMembers(f.Pattern) && (f.Operation == "ADD" || f.Operation == "REMOVE")
+		additional := patternHasAdditionalMembers(f.Pattern)
+		if f.Pattern != nil && f.Pattern.Kind == "FOLLOW" && len(prior) > 0 {
+			slots, err := formalPatternSlots(f.Pattern, prior[0])
+			additional = err == nil && len(slots) > 1
+		}
+		c.Tool = f.Pattern != nil && f.Pattern.ResultMode != "INDEPENDENT" && (len(f.Pattern.TargetBodyIDs) == 0 || slices.Contains(f.Pattern.TargetBodyIDs, f.BodyID)) && !f.Pattern.Suppressed && additional && (f.Operation == "ADD" || f.Operation == "REMOVE")
 		if !c.Tool {
 			c.Diagnostic = "PATTERN_INDEPENDENT_TOOL_UNAVAILABLE"
 		}
@@ -59,8 +66,10 @@ func replicationSource(f Feature) ReplicationSource {
 
 func replicationSources(model PartModel) map[string]ReplicationSource {
 	result := make(map[string]ReplicationSource, len(model.Features))
+	stages := map[string]Feature{}
 	for i, f := range model.Features {
-		c := replicationSource(f)
+		c := replicationSource(f, stages)
+		stages[f.ID] = f
 		if f.Suppressed || f.EvaluationStatus == "FAILED" || f.EvaluationStatus == "BLOCKED" {
 			c = ReplicationSource{Diagnostic: "PATTERN_SOURCE_STAGE_UNAVAILABLE"}
 			result[f.ID] = c
@@ -72,6 +81,10 @@ func replicationSources(model PartModel) map[string]ReplicationSource {
 			if c.Operation == "NEW_BODY" || c.Operation == "" {
 				c.Operation = "ADD"
 			}
+		} else if f.Type == "PATTERN_RESULT" && f.PatternMemberSlot > 0 {
+			c.SourceKind = "BODY_STAGE"
+			c.Operation = "ADD"
+			c.Diagnostic = ""
 		} else if c.Reexecution {
 			c.SourceKind = "FEATURE_REEXECUTION"
 		} else if f.Sketch != nil && !f.Suppressed {
@@ -85,6 +98,12 @@ func replicationSources(model PartModel) map[string]ReplicationSource {
 				cap := result[previous.ID]
 				if cap.RangeModifier {
 					continue
+				}
+				if cap.Reexecution {
+					c.Reexecution = true
+					c.StartFeatureID = previous.ID
+					c.Operation = cap.Operation
+					c.SourceKind = "FEATURE_REEXECUTION"
 				}
 				if cap.RangeStart {
 					c.SourceKind = "FEATURE_DELTA"
@@ -102,17 +121,5 @@ func replicationSources(model PartModel) map[string]ReplicationSource {
 // Only additional active slots form an independently reusable tool. Keep
 // out-of-count skip identities for later restoration, without counting them.
 func patternHasAdditionalMembers(p *FeaturePattern) bool {
-	if p == nil || p.Count < 2 || p.Count > maxPatternMembers {
-		return false
-	}
-	skipped := make(map[int]bool, len(p.SkippedSlots))
-	for _, slot := range p.SkippedSlots {
-		skipped[slot] = true
-	}
-	for slot := 1; slot < int(p.Count); slot++ {
-		if !skipped[slot] {
-			return true
-		}
-	}
-	return false
+	return p != nil && len(activePatternSlots(p)) > 1
 }

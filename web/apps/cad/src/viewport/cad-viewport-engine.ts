@@ -1774,23 +1774,26 @@ export class CadViewportEngine {
     this.frameContent(true);
   }
 
-  private commandPreviewRequest?:{descriptor:ArtifactDescriptor;operation:FeaturePreviewOperation;sketchFeatureId?:string;splitResult?:ArtifactDescriptor};
+  private commandPreviewRequest?:{descriptor:ArtifactDescriptor;operation:FeaturePreviewOperation;sketchFeatureId?:string;splitResult?:ArtifactDescriptor[]};
   private previewVisualGeneration = 0;
   private previewVisuals?: VisualRepository;
   private previewSketchHidden:THREE.Object3D[]=[];
-  previewArtifact(descriptor: ArtifactDescriptor, operation: FeaturePreviewOperation = "NEW_BODY", sketchFeatureId?:string,splitResult?:ArtifactDescriptor): void {
+  previewArtifact(descriptor: ArtifactDescriptor, operation: FeaturePreviewOperation = "NEW_BODY", sketchFeatureId?:string,splitResult?:ArtifactDescriptor[]): void {
     this.clearCommandPreview();
     const generation = this.previewVisualGeneration;
     if (!(descriptor.representationKind === "TRANSIENT_PREVIEW"||this.repairComparisonActive&&descriptor.representationKind==='HISTORICAL_COMPARISON') || !this.view) return;
     this.commandPreviewRequest={descriptor,operation,sketchFeatureId,splitResult};
-    const view = { ...this.view, artifact: descriptor, artifacts: splitResult?{[splitResult.geometryKey]:splitResult}:{} };
+    const view = { ...this.view, artifact: descriptor, artifacts: Object.fromEntries((splitResult??[]).map(a=>[a.geometryKey,a])) };
     this.previewVisuals = this.visuals.previewRepository();
     void this.previewVisuals.hydrate(view).then(display => {
       if (generation !== this.previewVisualGeneration || this.disposed || !display.artifact) return;
       if(sketchFeatureId!==undefined)this.showSketchPatternPreview(display.artifact,sketchFeatureId);
       else {
-        this.showPreviewArtifact(display.artifact,splitResult?"ADD":operation);
-        if(splitResult && display.artifacts?.[splitResult.geometryKey]) this.showPreviewArtifact(display.artifacts[splitResult.geometryKey],"NEW_BODY");
+        this.showPreviewArtifact(display.artifact,operation);
+        for(const output of splitResult??[]){
+          const artifact=display.artifacts?.[output.geometryKey];
+          if(artifact)this.showPreviewArtifact({...artifact,bodyId:output.bodyId},this.solidBindings.has(geometryBindingKey(this.editContext?.occurrencePath,output.bodyId,artifact.result))?operation:"NEW_BODY");
+        }
       }
     }).catch(error => {
       if (generation !== this.previewVisualGeneration || this.disposed) return;
@@ -1822,8 +1825,11 @@ export class CadViewportEngine {
   }
 
   private showPreviewArtifact(artifact: Artifact, operation: FeaturePreviewOperation): void {
-    if(!triangleCount(artifact.mesh)&&!artifact.mesh.edges?.length&&!artifact.mesh.topologyVertices?.length)return;
     const binding=this.solidBindings.get(geometryBindingKey(this.editContext?.occurrencePath,artifact.bodyId,artifact.result));
+    if(!triangleCount(artifact.mesh)&&!artifact.mesh.edges?.length&&!artifact.mesh.topologyVertices?.length){
+      if(binding){(this.previewBodies??=[]).push({group:binding.group,visible:binding.group.visible,restore:hideFeaturePreviewInput(binding.group)});binding.group.visible=false;this.invalidate()}
+      return;
+    }
     const group=triangleCount(artifact.mesh)?makeFeaturePreview(makeGeometry(artifact,false),operation,binding?.mesh.geometry,
       {result:artifact.mesh.edges??[],original:binding?.artifact.mesh.edges??[]}):makeCurvePreview(artifact,operation);
     if (binding) {

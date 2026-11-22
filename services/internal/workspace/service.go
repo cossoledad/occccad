@@ -32,7 +32,7 @@ import (
 
 const geometryValidationPolicy = "occccad.geometry.brep-valid.v1"
 
-const evaluatorVersion = "part-solid-generators-v91-occt-fb4a17b508257b7fd375ead67d019146"
+const evaluatorVersion = "part-solid-generators-v92-occt-fb4a17b508257b7fd375ead67d019146"
 
 // Representation changes qualify newly evaluated artifacts independently of
 // the semantic Naming policy, exact shape identity and dependency manifest.
@@ -1863,9 +1863,16 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 		baseKey, bodyTipFeatureID = checkpoint.key, checkpoint.continuation.FeatureId
 	}
 	visualization := bodyDisplayMetadata(model)
+	missingMember := ""
 	for position, feature := range model.Features {
 		if feature.Suppressed {
+			if feature.Type == "PATTERN_RESULT" && feature.PatternMemberSlot > 0 {
+				missingMember = feature.ID
+			}
 			continue
+		}
+		if missingMember != "" && isBodyFeature(feature.Type) {
+			return "", fmt.Errorf("FEATURE_FAILED[%s]: PATTERN_RESULT_UNAVAILABLE: %s", feature.ID, missingMember)
 		}
 		if checkpoint.continuation != nil && position <= checkpoint.position && isBodyFeature(feature.Type) {
 			continue
@@ -1928,6 +1935,14 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			}
 			solidFeatures = append(solidFeatures, spec)
 			bodyTipFeatureID = feature.ID
+		case "PATTERN_RESULT":
+			spec, err := service.patternResultInput(ctx, reqID, fullModel, feature)
+			if err != nil {
+				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+			}
+			spec.InputFeatureID = bodyTipFeatureID
+			solidFeatures = append(solidFeatures, spec)
+			bodyTipFeatureID = feature.ID
 		case "SPLIT_BODY", "SPLIT_RESULT":
 			spec, err := service.splitBodyInput(ctx, reqID, fullModel, feature)
 			if err != nil {
@@ -1948,11 +1963,25 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			if feature.Pattern == nil {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: pattern missing", feature.ID)
 			}
-			definition, err := service.resolvedSolidPatternDefinition(ctx, reqID, fullModel, feature)
-			if err != nil {
-				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+			layout := feature
+			var omit map[int]bool
+			if feature.Pattern.Kind == "FOLLOW" {
+				upstream := map[string]Feature{}
+				for _, up := range fullModel.Features {
+					if up.ID == feature.ID {
+						break
+					}
+					upstream[up.ID] = up
+				}
+				layout, omit, err = referencedLayout(feature.Pattern, upstream)
+				if err != nil {
+					return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+				}
 			}
-			placements, err := patternPlacements(definition)
+			placements, err := service.solidPatternPlacements(ctx, reqID, fullModel, layout)
+			if len(omit) > 0 {
+				placements = slices.DeleteFunc(placements, func(p PatternPlacement) bool { return omit[p.Slot] })
+			}
 			if err != nil {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
 			}
@@ -1962,8 +1991,21 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			}
 			primary := seeds[0]
 			spec := geometry.ProfilePad{FeatureID: feature.ID, BodyID: feature.BodyID, InputFeatureID: bodyTipFeatureID, Generator: "SOLID_PATTERN", BodyOperation: feature.Operation, PatternSourceFeatureID: primary.Source.FeatureID, PatternSourceKind: primary.SourceKind, PatternStartFeatureID: primary.StartFeatureID, PatternResultMode: feature.Pattern.ResultMode}
+			if path := layout.Pattern.Path; path != nil {
+				input := *path
+				input.Reversed = input.Reversed != layout.Pattern.Reversed
+				spec.PatternPath, err = service.geometrySource(ctx, reqID, fullModel, input)
+				if err != nil {
+					return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+				}
+				spec.PatternPathCount = uint32(layout.Pattern.Count)
+			}
 			for _, seed := range seeds[1:] {
 				spec.AdditionalPatternSources = append(spec.AdditionalPatternSources, geometry.PatternSource{FeatureID: seed.Source.FeatureID, SourceKind: seed.SourceKind, StartFeatureID: seed.StartFeatureID})
+			}
+			placements, err = service.compilePatternOutput(ctx, reqID, fullModel, feature, &spec, placements)
+			if err != nil {
+				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
 			}
 			for _, placement := range placements {
 				spec.PatternPlacements = append(spec.PatternPlacements, geometry.PatternPlacement{Slot: uint32(placement.Slot), Matrix: placement.Matrix})
@@ -2497,10 +2539,10 @@ func featureStructureNode(feature Feature, path, documentID, versionID, definiti
 	if kind == "PAD" && feature.Operation == "REMOVE" && (feature.Name == "" || strings.HasPrefix(feature.Name, "Pad")) {
 		node.Name = strings.Replace(node.Name, "Pad", "Pocket", 1)
 	}
-	if deletable && feature.Type != "SPLIT_RESULT" {
+	if deletable && feature.Type != "SPLIT_RESULT" && feature.Type != "PATTERN_RESULT" {
 		node.Capabilities = []string{"DELETE"}
 	}
-	if childrenEditable && ((isBodyFeature(feature.Type) || feature.Type == "SKETCH_PATTERN" || feature.Type == "GEOMETRY") && feature.Type != "IMPORT_BODY" && feature.Type != "SPLIT_RESULT" && !(feature.Geometry != nil && feature.Geometry.Kind == "IMPORTED")) {
+	if childrenEditable && ((isBodyFeature(feature.Type) || feature.Type == "SKETCH_PATTERN" || feature.Type == "GEOMETRY") && feature.Type != "IMPORT_BODY" && feature.Type != "SPLIT_RESULT" && feature.Type != "PATTERN_RESULT" && !(feature.Geometry != nil && feature.Geometry.Kind == "IMPORTED")) {
 		node.Capabilities = append(node.Capabilities, "EDIT", "SUPPRESS")
 	}
 	node.Suppressed = feature.Suppressed

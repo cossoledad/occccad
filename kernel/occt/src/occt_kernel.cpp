@@ -1665,6 +1665,65 @@ ToolBuild transform_pattern_tool(const ToolBuild& source, const HoleToolCopy& co
     return output;
 }
 
+// All stations share the same frozen curve input and one cumulative-length table.
+// Traversal follows the declared wire. Reversal starts at the opposite end.
+void resolve_pattern_path(ProfilePadSpec& spec, const PartRuntimeOptions& runtime) {
+    if (!spec.pattern_path) return;
+    const unsigned count = spec.pattern_path_count;
+    if (count < 1 || count > 256) throw std::invalid_argument("PATTERN_PATH_COUNT_INVALID");
+    auto input = *spec.pattern_path;
+    const bool reverse = input.reversed;
+    input.reversed = false;
+    auto source = detail::read_geometry_input(input);
+    if (TopExp_Explorer(source.shape, TopAbs_FACE).More())
+        throw std::invalid_argument("PATTERN_PATH_REQUIRES_WIRE");
+    TopTools_IndexedMapOfShape wires, edges;
+    TopExp::MapShapes(source.shape, TopAbs_WIRE, wires);
+    TopExp::MapShapes(source.shape, TopAbs_EDGE, edges);
+    if (edges.IsEmpty() || edges.Extent() > 256 || wires.Extent() > 1)
+        throw std::invalid_argument("PATTERN_PATH_REQUIRES_SINGLE_CHAIN");
+    std::vector<TopoDS_Edge> ordered;
+    if (edges.Extent() == 1) ordered.push_back(TopoDS::Edge(edges(1)));
+    else {
+        const auto wire=wires.Extent()==1?TopoDS::Wire(wires(1)):detail::geometry_features::wire(source.shape);
+        for (BRepTools_WireExplorer it(wire); it.More(); it.Next()) ordered.push_back(it.Current());
+    }
+    if (ordered.size() != static_cast<size_t>(edges.Extent()))
+        throw std::invalid_argument("PATTERN_PATH_REQUIRES_SINGLE_CHAIN");
+    if (reverse) {
+        std::reverse(ordered.begin(), ordered.end());
+        for (auto& e : ordered) e.Reverse();
+    }
+    std::vector<double> ends;
+    double total=0;
+    for (const auto& e:ordered) {
+        BRepAdaptor_Curve c(e);
+        const double length=GCPnts_AbscissaPoint::Length(c,c.FirstParameter(),c.LastParameter(),1e-7);
+        if (!(length>1e-7) || !std::isfinite(length)) throw std::invalid_argument("PATTERN_PATH_DEGENERATE");
+        total+=length;ends.push_back(total);
+    }
+    const bool closed=TopExp::FirstVertex(ordered.front(),true).IsSame(TopExp::LastVertex(ordered.back(),true));
+    auto point=[&](double distance){
+        const size_t i=std::min<size_t>(std::lower_bound(ends.begin(),ends.end(),distance)-ends.begin(),ends.size()-1);
+        const double local=distance-(i?ends[i-1]:0);
+        BRepAdaptor_Curve c(ordered[i]);
+        const bool reversed=ordered[i].Orientation()==TopAbs_REVERSED;
+        const double a=reversed?c.LastParameter():c.FirstParameter(),b=reversed?c.FirstParameter():c.LastParameter();
+        if(local<=0)return c.Value(a);
+        if(distance>=ends[i])return c.Value(b);
+        GCPnts_AbscissaPoint at(1e-7,c,reversed?-local:local,a);
+        if(!at.IsDone())throw std::invalid_argument("PATTERN_PATH_ABSCISSA_FAILED");
+        return c.Value(at.Parameter());
+    };
+    const auto start=point(0);
+    for(auto& member:spec.pattern_placements){
+        if(runtime.cancelled && runtime.cancelled())throw std::runtime_error("EVALUATION_CANCELLED");
+        if(member.slot>=count)throw std::invalid_argument("PATTERN_PATH_SLOT_INVALID");
+        const auto p=point(total*member.slot/(closed?count:std::max(1u,count-1)));
+        member.matrix={1,0,0,p.X()-start.X(),0,1,0,p.Y()-start.Y(),0,0,1,p.Z()-start.Z()};
+    }
+}
+
 ToolBuild make_pattern_tool(const ToolBuild& source, const ProfilePadSpec& spec,
                             const TopoDS_Shape& target) {
     if (spec.pattern_placements.empty() || spec.pattern_placements.size() > 256)
@@ -1672,10 +1731,8 @@ ToolBuild make_pattern_tool(const ToolBuild& source, const ProfilePadSpec& spec,
     if (source.named.size() > 100000 / spec.pattern_placements.size() ||
         source.through_holes.size() > 100000 / spec.pattern_placements.size())
         throw std::invalid_argument("PATTERN_TOPOLOGY_BUDGET");
-    if (!spec.pattern_result_mode.empty() && spec.pattern_result_mode!="COMBINE" && spec.pattern_result_mode!="INDEPENDENT")
+    if (!spec.pattern_result_mode.empty() && spec.pattern_result_mode!="COMBINE" && spec.pattern_result_mode!="MEMBER_TOOLS")
         throw std::invalid_argument("PATTERN_RESULT_MODE_INVALID");
-    if (spec.pattern_result_mode=="INDEPENDENT" && spec.body_operation!="ADD")
-        throw std::invalid_argument("PATTERN_INDEPENDENT_REQUIRES_ADDITIVE_SOURCE");
     ToolBuild output;
     output.feature_id = spec.feature_id;
     output.topology_history_complete = source.topology_history_complete;
@@ -1688,7 +1745,7 @@ ToolBuild make_pattern_tool(const ToolBuild& source, const ProfilePadSpec& spec,
     std::set<std::uint32_t> slots;
     bool seed = false;
     for (const auto& member : spec.pattern_placements) {
-        if (member.slot >= 256 || !slots.insert(member.slot).second)
+        if (member.slot >= 65536 || !slots.insert(member.slot).second)
             throw std::invalid_argument("PATTERN_SLOT_INVALID");
         const auto& m = member.matrix;
         for (const auto value : m)
@@ -4322,6 +4379,68 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
 // close, but their UV boundaries do not. Join only two such invalid faces with
 // matching parameter frames and exactly one shared edge. No new material,
 // boundary curves or approximate replacement surfaces are introduced.
+using PatternRecipe = std::vector<const ProfilePadSpec*>;
+
+ToolBuild replay_modified_member(const PatternRecipe& recipe, ProfilePadSpec definition,
+                                 const ProfilePadSpec& pattern, const PatternPlacement& member,
+                                 const TopoDS_Shape& stock, const std::vector<NamedShape>& stock_names,
+                                 const PartRuntimeOptions& runtime, ShapeFacts& facts) {
+    ToolBuild base;
+    base.shape = stock;
+    base.named = stock_names;
+    base = private_stage(base);
+    // The target may contain the seed itself. Only the replayed version can
+    // supply a member-local pick. External supporting faces keep their names.
+    std::set<std::string> owners;
+    for (const auto* stage : recipe) owners.insert(stage->feature_id);
+    for (auto& entry : base.named) {
+        if (owners.count(entry.ref.feature_id))
+            entry.ref.feature_id = definition.feature_id + "/stock/" + entry.ref.feature_id;
+    }
+    definition.feature_id = recipe.front()->feature_id;
+    auto generator = build_generator_tool(definition, base.shape, base.named, &runtime);
+    auto branch = apply_body_operation(base.shape, base.named, generator, pattern.body_operation, false, &facts);
+    std::set<std::string> produced{definition.feature_id};
+    for (size_t i = 1; i < recipe.size(); ++i) {
+        facts.check();
+        const auto& modifier = *recipe[i];
+        for (const auto& pick : modifier.selections) {
+            if (produced.count(pick.feature_id)) continue;
+            // Asymmetric chamfers may refer to a fixed common support face.
+            const bool support = modifier.generator == "CHAMFER" && !modifier.chamfer_mode.empty() &&
+                modifier.selections.size() > 1 &&
+                std::any_of(branch.named.begin(), branch.named.end(), [&](const auto& entry) {
+                    return entry.shape.ShapeType() == TopAbs_FACE &&
+                        same_ref(entry.ref, {pick.feature_id, pick.output_slot, pick.source_ids});
+                });
+            if (!support) throw std::invalid_argument("PATTERN_MODIFIER_EXTERNAL_SELECTION:" + modifier.feature_id);
+        }
+        ++facts.stats->modifier_calls;
+        try {
+            branch = apply_local_modifier(branch.shape, branch.named, modifier, &facts);
+        } catch (const std::exception& e) {
+            facts.check();
+            throw std::invalid_argument(modifier.feature_id + ":" + e.what());
+        }
+        produced.insert(modifier.feature_id);
+    }
+    ToolBuild end;
+    end.shape = branch.shape;
+    end.named = std::move(branch.named);
+    end.feature_id = recipe.back()->feature_id;
+    auto delta = material_range_tool(base, end, pattern.body_operation, definition.feature_id);
+    ToolBuild result;
+    result.shape = delta.shape;
+    result.feature_id = pattern.feature_id;
+    result.private_boolean = true;
+    const auto prefix = "MEMBER/" + std::to_string(member.slot) + "/";
+    for (const auto& entry : delta.named) {
+        auto slot = prefix + make_geometry_id(end.feature_id + "/" + ref_key(entry.ref));
+        append_generated(result, entry.ref, {pattern.feature_id, slot, entry.ref.source_ids}, entry.shape);
+    }
+    return result;
+}
+
 TopoDS_Shape repair_split_cylindrical_faces(const TopoDS_Shape& shape) {
     TopTools_MapOfShape candidates, consumed;
     BRepCheck_Analyzer analysis(shape);
@@ -5141,28 +5260,51 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
             ToolBuild tool;
             const bool split_owner = spec.generator == "SPLIT_BODY";
             const bool split_output = spec.generator == "SPLIT_RESULT";
+            const bool pattern_output=spec.generator=="PATTERN_RESULT";
             const bool modifier = spec.generator == "FILLET" || spec.generator == "CHAMFER" ||
                                   spec.generator == "DRAFT" || spec.generator == "SHELL" || spec.generator == "SPLIT_FACE";
             if(!modifier && !split_owner && !split_output && spec.generator!="SOLID_PATTERN" && spec.generator!="BOOLEAN")++stats.generator_calls;
             if (modifier || split_owner) {
                 tool.feature_id = spec.feature_id;
             } else if (spec.generator == "SOLID_PATTERN") {
-                const auto& pattern_spec=spec;
+                auto pattern_spec=spec;
+                resolve_pattern_path(pattern_spec,runtime);
+                auto pattern_stock=input_shape;
+                std::vector<NamedShape> target_names;
+                if(!spec.tools.empty()){
+                    if(spec.pattern_result_mode!="MEMBER_TOOLS" || spec.tools.size()!=1)throw std::invalid_argument("PATTERN_TARGET_STAGE_INVALID");
+                    GeometryFeatureInput input;input.source=std::make_shared<BodyToolInput>(spec.tools.front());
+                    const auto target=detail::read_geometry_input(input);
+                    validate_body_solid_set(target.shape);
+                    pattern_stock=target.shape;
+                    for(const auto& n:target.named)target_names.push_back({n.ref,n.shape});
+                }
+                const auto& pattern_names=spec.tools.empty()?input_named:target_names;
                 auto sources=pattern_spec.additional_pattern_sources;sources.insert(sources.begin(),{pattern_spec.pattern_source_feature_id,pattern_spec.pattern_source_kind,pattern_spec.pattern_start_feature_id});
                 if(sources.size()>32)throw std::invalid_argument("PATTERN_SEED_SET_INVALID");
                 ToolBuild aggregate;aggregate.topology_history_complete=true;BRep_Builder seed_builder;
                 TopoDS_Compound seed_shapes,fixed_shapes;seed_builder.MakeCompound(seed_shapes);seed_builder.MakeCompound(fixed_shapes);
                 bool has_fixed=false;
                 std::set<std::string> source_ids;
-                std::vector<ProfilePadSpec> replay_definitions;
+                std::vector<PatternRecipe> replay_definitions;
+                size_t replay_steps=0;
                 for(const auto& source:sources){
                 if(!source_ids.insert(source.feature_id).second)throw std::invalid_argument("PATTERN_SEED_DUPLICATE");
                 auto spec=pattern_spec;spec.pattern_source_feature_id=source.feature_id;spec.pattern_source_kind=source.source_kind;spec.pattern_start_feature_id=source.start_feature_id;
                 ToolBuild resolved;
                 if(source.source_kind=="FEATURE_REEXECUTION") {
-                    const auto found=std::find_if(specs.begin(),specs.begin()+spec_index,[&](const auto& input){return input.feature_id==source.feature_id;});
-                    if(found==specs.begin()+spec_index||!reexecution_generator(found->generator)||found->body_id!=pattern_spec.body_id||!source.start_feature_id.empty()||(found->body_operation=="REMOVE"?"REMOVE":"ADD")!=pattern_spec.body_operation||found->body_operation=="INTERSECT")throw std::invalid_argument("PATTERN_REEXECUTION_SOURCE_INVALID");
-                    replay_definitions.push_back(*found);continue;
+                    const auto end=specs.begin()+spec_index;
+                    const auto find_stage=[&](const std::string& id){return std::find_if(specs.begin(),end,[&](const auto& f){return f.feature_id==id;});};
+                    const auto first=find_stage(source.start_feature_id.empty()?source.feature_id:source.start_feature_id);
+                    const auto last=find_stage(source.feature_id);
+                    if(first==end||last==end||last<first||!reexecution_generator(first->generator)||first->body_id!=spec.body_id||(first->body_operation=="REMOVE"?"REMOVE":"ADD")!=spec.body_operation||first->body_operation=="INTERSECT")throw std::invalid_argument("PATTERN_REEXECUTION_SOURCE_INVALID");
+                    PatternRecipe recipe{&*first};
+                    for(auto it=first+1;it<=last;++it){
+                        if(it->body_id!=spec.body_id || (it->generator!="FILLET" && it->generator!="CHAMFER" && it->generator!="DRAFT"))throw std::invalid_argument("PATTERN_RANGE_REEXECUTION_UNSUPPORTED");
+                        recipe.push_back(&*it);
+                    }
+                    replay_steps+=recipe.size();
+                    replay_definitions.push_back(std::move(recipe));continue;
                 }
                 const auto& stages = spec.pattern_source_kind == "GENERATOR_TOOL" ? pattern_tools : pattern_bodies;
                 if (spec.pattern_source_kind != "GENERATOR_TOOL" && spec.pattern_source_kind != "BODY_STAGE" && spec.pattern_source_kind != "FEATURE_DELTA")
@@ -5204,30 +5346,37 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                 }
                 aggregate.shape=seed_shapes;
                 if (has_fixed) aggregate.fixed_shape=fixed_shapes;
-                tool=make_pattern_tool(aggregate,pattern_spec,input_shape);
+                tool=make_pattern_tool(aggregate,pattern_spec,pattern_stock);
                 stats.generator_calls+=tool.through_holes.size();
-                if(replay_definitions.size()*(pattern_spec.pattern_placements.size()-1)>1024)throw std::invalid_argument("PATTERN_REEXECUTION_BUDGET");
-                for(const auto& source:replay_definitions)for(const auto& member:pattern_spec.pattern_placements) {
+                if(replay_steps*(pattern_spec.pattern_placements.size()-1)>1024)throw std::invalid_argument("PATTERN_REEXECUTION_BUDGET");
+                for(const auto& recipe:replay_definitions)for(const auto& member:pattern_spec.pattern_placements) {
                     if(!member.slot)continue;check_cancel();
-                    const auto definition=reexecution_definition(source,pattern_spec,member);
+                    const auto& source=*recipe.front();
+                    auto definition=reexecution_definition(source,pattern_spec,member);
                     ToolBuild part;
-                    try {part=build_generator_tool(definition,input_shape,input_named,&runtime);
-                        TopTools_ListOfShape members,targets;members.Append(part.shape);targets.Append(input_shape);
+                    try {
+                        if (recipe.size() > 1)
+                            part = replay_modified_member(recipe, definition, pattern_spec, member,
+                                                          pattern_stock, pattern_names, runtime, facts);
+                        else
+                            part = build_generator_tool(definition,pattern_stock,pattern_names,&runtime);
+                        TopTools_ListOfShape members,targets;members.Append(part.shape);targets.Append(pattern_stock);
                         if(pattern_spec.body_operation=="REMOVE"){BRepAlgoAPI_Common common;common.SetArguments(members);common.SetTools(targets);common.SetNonDestructive(Standard_True);common.Build();if(!common.IsDone()||!has_material(common.Shape()))throw std::invalid_argument("PATTERN_MEMBER_NO_MATERIAL_INTERSECTION");}
                         else {BRepAlgoAPI_Cut added;added.SetArguments(members);added.SetTools(targets);added.SetNonDestructive(Standard_True);added.Build();if(!added.IsDone()||!has_material(added.Shape()))throw std::invalid_argument("PATTERN_MEMBER_NO_MATERIAL_CHANGE");}
                     }
-                    catch(const std::exception& error){throw std::invalid_argument("PATTERN_MEMBER_FAILED:"+std::to_string(member.slot)+":"+source.feature_id+":"+error.what());}
+                    catch(const std::exception& error){check_cancel();throw std::invalid_argument("PATTERN_MEMBER_FAILED:"+std::to_string(member.slot)+":"+source.feature_id+":"+error.what());}
                     ++stats.generator_calls;
                     validate_body_solid_set(part.shape);auto closure=complete_boolean_topology_naming(part.shape,part.named,definition.feature_id);part.generated.insert(part.generated.end(),closure.begin(),closure.end());
-                    part=name_reexecution_member(std::move(part),pattern_spec,member,source.feature_id);
+                    if(recipe.size()==1)part=name_reexecution_member(std::move(part),pattern_spec,member,source.feature_id);
+                    tool.private_boolean |= part.private_boolean;
                     if(tool.named.size()+part.named.size()>100000)throw std::invalid_argument("PATTERN_TOPOLOGY_BUDGET");
                     seed_builder.Add(tool.shape,part.shape);
                     if(tool.fixed_shape.IsNull()){TopoDS_Compound fixed;seed_builder.MakeCompound(fixed);tool.fixed_shape=fixed;}
                     seed_builder.Add(tool.fixed_shape,part.shape);tool.fixed_named.insert(tool.fixed_named.end(),part.named.begin(),part.named.end());
                     tool.named.insert(tool.named.end(),part.named.begin(),part.named.end());tool.generated.insert(tool.generated.end(),part.generated.begin(),part.generated.end());
                 }
-            } else if (spec.generator == "BOOLEAN" || split_output) {
-                if ((split_output ? !result.IsNull() || spec.tools.size() != 1 : result.IsNull()) || spec.tools.empty() || spec.tools.size() > 32 ||
+            } else if (spec.generator == "BOOLEAN" || split_output || pattern_output) {
+                if ((pattern_output ? spec.tools.size()!=1 : split_output ? !result.IsNull() || spec.tools.size() != 1 : result.IsNull()) || spec.tools.empty() || spec.tools.size() > 32 ||
                     (spec.body_operation == "INTERSECT" && spec.tools.size() != 1))
                     throw std::invalid_argument("INVALID_BOOLEAN_INPUT");
                 tool.feature_id = spec.feature_id;
@@ -5303,7 +5452,7 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                 tool = build_generator_tool(spec,input_shape,input_named,&runtime);
             }
             topology_history_complete = topology_history_complete && tool.topology_history_complete;
-            const bool reusable_tool = !modifier && !split_owner && !split_output && spec.generator!="BOOLEAN" &&
+            const bool reusable_tool = !modifier && !split_owner && !split_output && spec.generator!="BOOLEAN" && !pattern_output &&
                 spec.extent!="TO_PLANE" && spec.extent!="TO_NEXT" && spec.extent!="TO_SURFACE" && (spec.extent!="THROUGH_ALL" || spec.generator=="HOLE") &&
                 (spec.generator!="HOLE" || spec.extent=="BLIND" || spec.extent=="THROUGH_ALL") && !tool.shape.IsNull();
             if (required_pattern_tools.count(spec.feature_id) && !reusable_tool)
@@ -5317,13 +5466,6 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                 if (cache_stages || required_pattern_tools.count(spec.feature_id))
                     pattern_tools.emplace(spec.feature_id, freeze_tool(tool));
             }
-            auto independent = [&]() {
-                BRep_Builder builder;TopoDS_Compound compound;builder.MakeCompound(compound);
-                builder.Add(compound,result);builder.Add(compound,tool.shape);
-                validate_body_solid_set(compound);
-                auto named=live_named;named.insert(named.end(),tool.named.begin(),tool.named.end());
-                return BodyOperationResult{compound,std::move(named),{}, {}};
-            };
             const auto apply_private_pattern = [&]() {
                 // Coincident forward/reverse Hole walls can make OCCT attach
                 // new pcurves to argument edges even in NonDestructive mode.
@@ -5347,7 +5489,7 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
             stats.generator_prepare_ms += std::chrono::duration<double,std::milli>(operation_started-exact_started).count();
             auto operation = spec.generator == "SOLID_PATTERN" && tool.shape.IsNull()
                 ? BodyOperationResult{result,live_named,{}, {}}
-                : spec.generator=="SOLID_PATTERN" && spec.pattern_result_mode=="INDEPENDENT" ? independent()
+                : spec.generator=="SOLID_PATTERN" && spec.pattern_result_mode=="MEMBER_TOOLS" ? BodyOperationResult{tool.shape,tool.named,{}, {}}
                 : spec.generator=="BOOLEAN" && spec.explicit_boolean_regions
                     ? assemble_boolean_regions(*impl_->boolean_partition(result,live_named,tool.shape,tool.region_named),result,live_named,tool,spec)
                 : spec.generator=="SOLID_PATTERN" && (tool.private_boolean || !tool.through_holes.empty()) ? apply_private_pattern()

@@ -225,6 +225,8 @@ struct ProfilePadSpec {
     std::vector<BooleanRegionRef> boolean_regions;
     std::vector<PatternSourceSpec> additional_pattern_sources;
     std::string pattern_source_feature_id, pattern_source_kind, pattern_start_feature_id;
+    std::shared_ptr<GeometryFeatureInput> pattern_path;
+    std::uint32_t pattern_path_count{};
     std::string pattern_result_mode;
     std::vector<PatternPlacement> pattern_placements;
     std::vector<ProfileRegionSpec> regions;

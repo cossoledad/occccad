@@ -45,7 +45,7 @@ func applyFeatureSuppression(modelJSON, payloadJSON json.RawMessage) (json.RawMe
 		if f.ID != payload.FeatureID {
 			continue
 		}
-		if (!isBodyFeature(f.Type) && f.Type != "SKETCH_PATTERN" && f.Type != "GEOMETRY") || f.Type == "IMPORT_BODY" || f.Type == "SPLIT_RESULT" {
+		if (!isBodyFeature(f.Type) && f.Type != "SKETCH_PATTERN" && f.Type != "GEOMETRY") || f.Type == "IMPORT_BODY" || f.Type == "SPLIT_RESULT" || f.Type == "PATTERN_RESULT" {
 			return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: feature does not support suppression", ErrValidation)
 		}
 		before := featureHistoryDefinition(*f)

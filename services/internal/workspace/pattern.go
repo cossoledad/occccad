@@ -15,6 +15,8 @@ import (
 // Coordinates use the owner's frame (mm); angles are degrees. Count includes slot
 // zero. Skipping a slot never changes the identity or placement of another slot.
 type PatternDefinition struct {
+	SecondCount        float64                `json:"secondCount,omitempty"`
+	SecondSpacing      float64                `json:"secondSpacing,omitempty"`
 	MirrorPlaneID      string                 `json:"mirrorPlaneId,omitempty"`
 	MirrorPlane        *FeatureSelection      `json:"mirrorPlane,omitempty"`
 	DirectionReference *SketchGeometryRef     `json:"directionReference,omitempty"`
@@ -37,7 +39,7 @@ type PatternDefinition struct {
 const maxPatternMembers = 256
 const maxPatternReexecutionCalls = 1024
 
-func validatePatternReexecutionBudget(p *FeaturePattern) error {
+func validatePatternReexecutionBudget(p *FeaturePattern, history ...map[string]Feature) error {
 	if p == nil || !positiveFinite(p.Count) || p.Count > maxPatternMembers || math.Trunc(p.Count) != p.Count {
 		return nil
 	}
@@ -45,19 +47,26 @@ func validatePatternReexecutionBudget(p *FeaturePattern) error {
 	for _, s := range patternSeeds(p) {
 		if s.SourceKind == "FEATURE_REEXECUTION" {
 			sources++
+			if len(history) > 0 && s.StartFeatureID != "" {
+				first, last := history[0][s.StartFeatureID], history[0][s.Source.FeatureID]
+				for _, f := range history[0] {
+					if f.BodyID == first.BodyID && f.Order > first.Order && f.Order <= last.Order && !f.Suppressed && isBodyFeature(f.Type) {
+						sources++
+					}
+				}
+			}
 		}
 	}
-	skipped := map[int]bool{}
-	for _, slot := range p.SkippedSlots {
-		skipped[slot] = true
+	var earlier map[string]Feature
+	if len(history) > 0 {
+		earlier = history[0]
 	}
-	members := 0
-	for slot := 1; slot < int(p.Count); slot++ {
-		if !skipped[slot] {
-			members++
-		}
+	slots, err := formalPatternSlots(p, earlier)
+	if err != nil {
+		return err
 	}
-	if members*sources > maxPatternReexecutionCalls {
+	members := len(slots) - 1
+	if members*sources*max(1, len(p.TargetBodyIDs)) > maxPatternReexecutionCalls {
 		return fmt.Errorf("%w: PATTERN_REEXECUTION_BUDGET", ErrValidation)
 	}
 	return nil
@@ -74,10 +83,16 @@ func patternSeeds(p *FeaturePattern) []PatternSeed {
 }
 
 type FeaturePattern struct {
-	AxisReference     *GeometricInput `json:"axisReference,omitempty"`
-	CenterGeometry    *GeometricInput `json:"centerGeometry,omitempty"`
-	AdditionalSources []PatternSeed   `json:"additionalSources,omitempty"`
-	ResultMode        string          `json:"resultMode,omitempty"` // COMBINE | INDEPENDENT
+	LayoutFeatureID   string             `json:"layoutFeatureId,omitempty"`
+	SecondAxis        *GeometricInput    `json:"secondAxis,omitempty"`
+	Path              *GeometricInput    `json:"path,omitempty"`
+	ReferencePoints   []PatternPointSlot `json:"referencePoints,omitempty"`
+	NextReferenceSlot int                `json:"nextReferenceSlot,omitempty"`
+	AxisReference     *GeometricInput    `json:"axisReference,omitempty"`
+	CenterGeometry    *GeometricInput    `json:"centerGeometry,omitempty"`
+	AdditionalSources []PatternSeed      `json:"additionalSources,omitempty"`
+	TargetBodyIDs     []string           `json:"targetBodyIds,omitempty"`
+	ResultMode        string             `json:"resultMode,omitempty"` // COMBINE | INDEPENDENT
 	PatternDefinition
 	Source         FeatureStageRef `json:"source"`
 	SourceKind     string          `json:"sourceKind"`               // SKETCH_FRAME, GENERATOR_TOOL, BODY_STAGE, FEATURE_DELTA, FEATURE_REEXECUTION
@@ -154,7 +169,10 @@ func validateFeaturePattern(f Feature, earlier map[string]Feature) error {
 	if (p.AxisReference != nil || p.CenterGeometry != nil) && (f.Type != "SOLID_PATTERN" || p.Kind == "MIRROR" || p.AxisReference != nil && p.AxisEntityID != "" || p.CenterGeometry != nil && (p.Kind != "CIRCULAR" || p.CenterReference != nil || !validSolidPoint(PatternPointReference{Geometry: p.CenterGeometry}))) {
 		return fmt.Errorf("%w: PATTERN_SPATIAL_REFERENCE_INVALID", ErrValidation)
 	}
-	if err := validatePatternReexecutionBudget(p); err != nil {
+	if err := validateSolidLayout(f); err != nil {
+		return err
+	}
+	if err := validatePatternReexecutionBudget(p, earlier); err != nil {
 		return err
 	}
 	if len(p.AdditionalSources) > 0 {
@@ -193,7 +211,7 @@ func validateFeaturePattern(f Feature, earlier map[string]Feature) error {
 	if !ok || source.BodyID != p.Source.BodyID || source.Suppressed {
 		return fmt.Errorf("%w: PATTERN_SOURCE_STAGE_UNAVAILABLE", ErrValidation)
 	}
-	if p.SourceKind != "FEATURE_DELTA" && p.StartFeatureID != "" {
+	if p.SourceKind != "FEATURE_DELTA" && p.SourceKind != "FEATURE_REEXECUTION" && p.StartFeatureID != "" {
 		return fmt.Errorf("%w: PATTERN_RANGE_UNEXPECTED", ErrValidation)
 	}
 	if p.Kind == "MIRROR" && f.Type != "SOLID_PATTERN" {
@@ -214,6 +232,23 @@ func validateFeaturePattern(f Feature, earlier map[string]Feature) error {
 			return fmt.Errorf("%w: pattern requires an upstream sketch", ErrValidation)
 		}
 	} else {
+		if len(p.TargetBodyIDs) > 32 || p.ResultMode == "INDEPENDENT" && len(p.TargetBodyIDs) > 0 {
+			return fmt.Errorf("%w: PATTERN_TARGET_SET_INVALID", ErrValidation)
+		}
+		seenTargets := map[string]bool{}
+		for _, id := range p.TargetBodyIDs {
+			found := false
+			for _, up := range earlier {
+				if up.BodyID == id && isBodyFeature(up.Type) && !up.Suppressed {
+					found = true
+					break
+				}
+			}
+			if !found || seenTargets[id] {
+				return fmt.Errorf("%w: PATTERN_TARGET_STAGE_UNAVAILABLE", ErrValidation)
+			}
+			seenTargets[id] = true
+		}
 		if p.ResultMode != "" && p.ResultMode != "COMBINE" && p.ResultMode != "INDEPENDENT" {
 			return fmt.Errorf("%w: invalid pattern result mode", ErrValidation)
 		}
@@ -232,14 +267,27 @@ func validateFeaturePattern(f Feature, earlier map[string]Feature) error {
 			return fmt.Errorf("%w: solid pattern requires a stage in its own Body", ErrValidation)
 		}
 		if p.SourceKind == "GENERATOR_TOOL" {
-			if !replicationSource(source).Tool {
+			if !replicationSource(source, earlier).Tool {
 				return fmt.Errorf("%w: PATTERN_REEXECUTION_UNSUPPORTED", ErrValidation)
 			}
 			if f.Operation != source.Operation && !(source.Operation == "NEW_BODY" && f.Operation == "ADD") {
 				return fmt.Errorf("%w: pattern operation must match seed tool", ErrValidation)
 			}
 		} else if p.SourceKind == "FEATURE_REEXECUTION" {
-			if !replicationSource(source).Reexecution || f.Operation != materialRangeOperation(source) {
+			start := source
+			if p.StartFeatureID != "" {
+				var ok bool
+				start, ok = earlier[p.StartFeatureID]
+				if !ok || start.BodyID != source.BodyID || start.Suppressed || start.Order >= source.Order || !replicationSource(source).RangeModifier {
+					return fmt.Errorf("%w: PATTERN_RANGE_INVALID", ErrValidation)
+				}
+				for _, member := range earlier {
+					if member.BodyID == start.BodyID && isBodyFeature(member.Type) && member.Order > start.Order && member.Order <= source.Order && !replicationSource(member).RangeModifier {
+						return fmt.Errorf("%w: PATTERN_RANGE_REEXECUTION_UNSUPPORTED", ErrValidation)
+					}
+				}
+			}
+			if !replicationSource(start).Reexecution || f.Operation != materialRangeOperation(start) {
 				return fmt.Errorf("%w: PATTERN_REEXECUTION_SOURCE_INVALID", ErrValidation)
 			}
 		} else if p.SourceKind == "FEATURE_DELTA" {
@@ -494,10 +542,16 @@ type patternParameter struct {
 }
 
 func patternParameters(p *PatternDefinition) []patternParameter {
-	if p == nil || p.Kind == "MIRROR" {
+	if p == nil || p.Kind == "MIRROR" || p.Kind == "REFERENCE" || p.Kind == "FOLLOW" {
 		return nil
 	}
 	result := []patternParameter{{"count", "1", p.Count, modelcore.Dimensionless}}
+	if p.Kind == "PATH" {
+		return result
+	}
+	if p.Kind == "GRID" {
+		return append(result, patternParameter{"spacing", "mm", p.Spacing, modelcore.LengthDimension}, patternParameter{"secondCount", "1", p.SecondCount, modelcore.Dimensionless}, patternParameter{"secondSpacing", "mm", p.SecondSpacing, modelcore.LengthDimension})
+	}
 	if p.Kind == "LINEAR" {
 		return append(result, patternParameter{"spacing", "mm", p.Spacing, modelcore.LengthDimension})
 	}
@@ -527,7 +581,14 @@ func resolvePatternParameters(featureID, prefix string, p *PatternDefinition, va
 			p.Angle = v
 		case "phase":
 			p.Phase = v
+		case "secondCount":
+			p.SecondCount = v
+		case "secondSpacing":
+			p.SecondSpacing = v
 		}
+	}
+	if solidLayout(p.Kind) {
+		return validateLayoutDimensions(*p)
 	}
 	_, err := patternPlacements(*p)
 	return err
@@ -630,14 +691,14 @@ func effectivePatternSeeds(model PartModel, p *FeaturePattern) []PatternSeed {
 	for i, seed := range seeds {
 		covered := false
 		for j, other := range seeds {
-			if i == j || other.SourceKind != "FEATURE_DELTA" || seed.Source.BodyID != other.Source.BodyID {
+			if i == j || (other.StartFeatureID == "" || other.SourceKind != "FEATURE_DELTA" && other.SourceKind != "FEATURE_REEXECUTION") || seed.Source.BodyID != other.Source.BodyID {
 				continue
 			}
-			if seed.SourceKind == "GENERATOR_TOOL" && seed.Source.FeatureID == other.StartFeatureID {
+			if (seed.SourceKind == "GENERATOR_TOOL" || seed.SourceKind == "FEATURE_REEXECUTION" && seed.StartFeatureID == "") && seed.Source.FeatureID == other.StartFeatureID {
 				covered = true
 				break
 			}
-			if seed.SourceKind == "FEATURE_DELTA" && seed.StartFeatureID == other.StartFeatureID {
+			if (seed.SourceKind == "FEATURE_DELTA" || seed.SourceKind == "FEATURE_REEXECUTION") && seed.StartFeatureID == other.StartFeatureID {
 				rangePattern := *p
 				rangePattern.Source = other.Source
 				rangePattern.StartFeatureID = other.StartFeatureID

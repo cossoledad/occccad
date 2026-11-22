@@ -561,6 +561,8 @@ type Feature struct {
 	NeutralPlane       *FeatureSelection       `json:"neutralPlane,omitempty"`
 	SplitKeepSide      string                  `json:"splitKeepSide,omitempty"`
 	SplitBodyID        string                  `json:"splitBodyId,omitempty"`
+	PatternParentID    string                  `json:"patternParentId,omitempty"`
+	PatternMemberSlot  int                     `json:"patternMemberSlot,omitempty"`
 	SplitParentID      string                  `json:"splitParentId,omitempty"`
 	NeutralPlaneID     string                  `json:"neutralPlaneId,omitempty"`
 	Extent             string                  `json:"extent,omitempty"`
@@ -1436,6 +1438,7 @@ type CommandPreview struct {
 	ModelHash            string                               `json:"modelHash"`
 	Artifact             *Artifact                            `json:"artifact,omitempty"`
 	ResultBodyID         string                               `json:"resultBodyId,omitempty"`
+	OutputArtifacts      []*Artifact                          `json:"outputArtifacts,omitempty"`
 	SplitResultArtifact  *Artifact                            `json:"splitResultArtifact,omitempty"`
 	ResultBodyName       string                               `json:"resultBodyName,omitempty"`
 	BodyAssignment       string                               `json:"bodyAssignment,omitempty"`

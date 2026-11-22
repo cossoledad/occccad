@@ -114,6 +114,8 @@ type ProfilePad struct {
 	TerminationSurface                                  *modelcore.SemanticTopologyRef
 	ProfileOrigins                                      []ProfileOrigin
 	SweepPath                                           *SweepPath
+	PatternPath                                         *workerv1.GeometryFeatureInput
+	PatternPathCount                                    uint32
 	PatternResultMode                                   string
 	PatternSourceFeatureID, PatternSourceKind           string
 	PatternStartFeatureID                               string
@@ -168,6 +170,7 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		}
 		value.PatternSourceFeatureId, value.PatternSourceKind = pad.PatternSourceFeatureID, pad.PatternSourceKind
 		value.PatternStartFeatureId = pad.PatternStartFeatureID
+		value.PatternPath, value.PatternPathCount = pad.PatternPath, pad.PatternPathCount
 		value.PatternResultMode = pad.PatternResultMode
 		for _, seed := range pad.AdditionalPatternSources {
 			value.AdditionalPatternSources = append(value.AdditionalPatternSources, &workerv1.PatternSource{FeatureId: seed.FeatureID, SourceKind: seed.SourceKind, StartFeatureId: seed.StartFeatureID})

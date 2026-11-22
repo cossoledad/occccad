@@ -71,7 +71,11 @@ func (handler commandHandler) TargetDocumentTypes() []string {
 	return []string{handler.documentType}
 }
 func (handler commandHandler) Apply(model, payload json.RawMessage) (json.RawMessage, modelcore.ChangeSet, error) {
-	return handler.apply(model, payload)
+	next, set, err := handler.apply(model, payload)
+	if err != nil || handler.documentType == "PRODUCT" {
+		return next, set, err
+	}
+	return reconcilePatternCommand(next, set)
 }
 
 var workspaceCommandRegistry = mustWorkspaceRegistry()
@@ -1325,7 +1329,7 @@ func applyCreateFeature(modelJSON, payloadJSON json.RawMessage) (json.RawMessage
 	if !geometricOwner && bodyIndex(model, payload.Feature.BodyID) < 0 {
 		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: target Body does not exist", ErrValidation)
 	}
-	if payload.Feature.Type == "SPLIT_RESULT" {
+	if payload.Feature.Type == "SPLIT_RESULT" || payload.Feature.Type == "PATTERN_RESULT" {
 		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: split result is owned by its parent", ErrValidation)
 	}
 	if payload.Feature.Type == "SPLIT_BODY" {

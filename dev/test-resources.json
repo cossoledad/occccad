@@ -474,6 +474,14 @@
     ]
   },
   {
+    "path": "services/internal/control/cross_feature_pattern_integration_test.go",
+    "resources": [
+      "configured Worker executable",
+      "configured development database and ArtifactStore",
+      "fixture dependency: services/internal/control/feature_association_integration_test.go#featureAssociationRuntimeService"
+    ]
+  },
+  {
     "path": "services/internal/control/cut_hole_naming_integration_test.go",
     "resources": [
       "configured Worker executable",

@@ -19,6 +19,7 @@ func featureInputs(f Feature) []featureInput {
 			out = append(out, featureInput{Role: role, EntityKind: "FEATURE", FeatureID: id, EntityID: entity, MemberSlot: slot})
 		}
 	}
+	add("PATTERN_PARENT", f.PatternParentID, "", nil)
 	add("SPLIT_PARENT", f.SplitParentID, "", nil)
 	axis := func(id string) {
 		parts := strings.Split(id, ":")
@@ -125,6 +126,7 @@ func featureInputs(f Feature) []featureInput {
 		add("TOOL", t.FeatureID, "", nil)
 	}
 	if f.Pattern != nil {
+		add("PATTERN_LAYOUT", f.Pattern.LayoutFeatureID, "", nil)
 		if f.Pattern.MirrorPlaneID != "" {
 			out = append(out, featureInput{Role: "MIRROR_PLANE", EntityKind: "PLANE", FeatureID: f.Pattern.MirrorPlaneID})
 		}

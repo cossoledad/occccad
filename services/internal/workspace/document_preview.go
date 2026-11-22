@@ -219,9 +219,25 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			artifact.Result = &modelcore.GeometryResultReference{FeatureID: geometryFeatureID, ResultID: "result"}
 		}
 		var splitResultArtifact *Artifact
-		var splitVisuals map[string]bool
+		var outputArtifacts []*Artifact
+		var outputBodies []string
+		previousOutputs := map[string]bool{}
+		for _, f := range beforeModel.Features {
+			if definition.ID != "" && f.PatternParentID == definition.ID && !f.Suppressed {
+				previousOutputs[f.ID] = true
+			}
+		}
+		for _, f := range model.Features {
+			if definition.ID != "" && f.PatternParentID == definition.ID && (!f.Suppressed || previousOutputs[f.ID]) {
+				outputBodies = append(outputBodies, f.BodyID)
+			}
+		}
+		var splitVisuals = map[string]bool{}
 		if definition.Type == "SPLIT_BODY" && !definition.Suppressed {
-			index := bodyIndex(model, definition.SplitBodyID)
+			outputBodies = append(outputBodies, definition.SplitBodyID)
+		}
+		for _, outputBody := range outputBodies {
+			index := bodyIndex(model, outputBody)
 			if index < 0 {
 				return CommandPreview{}, fmt.Errorf("%w: missing split output Body", ErrValidation)
 			}
@@ -239,8 +255,12 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			}
 			sibling.GeometryKey = key
 			output.BodyID, output.RepresentationKind = sibling.ID, "TRANSIENT_PREVIEW"
-			splitResultArtifact = &output
-			splitVisuals = map[string]bool{output.Representations["VISUAL"].ObjectID: true}
+			if definition.Type == "SPLIT_BODY" {
+				splitResultArtifact = &output
+			} else {
+				outputArtifacts = append(outputArtifacts, &output)
+			}
+			splitVisuals[output.Representations["VISUAL"].ObjectID] = true
 		}
 		bodyName := ""
 		bodyAssignment := "TARGET_BODY"
@@ -302,7 +322,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			ReferenceGeometry: datumPreviewReferences(prepared.command, model), ParameterCandidates: parameterPreviewCandidates(prepared.command, model),
 			PreviewID: previewID, BaseVersionID: prepared.headRevision,
 			BaseSequence: prepared.headSequence, ModelHash: modelHash, Artifact: &artifact,
-			SplitResultArtifact: splitResultArtifact, ResultBodyID: bodyID, ResultBodyName: bodyName, BodyAssignment: bodyAssignment,
+			OutputArtifacts: outputArtifacts, SplitResultArtifact: splitResultArtifact, ResultBodyID: bodyID, ResultBodyName: bodyName, BodyAssignment: bodyAssignment,
 			SketchCandidates: solvedSketchPreviewCandidates(prepared.command, model),
 		}, nil
 	}()

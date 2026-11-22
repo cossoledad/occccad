@@ -51,7 +51,7 @@ function SolidFeatureDefinitionEditor({ view, feature, digest, unit, occurrenceP
     onSketch?:(draft:SolidFeatureDraft,sketchId?:string)=>void;
     onClose: () => void;
     onApply: (input: Record<string, unknown>) => Promise<unknown>;
-    onPreview: (artifact?: Artifact, operation?: Feature["operation"], sketchFeatureId?:string,splitResult?:Artifact) => void;
+    onPreview: (artifact?: Artifact, operation?: Feature["operation"], sketchFeatureId?:string,splitResult?:Artifact[]) => void;
     onSelectionSession: (session?: FeatureSelectionSession) => void;
     onInputArtifact: (artifact?: Artifact | Artifact[]) => void;
 }) {

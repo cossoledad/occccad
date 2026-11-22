@@ -48,8 +48,8 @@ func protectFeatureRanges(before, after PartModel, blocked func(Feature, string)
 				p.Source = seed.Source
 				p.SourceKind = seed.SourceKind
 				p.StartFeatureID = seed.StartFeatureID
-				if p.SourceKind == "FEATURE_DELTA" && !slices.Equal(rangeMembers(before, &p), rangeMembers(after, &p)) {
-					return blocked(f, "FEATURE_DELTA range membership/order is protected")
+				if (p.SourceKind == "FEATURE_DELTA" || p.SourceKind == "FEATURE_REEXECUTION" && p.StartFeatureID != "") && !slices.Equal(rangeMembers(before, &p), rangeMembers(after, &p)) {
+					return blocked(f, p.SourceKind+" range membership/order is protected")
 				}
 			}
 		}
@@ -69,7 +69,7 @@ func insertFeatureCandidate(m *PartModel, p createFeaturePayload) error {
 	switch {
 	case p.Feature.Type == "SKETCH" && p.Feature.Sketch != nil:
 		// A sketch boundary can share an earlier solid input with subsequent sketches.
-	case isLocalModifier(p.Feature.Type):
+	case isLocalModifier(p.Feature.Type), p.Feature.Type == "SOLID_PATTERN":
 		if !isBodyFeature(anchor.Type) {
 			return insertionBlocked(anchor, "sketch/modifier creation requires a solid boundary")
 		}
@@ -120,7 +120,7 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 	if !insert {
 		return nil
 	}
-	validType := c.TypeURI == typeCreateModifierFeature && isLocalModifier(p.Feature.Type) || c.TypeURI == typeCreateSketch && p.Feature.Type == "SKETCH" || c.TypeURI == typeCreateSolidFeature && historicalGenerator(p.Feature.Type)
+	validType := c.TypeURI == typeCreatePattern && p.Feature.Type == "SOLID_PATTERN" || c.TypeURI == typeCreateModifierFeature && isLocalModifier(p.Feature.Type) || c.TypeURI == typeCreateSketch && p.Feature.Type == "SKETCH" || c.TypeURI == typeCreateSolidFeature && historicalGenerator(p.Feature.Type)
 	if !validType || p.InsertionVersionID != head {
 		return insertionBlocked(p.Feature, "insertion Revision or command type is invalid")
 	}
@@ -245,6 +245,9 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 		}
 	}
 	references := []*FeatureSelection{p.Feature.NeutralPlane, p.Feature.TerminationPlane, p.Feature.TerminationSurface}
+	if p.Feature.Pattern != nil {
+		references = append(references, p.Feature.Pattern.MirrorPlane)
+	}
 	boundaryRefs := loftBoundaryPicks(p.Feature)
 	for i := range boundaryRefs {
 		references = append(references, &boundaryRefs[i])

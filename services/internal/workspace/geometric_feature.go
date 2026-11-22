@@ -888,7 +888,7 @@ func (s *Service) inferSelectionOwner(ctx context.Context, documentID string, re
 }
 
 func qualifyGeometryInputs(documentID string, f Feature) error {
-	var inputs []GeometricInput
+	inputs := solidGeometryReferences(f)
 	if f.Sweep != nil && f.Sweep.Path.Geometry != nil {
 		inputs = append(inputs, *f.Sweep.Path.Geometry)
 	}

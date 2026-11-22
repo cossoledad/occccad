@@ -281,7 +281,15 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
     TERMINATION_SURFACE_UNRESOLVED:"原终止曲面已失效，请明确重新选择上游曲面。",
     TO_SURFACE_TARGET_REQUIRED:"请选择当前特征之前的实体曲面。",
     TO_NEXT_REQUIRES_TARGET_BODY:"到下一面需要已有目标实体，请先选择目标实体。",
-    PATTERN_REEXECUTION_BUDGET:"成员重执行超过1024次生成器预算，请减少成员或种子，或跳过部分槽位。",
+    PATTERN_REEXECUTION_BUDGET:"逐成员重算超过 1024 道工序，请减少成员、种子或目标。",
+    PATTERN_GRID_AXES_PARALLEL:"请选择两个不平行的阵列方向。",
+    PATTERN_LAYOUT_SOURCE_UNAVAILABLE:"参考阵列不可用，请重新选择上游阵列。",
+    PATTERN_REFERENCE_POINTS_COINCIDENT:"阵列点位置重合，请更换目标点。",
+    PATTERN_REFERENCE_POINT_DUPLICATE:"同一点已用于此阵列。",
+    PATTERN_PATH_REQUIRES_SINGLE_CHAIN:"请选择一条连通、无分叉的路径。",
+    PATTERN_PATH_REQUIRES_WIRE:"请选择有限曲线、线链或实体边。",
+    PATTERN_RESULT_UNAVAILABLE:"此工序依赖的阵列成员已停用，可在原阵列中恢复。",
+    PATTERN_TARGET_STAGE_UNAVAILABLE:"请选择在此工序前已有材料的目标实体。",
     PATTERN_MEMBER_FAILED:"阵列成员重执行失败，请查看成员槽位并修复来源、终止限制，或明确跳过该成员。",
     LOFT_SUPPORT_UNRESOLVED:"连续性支撑面已失效，请重新选择当前上游支撑。",
     LOFT_SUPPORT_REQUIRES_PARALLEL_ANALYTIC_EXTRUSION:"连续性当前支持平面、圆柱和线性挤出曲面的同方向延续，请调整支撑或端部方向。",
@@ -320,7 +328,7 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
   const move=raw.match(/MOVE_FEATURE_BLOCKED\[[^\]\n]+\]\s+([^:\n]+):/);
   const insertion=raw.match(/INSERT_FEATURE_BLOCKED\[[^\]\n]+\]\s+([^:\n]+):/);
   const dependency=code==="DEPENDENCY_IN_USE"?dependencyBlock(value.dependency):undefined;
-  const message=dependency?`无法删除“${dependency.subject.name}”：仍被 ${dependency.consumers.slice(0,3).map(c=>`“${c.name}”`).join("、")}${dependency.total>3?`等 ${dependency.total} 个对象`:""} 引用。请先编辑引用对象，更换或移除来源。`:error instanceof CommandInputError?error.message:move?(raw.includes("FEATURE_DELTA range membership/order is protected")?`调整顺序会改变 ${move[1]} 的加工范围，请保持整个范围及内部顺序。`:`${move[1]} 阻止本次顺序调整，请检查位置或依赖。`):insertion?(raw.includes("FEATURE_DELTA range membership/order is protected")?`插入会改变 ${insertion[1]} 的加工范围，请选择范围外的位置。`:`${insertion[1]} 未能通过插入检查，请调整位置或输入。`):reason?reasons[reason]:known.includes(raw)?raw:retryable?"操作未完成，可重试。":
+  const message=dependency?`无法删除“${dependency.subject.name}”：仍被 ${dependency.consumers.slice(0,3).map(c=>`“${c.name}”`).join("、")}${dependency.total>3?`等 ${dependency.total} 个对象`:""} 引用。请先编辑引用对象，更换或移除来源。`:error instanceof CommandInputError?error.message:move?(raw.includes("range membership/order is protected")?`调整顺序会改变 ${move[1]} 的加工范围，请保持整个范围及内部顺序。`:`${move[1]} 阻止本次顺序调整，请检查位置或依赖。`):insertion?(raw.includes("range membership/order is protected")?`插入会改变 ${insertion[1]} 的加工范围，请选择范围外的位置。`:`${insertion[1]} 未能通过插入检查，请调整位置或输入。`):reason?reasons[reason]:known.includes(raw)?raw:retryable?"操作未完成，可重试。":
     ["FEATURE_EDIT_STALE","STALE_VERSION","VERSION_CONFLICT","CAS_CONFLICT","PREVIEW_STALE","PREVIEW_CANDIDATE_STALE_OR_MISMATCHED","MECHANISM_ANALYSIS_STALE"].some(key=>code===key||raw.includes(key))?"模型已发生变化，请重新预览后确认。":"操作未完成，原因尚无法确定。可重试或检查当前输入。";
   return {message,details,code,requestId:value?.requestId??value?.correlationId,diagnosticId:value?.diagnosticId,phase:value?.phase,retryable,severity:retryable||dependency||code==='FEATURE_DOWNSTREAM_REPAIR_REQUIRED'?"warning":"error",dependency};
 }

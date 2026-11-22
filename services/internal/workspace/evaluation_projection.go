@@ -592,7 +592,7 @@ func validatePartStructure(model PartModel) error {
 		if b.CreatedByFeatureID != "" {
 			found := false
 			for _, f := range model.Features {
-				if f.ID == b.CreatedByFeatureID && f.BodyID == b.ID && (isSolidGenerator(f.Type) || f.Type == "LOFT" || f.Type == "SPLIT_RESULT" || isGeometryBodyFeature(f.Type)) {
+				if f.ID == b.CreatedByFeatureID && f.BodyID == b.ID && (isSolidGenerator(f.Type) || f.Type == "LOFT" || f.Type == "SPLIT_RESULT" || f.Type == "PATTERN_RESULT" || isGeometryBodyFeature(f.Type)) {
 					found = true
 					break
 				}
@@ -947,10 +947,13 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTipFeatureID), Target: key, Kind: modelcore.ReadGeometry})
 			}
 		}
+		if feature.PatternParentID != "" {
+			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + feature.PatternParentID), Target: key, Kind: modelcore.ReadGeometry})
+		}
 		if feature.Type == "SPLIT_RESULT" {
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + feature.SplitParentID), Target: key, Kind: modelcore.ReadGeometry})
 		}
-		if feature.Type == "HOLE" || feature.Type == "BOOLEAN" || feature.Type == "SOLID_PATTERN" || isLocalModifier(feature.Type) || feature.Type == "LOFT" {
+		if feature.Type == "HOLE" || feature.Type == "BOOLEAN" || feature.Type == "SOLID_PATTERN" || feature.Type == "PATTERN_RESULT" || isLocalModifier(feature.Type) || feature.Type == "LOFT" {
 			if bodyTipFeatureID != "" {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTipFeatureID), Target: key, Kind: modelcore.ReadGeometry})
 			}
@@ -1013,6 +1016,9 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 			}
 		}
 		if feature.Pattern != nil {
+			if id := feature.Pattern.LayoutFeatureID; id != "" {
+				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + id), Target: key, Kind: modelcore.ReadGeometry})
+			}
 			for _, seed := range patternSeeds(feature.Pattern) {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + seed.Source.FeatureID), Target: key, Kind: modelcore.ReadGeometry})
 				if seed.StartFeatureID != "" {

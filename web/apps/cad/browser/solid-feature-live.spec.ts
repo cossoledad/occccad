@@ -2315,3 +2315,56 @@ test('a sketch drives a wire point shared by a drilled base and a loft endpoint'
  expect(await measuredArtifactVolume(page,result.drilled)).toBeCloseTo(4000-16*Math.PI,5);
  expect(await measuredArtifactVolume(page,result.loftArtifact)).toBeCloseTo(4000/3,5);
 });
+
+test('grid locators preview all output bodies and preserve skipped slot identity',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','Grid locator fixture');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features.at(-1)!.id;
+  await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'ADD_RECTANGLE',first:{x:0,y:0},second:{x:2,y:2}}]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId:sketch,generator:'LINEAR_EXTRUDE',operation:'ADD',length:3});
+  return {id,source:v.part!.features.at(-1)!,head:v.document.versionId};
+ });
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();
+ const reveal=treeNavigator(page);
+ await openCommand(page,'阵列');
+ const d=page.getByRole('dialog',{name:'创建阵列',exact:true});
+ await d.getByLabel('阵列方式').getByText('二维',{exact:true}).click();
+ await expect(d.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await d.getByRole('button',{name:'选择种子',exact:true}).click();await reveal(seed.source.name!);
+ await page.locator(`[role=treeitem][data-tree-key$="pad:${seed.source.id}"]`).click();
+ for(const [field,axis] of [['方向','X Axis'],['第二方向','Y Axis']]){
+  await d.getByRole('button',{name:'选择'+field,exact:true}).click();await reveal(axis);
+  await page.getByRole('treeitem').filter({has:page.getByText(axis,{exact:true})}).last().click();
+ }
+ await d.getByLabel('数量',{exact:true}).fill('2');
+ await d.getByLabel('材料').getByText('独立实体',{exact:true}).click();
+ await d.getByLabel('跳过槽位（从 0 开始）',{exact:true}).fill('256');
+ await ready(page,d);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id);const children=v.part.features.filter((f:any)=>f.type==='PATTERN_RESULT');
+ expect(children.map((f:any)=>f.patternMemberSlot)).toEqual([1,257]);expect(v.part.bodies).toHaveLength(3);
+ for(const body of v.part.bodies)expect(await measuredArtifactVolume(page,v.artifacts[body.geometryKey])).toBeCloseTo(12,5);
+ await reveal(seed.source.name!);
+ const source=page.locator(`[role=treeitem][data-tree-key$="pad:${seed.source.id}"]`);
+ await source.click({button:'right'});
+ await page.getByRole('menuitem',{name:'对象',exact:true}).hover();
+ await page.getByRole('menuitem',{name:/^在此步骤后插入/}).hover();
+ await page.getByRole('menuitem',{name:'镜像',exact:true}).click();
+ const mirror=page.getByRole('dialog',{name:'创建镜像',exact:true});
+ await expect(mirror).toBeVisible();
+ const seedRow=mirror.getByRole('listitem').filter({hasText:seed.source.name});
+ if(!await seedRow.isVisible())await source.click();
+ await expect(seedRow).toBeVisible();await mirror.getByRole('button',{name:'选择镜像平面',exact:true}).click();
+ await reveal('YZ');await page.getByRole('treeitem').filter({has:page.getByText('YZ Plane',{exact:true})}).last().click();
+ await ready(page,mirror);expect((await current(page,seed.id)).document.versionId).toBe(v.document.versionId);
+ await mirror.getByRole('button',{name:confirmCommandName}).click();await expect(mirror).toHaveCount(0);
+ const inserted=await current(page,seed.id);
+ const anchor=inserted.part.features.findIndex((f:any)=>f.id===seed.source.id);
+ expect(inserted.part.features[anchor+1].pattern.kind).toBe('MIRROR');
+ expect(inserted.part.features[anchor+2].pattern.kind).toBe('GRID');
+ expect(inserted.part.features.filter((f:any)=>f.type==='PATTERN_RESULT').map((f:any)=>f.bodyId)).toEqual(children.map((f:any)=>f.bodyId));
+
+});

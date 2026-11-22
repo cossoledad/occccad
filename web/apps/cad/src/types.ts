@@ -119,6 +119,7 @@ export type CommandPreview = {
   modelHash: string;
   artifact?: Artifact;
   resultBodyId?: string;
+  outputArtifacts?:Artifact[];
   splitResultArtifact?: Artifact;
   resultBodyName?: string;
   bodyAssignment?: "TARGET_BODY" | "EXPLICIT_NEW_BODY";
@@ -167,7 +168,7 @@ export type DocumentProperties = {
   worker: { available: boolean; workerId?: string; occtVersion?: string; residentGeometryCount?: number; error?: string };
 };
 
-export type PatternDefinition = { directionReference?:SketchGeometryRef; reversed?:boolean; centerReference?:{sketchId?:string;axisEntityId?:string;reference:SketchGeometryRef}; axisEntityId?:string; id:string; kind:"LINEAR"|"CIRCULAR"|"MIRROR"; mirrorPlaneId?:string; mirrorPlane?:NonNullable<Feature["selections"]>[number]; distribution:"FIXED_STEP"|"TOTAL_SPAN"|"FULL_CIRCLE"; count:number; spacing?:number; angle?:number; phase?:number; origin:Vec3; direction:Vec3; skippedSlots?:number[]; suppressed?:boolean };
+export type PatternDefinition = { directionReference?:SketchGeometryRef; reversed?:boolean; centerReference?:{sketchId?:string;axisEntityId?:string;reference:SketchGeometryRef}; axisEntityId?:string; id:string; kind:"LINEAR"|"CIRCULAR"|"MIRROR"|"GRID"|"PATH"|"REFERENCE"|"FOLLOW"; secondCount?:number;secondSpacing?:number; mirrorPlaneId?:string; mirrorPlane?:NonNullable<Feature["selections"]>[number]; distribution:"FIXED_STEP"|"TOTAL_SPAN"|"FULL_CIRCLE"; count:number; spacing?:number; angle?:number; phase?:number; origin:Vec3; direction:Vec3; skippedSlots?:number[]; suppressed?:boolean };
 export type SketchPattern = PatternDefinition & {name?:string;entityIds:string[]};
 export type ThinWallDefinition={rib?:boolean;input:"REGIONS"|"CHAINS";mode:"ONE_SIDED"|"TWO_SIDED"|"SYMMETRIC";side:"LEFT"|"RIGHT";join:"MITER"|"ROUND";thickness:number;thickness2?:number;entityIds?:string[];reversed?:boolean;directions?:Array<{entityId:string;reversed?:boolean}>};
 export type LoftBoundaryDefinition={condition:"NORMAL"|"DIRECTION"|"G1"|"G2";magnitude:number;direction?:GeometricInput;directionEntityId?:string;reversed?:boolean;supports?:NonNullable<Feature["selections"]>};
@@ -192,7 +193,7 @@ export type Feature = {
  holePoint?:SolidPointReference;diameter?:number;depth?:number;holeStandard?:string; holeKind?:"SIMPLE"|"COUNTERBORE"|"COUNTERSINK";recessDiameter?:number;recessDepth?:number;countersinkAngle?:number;
  terminationPlaneId?:string;terminationPlane?:NonNullable<Feature["selections"]>[number];
  terminationSurface?:NonNullable<Feature["selections"]>[number];startOffset?:number;endOffset?:number;
-  pattern?:PatternDefinition & {axisReference?:GeometricInput;centerGeometry?:GeometricInput;additionalSources?:Array<{source:{bodyId:string;featureId:string};sourceKind:"AUTO"|"GENERATOR_TOOL"|"BODY_STAGE"|"FEATURE_DELTA"|"FEATURE_REEXECUTION";startFeatureId?:string}>;startFeatureId?:string;resultMode?:"COMBINE"|"INDEPENDENT";source:{bodyId:string;featureId:string};sourceKind:"AUTO"|"SKETCH_FRAME"|"GENERATOR_TOOL"|"BODY_STAGE"|"FEATURE_DELTA"|"FEATURE_REEXECUTION"};
+  pattern?:PatternDefinition & {layoutFeatureId?:string;secondAxis?:GeometricInput;path?:GeometricInput;referencePoints?:Array<{slot:number;point:GeometricInput}>;nextReferenceSlot?:number;targetBodyIds?:string[];axisReference?:GeometricInput;centerGeometry?:GeometricInput;additionalSources?:Array<{source:{bodyId:string;featureId:string};sourceKind:"AUTO"|"GENERATOR_TOOL"|"BODY_STAGE"|"FEATURE_DELTA"|"FEATURE_REEXECUTION";startFeatureId?:string}>;startFeatureId?:string;resultMode?:"COMBINE"|"INDEPENDENT";source:{bodyId:string;featureId:string};sourceKind:"AUTO"|"SKETCH_FRAME"|"GENERATOR_TOOL"|"BODY_STAGE"|"FEATURE_DELTA"|"FEATURE_REEXECUTION"};
   profileSelection?: {mode:"WHOLE_SKETCH"|"REGIONS";regionIds?:string[]};
   profileMemberSlot?:number;
   evaluationStatus?: "FAILED" | "BLOCKED" | "SUPPRESSED";
@@ -215,7 +216,7 @@ export type Feature = {
   splitKeepSide?: "POSITIVE"|"NEGATIVE";
   splitBodyId?: string;
   splitParentId?: string;
-  type: "GEOMETRY" | "THICKEN" | "MOVE_PLANAR_FACE" | "RESIZE_BORE" | "CLOSE_SURFACE" | "SWEEP" | "SKETCH_PATTERN" | "SOLID_PATTERN" | "SKETCH" | "sketch" | "PAD" | "pad" | "LINEAR_EXTRUDE" | "REVOLVE" | "IMPORT_BODY" | "BOOLEAN" | "FILLET" | "CHAMFER" | "DRAFT" | "SHELL" | "SPLIT_BODY" | "SPLIT_RESULT" | "SPLIT_FACE" | "LOFT" | "HOLE";
+  type: "GEOMETRY" | "THICKEN" | "MOVE_PLANAR_FACE" | "RESIZE_BORE" | "CLOSE_SURFACE" | "SWEEP" | "SKETCH_PATTERN" | "SOLID_PATTERN" | "SKETCH" | "sketch" | "PAD" | "pad" | "LINEAR_EXTRUDE" | "REVOLVE" | "IMPORT_BODY" | "BOOLEAN" | "FILLET" | "CHAMFER" | "DRAFT" | "SHELL" | "SPLIT_BODY" | "SPLIT_RESULT" | "PATTERN_RESULT" | "SPLIT_FACE" | "LOFT" | "HOLE";
   name?: string;
   plane?: PlaneName | "CUSTOM";
   sketch?: SketchFeature;

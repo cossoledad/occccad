@@ -21,6 +21,15 @@ func forSolidSpatialReference(f Feature, visit func(string, GeometricInput)) {
 		visit("AXIS", *f.AxisReference)
 	}
 	if f.Pattern != nil {
+		if f.Pattern.SecondAxis != nil {
+			visit("SECOND_AXIS", *f.Pattern.SecondAxis)
+		}
+		if f.Pattern.Path != nil {
+			visit("PATH", *f.Pattern.Path)
+		}
+		for _, station := range f.Pattern.ReferencePoints {
+			visit("STATION", station.Point)
+		}
 		if f.Pattern.AxisReference != nil {
 			visit("AXIS", *f.Pattern.AxisReference)
 		}

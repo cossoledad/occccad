@@ -1469,6 +1469,10 @@ onInsertAfter:(node,type)=>{
    const operation=type==="EXTRUDE_ADD"?"ADD":"REMOVE";
    setSolidEditor({feature:{id:"",type:"LINEAR_EXTRUDE",profile:anchor.sketch?anchor.id:undefined,profileSelection:anchor.sketch?{mode:"REGIONS",regionIds:[...(editingView.sketchAnalyses?.[anchor.id]?.regionIds??[])]}:undefined,bodyId:anchor.bodyId,operation,length:10,extent:"FINITE",reversed:defaultSolidReversed("LINEAR_EXTRUDE",operation)},insertion});return;
  }
+ if(type==="SOLID_PATTERN"||type==="MIRROR"){
+   const mirror=type==="MIRROR";
+   setSolidEditor({insertion,feature:{id:"",type:"SOLID_PATTERN",bodyId:anchor.bodyId,operation:"ADD",pattern:{id:"",kind:mirror?"MIRROR":"LINEAR",count:mirror?2:6,spacing:mirror?0:10,distribution:"FIXED_STEP",origin:[0,0,0],direction:[1,0,0],sourceKind:"AUTO",source:{bodyId:anchor.bodyId!,featureId:""}}}});return;
+ }
  if(type==="SWEEP"){setSolidEditor({feature:{id:"",type,bodyId:anchor.bodyId,operation:"ADD",sweep:{path:{sketchId:"",entityIds:[]},frameMode:"CORRECTED_FRENET",cornerMode:"MITER"}},insertion});return;}
  if(type==="REVOLVE"||type==="HOLE"||type==="LOFT"){
    const feature:Feature=type==="HOLE"?{id:"",type,bodyId:anchor.bodyId,operation:"REMOVE",extent:"BLIND",diameter:5,depth:10,reversed:true}:type==="LOFT"?{id:"",type,bodyId:anchor.bodyId,operation:"ADD",sections:[]}: {id:"",type,bodyId:anchor.bodyId,operation:"ADD",profile:anchor.sketch?anchor.id:undefined,profileSelection:anchor.sketch?{mode:"REGIONS",regionIds:[...(editingView.sketchAnalyses?.[anchor.id]?.regionIds??[])]}:undefined,angle:360,extent:"FINITE"};

@@ -1821,6 +1821,10 @@ public:
                 pad.pattern_source_feature_id = input.pattern_source_feature_id();
                 pad.pattern_source_kind = input.pattern_source_kind();
                 pad.pattern_start_feature_id = input.pattern_start_feature_id();
+                if (input.has_pattern_path()) {
+                    pad.pattern_path = std::make_shared<occccad::kernel::GeometryFeatureInput>(read_geometry_input(input.pattern_path(), input_artifact));
+                    pad.pattern_path_count = input.pattern_path_count();
+                }
                 pad.pattern_result_mode = input.pattern_result_mode();
                 if(input.additional_pattern_sources_size()>31)throw std::invalid_argument("PATTERN_SEED_SET_INVALID");
                 for(const auto& source:input.additional_pattern_sources())pad.additional_pattern_sources.push_back({source.feature_id(),source.source_kind(),source.start_feature_id()});

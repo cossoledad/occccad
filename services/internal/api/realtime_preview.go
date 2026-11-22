@@ -162,6 +162,9 @@ func (client *realtimeClient) startPreview(server *Server, ctx context.Context, 
 		// Never mutate the cached descriptor's map or expose inline mesh arrays.
 		result.Artifact = previewArtifactURL(input.DocumentID, result.PreviewID, result.Artifact)
 		result.SplitResultArtifact = previewArtifactURL(input.DocumentID, result.PreviewID, result.SplitResultArtifact)
+		for i, a := range result.OutputArtifacts {
+			result.OutputArtifacts[i] = previewArtifactURL(input.DocumentID, result.PreviewID, a)
+		}
 		if result.ReplacementView != nil {
 			for key, artifact := range result.ReplacementView.Artifacts {
 				refs := map[string]workspace.Representation{}

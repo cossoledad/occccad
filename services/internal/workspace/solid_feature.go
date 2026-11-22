@@ -19,7 +19,7 @@ func isLocalModifier(kind string) bool {
 }
 
 func isBodyFeature(kind string) bool {
-	return kind == "SPLIT_RESULT" || isGeometryBodyFeature(kind) || kind == "HOLE" || kind == "SOLID_PATTERN" || kind == "LOFT" || isLocalModifier(kind) || isSolidGenerator(kind) || kind == "IMPORT_BODY" || kind == "BOOLEAN"
+	return kind == "PATTERN_RESULT" || kind == "SPLIT_RESULT" || isGeometryBodyFeature(kind) || kind == "HOLE" || kind == "SOLID_PATTERN" || kind == "LOFT" || isLocalModifier(kind) || isSolidGenerator(kind) || kind == "IMPORT_BODY" || kind == "BOOLEAN"
 }
 
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
@@ -154,6 +154,14 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 	} else if f.SplitKeepSide != "" || f.SplitBodyID != "" {
 		return fmt.Errorf("%w: split fields require a body split", ErrValidation)
 	}
+	if f.Type == "PATTERN_RESULT" {
+		parent, ok := earlier[f.PatternParentID]
+		if !ok || parent.Type != "SOLID_PATTERN" || f.ID != patternResultStageID(parent.ID, f.BodyID, f.PatternMemberSlot) || f.BodyID == parent.BodyID || f.PatternMemberSlot > 0 && f.BodyID != "body-"+f.ID {
+			return fmt.Errorf("%w: PATTERN_RESULT_PARENT_INVALID", ErrValidation)
+		}
+	} else if f.PatternParentID != "" || f.PatternMemberSlot != 0 {
+		return fmt.Errorf("%w: PATTERN_RESULT_FIELDS_UNEXPECTED", ErrValidation)
+	}
 	if f.Type == "SPLIT_RESULT" {
 		parent, ok := earlier[f.SplitParentID]
 		if !ok || parent.Type != "SPLIT_BODY" || parent.SplitBodyID != f.BodyID || f.ID != splitResultID(parent.ID) {
@@ -242,8 +250,22 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 }
 
 func editSolidDefinition(model PartModel, current *Feature, replacement Feature, sources map[string]modelcore.ValueSource) (json.RawMessage, modelcore.ChangeSet, error) {
-	if current == nil || (!isBodyFeature(current.Type) && current.Type != "SKETCH_PATTERN" && current.Type != "GEOMETRY") || current.Type == "IMPORT_BODY" || current.Type == "SPLIT_RESULT" || current.Geometry != nil && current.Geometry.Kind == "IMPORTED" || replacement.Type != current.Type {
+	if current == nil || (!isBodyFeature(current.Type) && current.Type != "SKETCH_PATTERN" && current.Type != "GEOMETRY") || current.Type == "IMPORT_BODY" || current.Type == "SPLIT_RESULT" || current.Type == "PATTERN_RESULT" || current.Geometry != nil && current.Geometry.Kind == "IMPORTED" || replacement.Type != current.Type {
 		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: unsupported Feature definition edit", ErrValidation)
+	}
+	if old, next := current.Pattern, replacement.Pattern; old != nil && next != nil && old.Kind == "REFERENCE" && next.Kind == "REFERENCE" {
+		if next.NextReferenceSlot < old.NextReferenceSlot {
+			return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: PATTERN_REFERENCE_SLOT_REUSED", ErrValidation)
+		}
+		previous := map[int]bool{}
+		for _, station := range old.ReferencePoints {
+			previous[station.Slot] = true
+		}
+		for _, station := range next.ReferencePoints {
+			if station.Slot < old.NextReferenceSlot && !previous[station.Slot] {
+				return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: PATTERN_REFERENCE_SLOT_REUSED", ErrValidation)
+			}
+		}
 	}
 	if err := setGeometryTolerancePolicy(replacement.Geometry); err != nil {
 		return nil, modelcore.ChangeSet{}, err

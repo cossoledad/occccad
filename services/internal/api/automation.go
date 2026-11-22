@@ -225,6 +225,9 @@ func (server *Server) handleAutomationRequest(ctx context.Context, client *realt
 func automationPreviewURLs(document string, preview *workspace.CommandPreview) {
 	preview.Artifact = previewArtifactURL(document, preview.PreviewID, preview.Artifact)
 	preview.SplitResultArtifact = previewArtifactURL(document, preview.PreviewID, preview.SplitResultArtifact)
+	for i, a := range preview.OutputArtifacts {
+		preview.OutputArtifacts[i] = previewArtifactURL(document, preview.PreviewID, a)
+	}
 }
 
 func previewArtifactURL(document, id string, artifact *workspace.Artifact) *workspace.Artifact {

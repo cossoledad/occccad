@@ -34,3 +34,12 @@
 - 偏置矩形到较大圆的直纹放样，分别以 0.5、1、2 mm 抽壳，旋转、平移后再检 1 mm。核对开口、料内／料外见证、原外壁身份、冷重建和显示网格。原生用例为 `ShellOffsetRectangleToLargerCircle`、`ShellWallBranchesPreserveOuterTopologyOnLoft`。
 - 带孔方形端盖选整个端面，验证外四边与内孔口同时倒角。分别用等距和双距离，按方台与圆台计算去除体积。原生用例为 `FaceChamferIncludesInnerAndOuterWires`。工作台用例 `incomplete features stay idle` 同时监听真实预览请求。
 - 加工定位座时，用草图点和空间基准点构造中心线，以线上点定位盲孔并收束另一 Body 的放样。该中心线也作为套筒的旋转轴、螺栓孔的钻孔轴及圆周阵列轴；复核各 Body 的解析体积。工作台用例为 `a sketch drives a wire point`。
+
+## 跨特征工程样件
+
+| 工况 | 改参与判据 | 执行入口 |
+|---|---|---|
+| 斜壁孔口镜像 | 到下一面的圆切除穿过不同高度的楔形毛坯，镜像侧重新终止并加工 0.25 mm 孔口倒角。核对楔形毛坯、两个不同长度圆孔和两个倒角的净体积，以及冷重建命名摘要 | `PatternReexecutesCutAndChamferOnMirroredSlopedStock` |
+| 两块配钻板 | 7 mm 与 20 mm 厚的板共用孔口和切除配方。第二块改为 24 mm，检查两块的孔深、倒角和实际剩余体积 | `TestCrossFeatureReexecutionUsesEachSelectedStock` |
+| 二维定位块 | 4×2×3 mm 定位块作 2×2 阵列，分别生成三个 24 mm³ 的 Body。跳过第二行首槽、撤销、重做；改为两目标合并，两个原 Body 应分别为 96 和 112 mm³。重开后强制冷预览第二目标；在恢复的独立块上单独倒角，再次跳过并撤销，检查下游诊断与倒角体积 | `TestCrossFeatureFixturePatternOutputs`；工作台 `grid locators preview all output bodies` |
+| 分度夹具 | 圆轨迹四等分后跳过对径槽，核对保留两槽真实顶点。在路径工序之前插入点表阵列，用空间原点和草图点定位第 7 槽，核对工序顺序、坐标与最终体积。另一组定位块跟随点表，再改为参考圆轨迹；反向后用具体槽位的顶点检查联动 | `TestCrossFeaturePathPointTableAndHistory` |

@@ -777,7 +777,7 @@ message ProfilePadSpec {
     string pattern_source_feature_id = 26;
     string pattern_source_kind = 27; // GENERATOR_TOOL | BODY_STAGE | FEATURE_DELTA
     repeated PatternPlacement pattern_placements = 28;
-    string pattern_result_mode = 29; // COMBINE | INDEPENDENT
+    string pattern_result_mode = 29; // COMBINE | MEMBER_TOOLS (explicit output projection)
     string pattern_start_feature_id = 30; // FEATURE_DELTA inclusive start; source is inclusive end.
     // Resolved infinite support plane in Part coordinates, for TO_PLANE only.
     Vec3 termination_origin = 31;
@@ -805,6 +805,8 @@ message ProfilePadSpec {
     LoftBoundarySpec loft_start = 48;
     LoftBoundarySpec loft_end = 49;
     GeometryFeatureSpec geometry_generator = 50;
+    GeometryFeatureInput pattern_path = 53; // directed finite curve or connected wire
+    uint32 pattern_path_count = 54; // includes skipped stations and the seed
     bool rib = 52;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
 

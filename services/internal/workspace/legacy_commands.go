@@ -16,7 +16,7 @@ import (
 
 func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, documentType string, modelJSON json.RawMessage, request CommandRequest) (string, any, error) {
 	if request.AfterFeatureID != "" {
-		if request.Type != "CREATE_MODIFY_FEATURE" && request.Type != "CREATE_SKETCH" && request.Type != "CREATE_SOLID_FEATURE" {
+		if request.Type != "CREATE_MODIFY_FEATURE" && request.Type != "CREATE_SKETCH" && request.Type != "CREATE_SOLID_FEATURE" && request.Type != "CREATE_PATTERN" {
 			return "", nil, fmt.Errorf("%w: INSERT_FEATURE_TYPE_UNSUPPORTED", ErrValidation)
 		}
 		if documentType != "PART" {
@@ -789,7 +789,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		if err != nil {
 			return "", nil, err
 		}
-		return typeCreatePattern, createFeaturePayload{Feature: feature, ParameterSources: sources}, nil
+		return typeCreatePattern, createFeaturePayload{Feature: feature, ParameterSources: sources, AfterFeatureID: request.AfterFeatureID, InsertionVersionID: request.VersionID, InsertionGeometryKey: request.GeometryKey}, nil
 	case "MOVE_FEATURE":
 		if documentType != "PART" {
 			break
