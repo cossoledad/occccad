@@ -48,6 +48,7 @@ struct GeometrySectionControl {
     uint32_t section_index{};  // locator within this immutable request, never persisted
     std::optional<Vec3> closing_point, station_point;
     std::vector<GeometryCouplingPoint> couplings;
+    std::optional<GeometryFeatureInput> bore;
 };
 struct GeometryBoundaryControl {
     std::string id, continuity{"G0"};

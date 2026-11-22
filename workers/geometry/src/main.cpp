@@ -554,6 +554,11 @@ occccad::kernel::LoftSectionSpec read_loft_section(const worker_api::LoftSection
     section.u_direction = {source.u_direction().x(), source.u_direction().y(),
                            source.u_direction().z()};
     section.correspondence_resolved = source.correspondence_resolved();
+    if (source.has_bore()) {
+        const auto& b = source.bore();
+        section.bore = occccad::kernel::LoftLoopCorrespondence{b.loop_id(), b.seam_entity_id(),
+                                                               b.reversed(), b.seam_angle()};
+    }
     section.point_id = source.point_id();
     section.point = {source.point().x(), source.point().y(), source.point().z()};
     return section;
@@ -812,6 +817,13 @@ public:
                 out->set_seam_entity_id(s.seam_entity_id);
                 out->set_reversed(s.reversed);
                 out->set_seam_angle(s.seam_angle);
+                if (s.bore) {
+                    auto* b = out->mutable_bore();
+                    b->set_loop_id(s.bore->loop_id);
+                    b->set_seam_entity_id(s.bore->seam_entity_id);
+                    b->set_seam_angle(s.bore->seam_angle);
+                    b->set_reversed(s.bore->reversed);
+                }
                 for (const auto& p : points[i]) {
                     auto* v = out->add_boundary_points();
                     v->set_x(p.x);
@@ -1593,6 +1605,7 @@ public:
         if(surface.has_guide())result.surface.guide=read_geometry_input(surface.guide(),read,&sources);
         for(const auto& c:surface.sections()){
             occccad::kernel::GeometrySectionControl control;control.id=c.id();control.section_index=c.section_index();
+            if (c.has_bore()) control.bore = read_geometry_input(c.bore(),read,&sources);
             if(c.has_closing_point())control.closing_point=vec(c.closing_point());
             if(c.has_station_point())control.station_point=vec(c.station_point());
             if(c.couplings_size()>16)throw std::invalid_argument("SURFACE_COUPLING_LIMIT");
@@ -1853,6 +1866,7 @@ public:
                                               {ref.source_ids().begin(), ref.source_ids().end()}});
                 pad.neutral_origin = {input.neutral_origin().x(), input.neutral_origin().y(),
                                       input.neutral_origin().z()};
+                pad.draft_pull_direction = {input.draft_pull_direction().x(),input.draft_pull_direction().y(),input.draft_pull_direction().z()};
                 pad.neutral_normal = {input.neutral_normal().x(), input.neutral_normal().y(),
                                       input.neutral_normal().z()};
                 pad.termination_origin = {input.termination_origin().x(), input.termination_origin().y(), input.termination_origin().z()};

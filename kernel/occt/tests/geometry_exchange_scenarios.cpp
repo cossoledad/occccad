@@ -36,6 +36,7 @@ TEST(GeometryIncrementalHistory, PrefixAccountingSharesAndAccumulates) {
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -3205,6 +3206,119 @@ TopoDS_Shape loft_shape(OcctKernel& kernel, const GeometryId& id) {
     return shape;
 }
 }  // namespace
+TEST(GeometryExchange, ImportedCastingHealReplaceDraftAndVariableRounds) {
+    OcctKernel kernel;
+    const auto block = BRepPrimAPI_MakeBox(30, 20, 10).Shape();
+    const auto boss =
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 10, 10), gp_Dir(0, 0, 1)), 3, 5).Shape();
+    const auto casting = BRepAlgoAPI_Fuse(block, boss).Shape();
+    std::ostringstream stream;
+    BRepTools::Write(casting, stream);
+    const auto data = stream.str();
+    const std::vector<uint8_t> bytes(data.begin(), data.end());
+    auto seed = imported_box_seed(kernel, bytes);
+    const auto imported = kernel.evaluateProfilePadsWithHistory({}, bytes, &seed);
+    auto pick = [](const auto& out) {
+        return FeatureTopologyRef{out.semantic_ref.feature_id, out.semantic_ref.output_slot,
+                                  out.semantic_ref.source_ids};
+    };
+    ProfilePadSpec heal;
+    heal.feature_id = "remove-cast-boss";
+    heal.body_id = seed.body_id;
+    heal.input_feature_id = seed.feature_id;
+    heal.generator = "DELETE_FACE";
+    for (const auto& out : imported.feature_results.back().semantic_outputs) {
+        if (out.topology_type != PersistentTopologyType::face)
+            continue;
+        if (out.evidence.geometry_type == "CYLINDER" || std::abs(out.evidence.origin.z - 15) < 1e-6)
+            heal.selections.push_back(pick(out));
+    }
+    ASSERT_EQ(heal.selections.size(), 2U);
+    const auto healed = kernel.evaluateProfilePadsWithHistory({heal}, bytes, &seed);
+    EXPECT_NEAR(kernel.getVolume(healed.geometry_id), 6000, 1e-6);
+    ProfilePadSpec replace;
+    replace.feature_id = "mounting-seat";
+    replace.body_id = seed.body_id;
+    replace.input_feature_id = heal.feature_id;
+    replace.generator = "REPLACE_FACE";
+    replace.neutral_origin = {0, 0, 8};
+    replace.neutral_normal = {-0.02, 0, 1};
+    for (const auto& out : healed.feature_results.back().semantic_outputs)
+        if (out.topology_type == PersistentTopologyType::face &&
+            std::abs(out.evidence.origin.z - 10) < 1e-6 && std::abs(out.evidence.direction.z) > .99)
+            replace.selections.push_back(pick(out));
+    ASSERT_EQ(replace.selections.size(), 1U);
+    auto seat = kernel.evaluateProfilePadsWithHistory({heal, replace}, bytes, &seed);
+    EXPECT_NEAR(kernel.getVolume(seat.geometry_id), 30 * 20 * 8.3, 1e-5);
+    auto round = replace;
+    round.feature_id = "cast-round";
+    round.generator = "FILLET";
+    round.input_feature_id = replace.feature_id;
+    round.selections.clear();
+    round.pad_length = .5;
+    round.second_length = 1.5;
+    for (const auto& out : seat.feature_results.back().semantic_outputs)
+        if (out.topology_type == PersistentTopologyType::edge &&
+            out.evidence.geometry_type == "LINE" && std::abs(out.evidence.direction.x) > .99 &&
+            std::abs(out.evidence.origin.z) < 1e-7) {
+            round.selections.push_back(pick(out));
+            break;
+        }
+    ASSERT_EQ(round.selections.size(), 1U);
+    auto varied = kernel.evaluateProfilePadsWithHistory({heal, replace, round}, bytes, &seed);
+    const double variable_volume = kernel.getVolume(varied.geometry_id);
+    round.second_length = 0;
+    auto uniform = kernel.evaluateProfilePadsWithHistory({heal, replace, round}, bytes, &seed);
+    EXPECT_LT(variable_volume, kernel.getVolume(uniform.geometry_id) - 1);
+    ProfilePadSpec draft;
+    draft.generator = "DRAFT";
+    draft.body_id = seed.body_id;
+    draft.feature_id = "draw";
+    draft.input_feature_id = heal.feature_id;
+    draft.neutral_normal = {0, 0, 1};
+    draft.revolve_angle = .06;
+    draft.draft_pull_direction = {.15, 0, 1};
+    for (const auto& out : healed.feature_results.back().semantic_outputs)
+        if (out.topology_type == PersistentTopologyType::face &&
+            std::abs(out.evidence.direction.x) > .99) {
+            draft.selections.push_back(pick(out));
+            break;
+        }
+    ASSERT_EQ(draft.selections.size(), 1U);
+    const auto pulled = kernel.evaluateProfilePadsWithHistory({heal, draft}, bytes, &seed);
+    EXPECT_TRUE(pulled.feature_results.back().topology_history_complete);
+    draft.draft_pull_direction = {1, 0, 0};
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({heal, draft}, bytes, &seed),
+                 std::exception);
+}
+
+TEST(GeometryExchange, HollowReducerPreservesPassageAndColdNaming) {
+    auto a = loft_rectangle("inlet", 0), b = loft_rectangle("outlet", 30);
+    b.region = rectangular_region("outlet", -10, -6, 10, 6);
+    for (auto* section : {&a, &b}) {
+        ProfileCurveSpec circle;
+        circle.kind = "CIRCLE";
+        circle.entity_id = section->sketch_id + "-bore";
+        circle.radius = section == &a ? 1 : 2;
+        section->region.holes.push_back({section->sketch_id + "-loop", {circle}});
+    }
+    auto reducer = loft_spec({a, b});
+    reducer.ruled = true;
+    reducer.sections = resolve_loft_correspondence(reducer.sections);
+    ASSERT_TRUE(reducer.sections.front().bore);
+    EXPECT_EQ(reducer.sections.front().bore->loop_id, "inlet-loop");
+    OcctKernel kernel, cold;
+    const auto result = kernel.evaluateProfilePadsWithHistory({reducer});
+    EXPECT_NEAR(kernel.getVolume(result.geometry_id), 4200 - 70 * std::acos(-1.), 1e-5);
+    EXPECT_EQ(kernel.getTopology(result.geometry_id).solid_count, 1);
+    EXPECT_TRUE(result.feature_results.back().topology_history_complete);
+    const auto rebuilt = cold.evaluateProfilePadsWithHistory({reducer});
+    EXPECT_EQ(result.feature_results.back().topology_history.evidence_digest,
+              rebuilt.feature_results.back().topology_history.evidence_digest);
+    reducer.sections.back().region.holes.clear();
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({reducer}), std::invalid_argument);
+}
+
 TEST(GeometryExchange, LoftAutomaticCorrespondencePreservesAcceptedCyclicOrder) {
     auto a = loft_rectangle("a", 0), b = loft_rectangle("b", 10), c = loft_rectangle("c", 20);
     std::rotate(b.region.outer.curves.begin(), b.region.outer.curves.begin() + 2,

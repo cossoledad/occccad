@@ -22,18 +22,21 @@ func surfaceInputIndex(inputs []GeometricInput, input GeometricInput) int {
 func validateSurfaceControls(d *GeometricFeatureDefinition) error {
 	s := d.Surface
 	bad := func(code string) error { return fmt.Errorf("%w: %s", ErrValidation, code) }
-	guided := d.Kind == "SURFACE_LOFT" || d.Kind == "SURFACE_SWEEP"
+	guided := (d.Kind == "SURFACE_LOFT" || d.Kind == "SECTION_SOLID") || d.Kind == "SURFACE_SWEEP"
 	if (s.Spine != nil || s.Guide != nil || len(s.Sections) > 0) && !guided {
 		return bad("SURFACE_CONTROL_ROLE_INVALID")
 	}
 	if d.Kind == "SURFACE_SWEEP" && s.Spine != nil {
 		return bad("SURFACE_SWEEP_PATH_IS_SPINE")
 	}
-	if s.Guide != nil && d.Kind == "SURFACE_LOFT" && s.Spine == nil {
+	if s.Guide != nil && (d.Kind == "SURFACE_LOFT" || d.Kind == "SECTION_SOLID") && s.Spine == nil {
 		return bad("SURFACE_GUIDE_SPINE_REQUIRED")
 	}
 	if s.Guide != nil && !slices.Contains([]string{"GUIDE_FRAME", "GUIDE_BORDER"}, s.FrameMode) || s.Guide == nil && slices.Contains([]string{"GUIDE_FRAME", "GUIDE_BORDER"}, s.FrameMode) {
 		return bad("SURFACE_GUIDE_MODE_REQUIRED")
+	}
+	if d.Kind == "SECTION_SOLID" && s.FrameMode == "GUIDE_BORDER" {
+		return bad("SECTION_SOLID_GUIDE_FRAME_REQUIRED")
 	}
 	if s.FrameMode == "GUIDE_BORDER" {
 		for _, c := range s.Sections {
@@ -50,6 +53,15 @@ func validateSurfaceControls(d *GeometricFeatureDefinition) error {
 	}
 	if len(s.Sections) > 32 || len(s.Boundaries) > 128 {
 		return bad("SURFACE_CONTROL_BUDGET")
+	}
+	boreCount := 0
+	for _, c := range s.Sections {
+		if c.Bore != nil {
+			boreCount++
+		}
+	}
+	if boreCount > 0 && (d.Kind != "SECTION_SOLID" || boreCount != len(d.Inputs)) {
+		return bad("LOFT_BORE_CORRESPONDENCE_REQUIRED")
 	}
 	ids, sections, boundaries := map[string]bool{}, map[int]bool{}, map[int]bool{}
 	for _, c := range s.Sections {
@@ -140,6 +152,9 @@ func (s *Service) compileSurfaceControls(ctx context.Context, requestID string, 
 			return fmt.Errorf("%w: SURFACE_SECTION_CONTROL_INVALID", ErrValidation)
 		}
 		out := &workerv1.GeometrySectionControl{Id: c.ID, SectionIndex: uint32(i)}
+		if out.Bore, err = source(c.Bore); err != nil {
+			return err
+		}
 		for _, p := range []struct {
 			input  *GeometricInput
 			output **workerv1.Vec3

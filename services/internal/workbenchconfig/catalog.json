@@ -612,6 +612,86 @@
       "implementation": "form"
     },
     {
+      "id": "part.replace_face",
+      "name": "替换面",
+      "helpText": "将棱柱形安装面延伸或截短到目标平面",
+      "iconKey": "thicken",
+      "repeatable": false,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "form"
+    },
+    {
+      "id": "part.delete_face",
+      "name": "删面修补",
+      "helpText": "移除选中面并延伸邻面封闭实体",
+      "iconKey": "shell",
+      "repeatable": false,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "form"
+    },
+    {
       "id": "part.shell",
       "name": "抽壳",
       "helpText": "移除所选面并创建恒定厚度壳体。",
@@ -695,6 +775,46 @@
       "id": "part.loft",
       "name": "放样",
       "helpText": "按有序闭合截面创建实体放样。",
+      "iconKey": "loft",
+      "repeatable": false,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "form"
+    },
+    {
+      "id": "part.feature-template",
+      "name": "特征模板",
+      "helpText": "在基准面放置可编辑的轮廓拉伸",
       "iconKey": "loft",
       "repeatable": false,
       "visibleWhen": {
@@ -5409,6 +5529,50 @@
       }
     },
     {
+      "id": "geometry.helix",
+      "name": "螺旋线",
+      "helpText": "由起始圆、螺距与有向旋转角生成空间轨迹",
+      "iconKey": "sweep",
+      "repeatable": false,
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          }
+        ]
+      }
+    },
+    {
       "id": "geometry.arc",
       "name": "圆弧",
       "helpText": "圆弧",
@@ -6421,6 +6585,94 @@
       }
     },
     {
+      "id": "geometry.section-solid",
+      "name": "多截面实体",
+      "helpText": "用闭合截面、脊线和导向曲线生成实体",
+      "iconKey": "loft",
+      "repeatable": false,
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "geometry.cylindrical-wrap",
+      "name": "圆柱包覆",
+      "helpText": "将草图闭合多边形沿圆周展开坐标包覆到基准圆柱",
+      "iconKey": "thicken",
+      "repeatable": false,
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          }
+        ]
+      }
+    },
+    {
       "id": "geometry.surface-boundary",
       "name": "边界",
       "helpText": "边界曲面",
@@ -7027,6 +7279,16 @@
           "order": 75
         },
         {
+          "commandId": "part.delete_face",
+          "groupKey": "primary",
+          "order": 77
+        },
+        {
+          "commandId": "part.replace_face",
+          "groupKey": "primary",
+          "order": 78
+        },
+        {
           "commandId": "part.shell",
           "groupKey": "primary",
           "order": 90
@@ -7040,6 +7302,21 @@
           "commandId": "part.loft",
           "groupKey": "primary",
           "order": 100
+        },
+        {
+          "commandId": "geometry.section-solid",
+          "groupKey": "primary",
+          "order": 105
+        },
+        {
+          "commandId": "geometry.cylindrical-wrap",
+          "groupKey": "primary",
+          "order": 106
+        },
+        {
+          "commandId": "part.feature-template",
+          "groupKey": "primary",
+          "order": 107
         },
         {
           "commandId": "part.pattern.linear",
@@ -7873,6 +8150,11 @@
           "commandId": "geometry.circle",
           "groupKey": "variants:geometry-primitives",
           "order": 10
+        },
+        {
+          "commandId": "geometry.helix",
+          "groupKey": "variants:geometry-primitives",
+          "order": 15
         },
         {
           "commandId": "geometry.arc",

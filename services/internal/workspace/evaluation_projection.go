@@ -15,7 +15,7 @@ import (
 // Plane/all-through termination is geometric, not driven by the stored finite length.
 func featureHasDrivingLength(feature Feature) bool {
 	if isLocalModifier(feature.Type) {
-		return feature.Type != "DRAFT" && feature.Type != "SPLIT_FACE" && feature.Type != "SPLIT_BODY"
+		return feature.Type != "DRAFT" && feature.Type != "REPLACE_FACE" && feature.Type != "DELETE_FACE" && feature.Type != "SPLIT_FACE" && feature.Type != "SPLIT_BODY"
 	}
 	return (feature.Type == "PAD" || feature.Type == "LINEAR_EXTRUDE") && !associatedExtrudeExtent(feature.Extent) && feature.Extent != "THROUGH_ALL"
 }
@@ -104,7 +104,7 @@ func ensureFeatureParameters(model *PartModel) {
 		if strings.ToUpper(feature.Type) == "REVOLVE" || feature.Type == "DRAFT" || feature.ChamferMode == "DISTANCE_ANGLE" {
 			add(feature.ID, "angle", "Angle", "deg", feature.Angle, modelcore.AngleDimension, false)
 		}
-		if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" {
+		if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
 			add(feature.ID, "length2", "Second length", "mm", feature.Length2, modelcore.LengthDimension, false)
 		}
 		if feature.Sketch != nil {
@@ -534,7 +534,7 @@ func validateAndResolvePartParameters(model *PartModel) error {
 				return fmt.Errorf("%w: invalid revolve angle", ErrValidation)
 			}
 		}
-		if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" {
+		if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
 			feature.Length2 = values["parameter:"+feature.ID+":length2"].SIValue * 1000
 			if !positiveFinite(feature.Length2) {
 				return fmt.Errorf("%w: invalid second length", ErrValidation)
@@ -702,7 +702,7 @@ func validatePartStructure(model PartModel) error {
 				return fmt.Errorf("%w: termination datum plane missing", ErrValidation)
 			}
 		}
-		if (feature.Type == "DRAFT" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY") && feature.NeutralPlaneID != "" {
+		if (feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY") && feature.NeutralPlaneID != "" {
 			if _, exists := datums[feature.NeutralPlaneID]; !exists {
 				return fmt.Errorf("%w: neutral datum plane missing", ErrValidation)
 			}
@@ -724,7 +724,7 @@ func validatePartStructure(model PartModel) error {
 		if err := validateGeometricFeature(feature, features, validationModel); err != nil {
 			return err
 		}
-		if feature.AxisReference != nil && (feature.Type != "REVOLVE" || feature.AxisEntityID != "") {
+		if feature.AxisReference != nil && ((feature.Type != "REVOLVE" && feature.Type != "DRAFT") || feature.AxisEntityID != "") {
 			return fmt.Errorf("%w: SOLID_AXIS_INVALID", ErrValidation)
 		}
 		if feature.HoleDirection != nil && feature.Type != "HOLE" {
@@ -1115,14 +1115,14 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("datum:" + feature.TerminationPlaneID), Target: key, Kind: modelcore.ReadGeometry})
 			}
 		}
-		if (feature.Type == "DRAFT" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY") && feature.NeutralPlane != nil {
+		if (feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY") && feature.NeutralPlane != nil {
 			pick := feature.NeutralPlane
 			source := pick.Selection.Anchor.FeatureID
 			if tip := bodyTips[pick.Selection.SourceBodyID]; tip != "" {
 				source = tip
 			}
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + source), Target: key, Kind: modelcore.ReadTopology})
-		} else if feature.Type == "DRAFT" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY" {
+		} else if feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY" {
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("datum:" + feature.NeutralPlaneID), Target: key, Kind: modelcore.ReadGeometry})
 		}
 		if feature.Sketch != nil {

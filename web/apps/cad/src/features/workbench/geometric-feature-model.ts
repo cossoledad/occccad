@@ -6,25 +6,27 @@ import {geometryFeatureNames} from '../../cad/presentation/engineering-text';
 export const geometryNames=geometryFeatureNames;
 export const geometryCommands=(Object.keys(geometryNames) as GeometryKind[]).filter(kind=>kind!=="IMPORTED").map(kind=>({kind,id:`geometry.${kind.toLowerCase().replaceAll('_','-')}`}));
 export const directFaceKind=(kind:GeometryKind)=>kind==='MOVE_PLANAR_FACE'||kind==='RESIZE_BORE';
-export const geometryBodyKind=(kind:GeometryKind)=>directFaceKind(kind)||kind==='THICKEN'||kind==='CLOSE_SURFACE';
-export const geometryMultipleKind=(kind:GeometryKind)=>['COMPOSITE','SURFACE_LOFT','SURFACE_FILL','SURFACE_JOIN','SURFACE_SEW'].includes(kind);
+export const geometryBodyKind=(kind:GeometryKind)=>directFaceKind(kind)||kind==='CYLINDRICAL_WRAP'||kind==='THICKEN'||kind==='SECTION_SOLID'||kind==='CLOSE_SURFACE';
+export const geometryMultipleKind=(kind:GeometryKind)=>['COMPOSITE','SECTION_SOLID','SURFACE_LOFT','SURFACE_FILL','SURFACE_JOIN','SURFACE_SEW'].includes(kind);
 // Display the mm value resolved by the service (100 modelling resolutions).
 export const automaticGeometryToleranceMM=1e-5;
 export function hasGeometryTolerance(d:GeometricFeatureDefinition){return !!d.surface||d.kind==="SPLINE"||d.kind==="SURFACE_EXTRUDE"}
 export function defaultGeometricFeature(kind:GeometryKind):Feature{
- const geometry:GeometricFeatureDefinition={kind,inputs:[],parameters:{direction:[0,0,0],origin:[0,0,0],distance:kind==='MOVE_PLANAR_FACE'?1:kind==='RESIZE_BORE'?10:['THICKEN','SURFACE_OFFSET'].includes(kind)?2:20,angle:kind==='SURFACE_REVOLVE'?360:45,start:kind==='TRIM'?.2:.5,end:.8,side:'END',tension:1}};
+ const geometry:GeometricFeatureDefinition={kind,inputs:[],parameters:{direction:[0,0,0],origin:[0,0,0],distance:kind==='HELIX'?5:kind==='CYLINDRICAL_WRAP'?1:kind==='MOVE_PLANAR_FACE'?1:kind==='RESIZE_BORE'?10:['THICKEN','SURFACE_OFFSET'].includes(kind)?2:20,angle:kind==='HELIX'||kind==='SURFACE_REVOLVE'?360:45,start:kind==='TRIM'?.2:.5,end:.8,side:'END',tension:1}};
  if(['LINE','CIRCLE','ARC','SPLINE'].includes(kind))geometry.curve={points:Array.from({length:kind==='LINE'?2:kind==='SPLINE'?0:1},()=>({id:randomUUID(),position:[0,0,0]})),normal:[0,0,0],xDirection:[0,0,0],radius:10,startAngle:0,endAngle:90};
- if(kind.startsWith('SURFACE_')&&kind!=='SURFACE_EXTRUDE'||kind==='CLOSE_SURFACE')geometry.surface={ruled:false,frameMode:kind==='SURFACE_SWEEP'?'CORRECTED_FRENET':undefined,tolerance:automaticGeometryToleranceMM};
+ if(kind.startsWith('SURFACE_')&&kind!=='SURFACE_EXTRUDE'||kind==='SECTION_SOLID'||kind==='CLOSE_SURFACE')geometry.surface={ruled:false,frameMode:kind==='SURFACE_SWEEP'?'CORRECTED_FRENET':undefined,tolerance:automaticGeometryToleranceMM};
  if(hasGeometryTolerance(geometry)){
   geometry.toleranceMode='AUTO';
   if(!geometry.surface)geometry.constructionTolerance=automaticGeometryToleranceMM;
  }
- return {id:'',type:geometryBodyKind(kind)?kind as 'THICKEN'|'CLOSE_SURFACE'|'RESIZE_BORE'|'MOVE_PLANAR_FACE':'GEOMETRY',...(geometryBodyKind(kind)?{operation:directFaceKind(kind)?'REMOVE' as const:'NEW_BODY' as const}:{}),geometry};
+ return {id:'',type:geometryBodyKind(kind)?kind as 'CYLINDRICAL_WRAP'|'SECTION_SOLID'|'THICKEN'|'CLOSE_SURFACE'|'RESIZE_BORE'|'MOVE_PLANAR_FACE':'GEOMETRY',...(geometryBodyKind(kind)?{operation:directFaceKind(kind)?'REMOVE' as const:'NEW_BODY' as const}:{}),geometry};
 }
 export function geometryInputRoles(kind:GeometryKind):Array<{label:string;role:'curve'|'surface'|'geometry'|'plane';selection?:'RESULT'}>{
  if(['LINE','CIRCLE','ARC','SPLINE'].includes(kind))return [];
+ if(kind==='HELIX')return [{label:'起始圆',role:'curve'}];
+ if(kind==='CYLINDRICAL_WRAP')return [{label:'展开草图',role:'curve'},{label:'基准圆',role:'curve'}];
  if(kind==='SURFACE_SWEEP')return [{label:'轮廓',role:'curve'},{label:'脊线',role:'curve'}];
- if(kind==='SURFACE_LOFT')return [{label:'截面',role:'curve'}];
+ if((kind==='SURFACE_LOFT'||kind==='SECTION_SOLID'))return [{label:'截面',role:'curve'}];
  if(kind==='SURFACE_BOUNDARY')return ['第一边','第二边','第三边','第四边'].map(label=>({label,role:'curve' as const}));
  if(kind==='SURFACE_BLEND')return [{label:'第一边界',role:'curve'},{label:'第二边界',role:'curve'}];
  if(kind==='SURFACE_FILL')return [{label:'边界',role:'curve'}];
@@ -93,11 +95,14 @@ export function geometryInputIdentity(input:GeometricInput):string{
 export function pointInput(point:GeometryControlPoint):GeometricInput|undefined{return point.reference??(point.pointId?{kind:'DATUM',datum:{kind:'POINT',entityId:point.pointId}}:undefined)}
 export function geometryReady(d:GeometricFeatureDefinition):boolean{
  const roles=geometryInputRoles(d.kind),inputs=d.inputs??[];
- if(geometryMultipleKind(d.kind)?inputs.filter(Boolean).length<(d.kind==='SURFACE_LOFT'?2:1):roles.some((_,i)=>!inputs[i]))return false;
+ if(d.kind==='CYLINDRICAL_WRAP'&&(inputs[0]?.kind!=='SKETCH'||!(d.parameters.distance>0)))return false;
+ if(d.kind==='HELIX'&&(!(d.parameters.distance>0)||!Number.isFinite(d.parameters.angle)||Math.abs(d.parameters.angle)<1e-6||Math.abs(d.parameters.angle)>128*360))return false;
+ if(geometryMultipleKind(d.kind)?inputs.filter(Boolean).length<((d.kind==='SURFACE_LOFT'||d.kind==='SECTION_SOLID')?2:1):roles.some((_,i)=>!inputs[i]))return false;
  if(['SURFACE_TRIM','SURFACE_MUTUAL_TRIM'].includes(d.kind)&&!d.keepPoint||d.kind==='SURFACE_MUTUAL_TRIM'&&!d.secondKeepPoint)return false;
+ if(d.kind==='SECTION_SOLID'&&d.surface?.sections?.some(c=>!!c.bore)&&inputs.some(i=>!d.surface?.sections?.find(c=>surfaceInputIdentity(c.section)===surfaceInputIdentity(i))?.bore))return false;
  if(d.surface?.spine&&(inputs.some(i=>!d.surface?.sections?.find(c=>surfaceInputIdentity(c.section)===surfaceInputIdentity(i))?.stationPoint)||d.surface.ruled))return false;
  if(d.surface?.sections?.some(c=>c.couplings?.some(p=>!p.point)))return false;
- if(d.surface?.guide&&d.kind==='SURFACE_LOFT'&&!d.surface.spine)return false;
+ if(d.surface?.guide&&(d.kind==='SURFACE_LOFT'||d.kind==='SECTION_SOLID')&&!d.surface.spine)return false;
  if(d.surface?.boundaries?.some(c=>c.continuity!=='G0'&&!c.support))return false;
  if(['LINE','SPLINE','CIRCLE','ARC'].includes(d.kind)&&!d.curve)return false;
  if(d.curve){if(d.curve.points.length<(d.kind==='LINE'||d.kind==='SPLINE'?2:1)||d.curve.points.some(p=>!pointInput(p)))return false;if(['CIRCLE','ARC'].includes(d.kind)&&!d.curve.support)return false}
@@ -111,6 +116,8 @@ export function geometryFields(d:GeometricFeatureDefinition):GeometryField[]{
  const add=(slot:string,label:string,unit:GeometryField['unit'],value:number,set:(n:number)=>void)=>fields.push({slot:'geometry:'+slot,label,unit,value,set});
  if(d.curve){const c=d.curve;if(['CIRCLE','ARC'].includes(d.kind))add('radius','半径','mm',c.radius??10,n=>c.radius=n);if(d.kind==='ARC'){add('startAngle','起始角','deg',c.startAngle??0,n=>c.startAngle=n);add('endAngle','终止角','deg',c.endAngle??90,n=>c.endAngle=n)}}
  if(d.kind==='SPLINE'&&d.curve?.knots?.length&&d.curve.weights?.length===d.curve.points.length)d.curve.points.forEach((p,i)=>add(`weight:${p.id}`,`权重 ${i+1}`,'',d.curve!.weights![i],n=>d.curve!.weights![i]=n));
+ if(d.kind==='HELIX'){add('distance','螺距','mm',d.parameters.distance,n=>d.parameters.distance=n);add('angle','旋转角','deg',d.parameters.angle,n=>d.parameters.angle=n)}
+ if(d.kind==='CYLINDRICAL_WRAP')add('distance','厚度','mm',d.parameters.distance,n=>d.parameters.distance=n);
  if(directFaceKind(d.kind))add('distance',d.kind==='RESIZE_BORE'?'目标直径':'移动距离','mm',d.parameters.distance,n=>d.parameters.distance=n);
  if(['SURFACE_EXTRUDE','THICKEN','TRANSLATE','OFFSET','EXTEND','SURFACE_EXTEND','SURFACE_OFFSET'].includes(d.kind))add('distance',d.kind==='THICKEN'?'厚度':['SURFACE_EXTRUDE','SURFACE_EXTEND'].includes(d.kind)?'长度':'距离','mm',d.parameters.distance,n=>d.parameters.distance=n);
  if(['ROTATE','SURFACE_REVOLVE'].includes(d.kind))add('angle','角度','deg',d.parameters.angle,n=>d.parameters.angle=n);
@@ -147,6 +154,6 @@ export function editGeometryPoint(d:GeometricFeatureDefinition,input:GeometricIn
 export function surfaceInputIdentity(input:GeometricInput):string{return geometryInputIdentity({...input,reversed:undefined})}
 export function syncSurfaceControls(d:GeometricFeatureDefinition):void{
  const surface=d.surface;if(!surface)return;const inputs=d.inputs??[];
- if(['SURFACE_LOFT','SURFACE_SWEEP'].includes(d.kind))surface.sections=(d.kind==='SURFACE_SWEEP'?inputs.slice(0,1):inputs).filter(Boolean).map(input=>{const old=surface.sections?.find(c=>surfaceInputIdentity(c.section)===surfaceInputIdentity(input));return {...old,id:old?.id??randomUUID(),section:structuredClone(input),couplings:old?.couplings??surface.sections?.find(c=>c.couplings?.length)?.couplings?.map(p=>({id:p.id}))}});
+ if(['SECTION_SOLID','SURFACE_LOFT','SURFACE_SWEEP'].includes(d.kind))surface.sections=(d.kind==='SURFACE_SWEEP'?inputs.slice(0,1):inputs).filter(Boolean).map(input=>{const old=surface.sections?.find(c=>surfaceInputIdentity(c.section)===surfaceInputIdentity(input));return {...old,id:old?.id??randomUUID(),section:structuredClone(input),couplings:old?.couplings??surface.sections?.find(c=>c.couplings?.length)?.couplings?.map(p=>({id:p.id}))}});
  if(['SURFACE_BOUNDARY','SURFACE_BLEND','SURFACE_FILL'].includes(d.kind))surface.boundaries=inputs.filter(Boolean).map(input=>{const old=surface.boundaries?.find(c=>surfaceInputIdentity(c.boundary)===surfaceInputIdentity(input));return {...old,id:old?.id??randomUUID(),boundary:structuredClone(input),continuity:old?.continuity??'G0',tension:old?.tension??1}});
 }

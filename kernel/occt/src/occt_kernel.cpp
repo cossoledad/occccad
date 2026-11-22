@@ -55,6 +55,8 @@
 #include "naming_index.hpp"
 #include <IMeshData_Status.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepAlgoAPI_Defeaturing.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -2265,7 +2267,7 @@ std::size_t loft_boundary_count(const std::vector<LoftSectionSpec>& sections) {
             throw std::invalid_argument("INVALID_LOFT_SEAM_ANGLE");
         ++profiles;
         const auto n = s.region.outer.curves.size();
-        if (!n || !s.region.holes.empty())
+        if (!n)
             throw std::invalid_argument("LOFT_REQUIRES_SINGLE_CLOSED_SECTION");
         if (n > 64)
             throw std::invalid_argument("LOFT_CORRESPONDENCE_RESOURCE_LIMIT");
@@ -2580,7 +2582,7 @@ ToolBuild make_constrained_loft(const ProfilePadSpec& spec,const std::vector<Lof
     auto closure=complete_boolean_topology_naming(tool.shape,tool.named,spec.feature_id);tool.generated.insert(tool.generated.end(),closure.begin(),closure.end());return tool;
 }
 
-ToolBuild make_loft_tool(const ProfilePadSpec& spec,const PartRuntimeOptions* runtime=nullptr) {
+ToolBuild make_loft_envelope(const ProfilePadSpec& spec,const PartRuntimeOptions* runtime) {
     const auto sections = resolve_loft_sections(spec.sections);
     if(!spec.loft_start.condition.empty()||!spec.loft_end.condition.empty())return make_constrained_loft(spec,sections,runtime);
     const auto count = loft_boundary_count(sections);
@@ -2818,6 +2820,112 @@ BodyOperationResult apply_body_operation(const TopoDS_Shape& input,
         diagnostics.push_back("TOPOLOGY_HISTORY_DERIVED_CLOSURE:" +
                               std::to_string(derived.size()));
     return {result, mapped, std::move(derived), std::move(diagnostics), {}, true};
+}
+
+bool loft_has_bore(const std::vector<LoftSectionSpec>& sections) {
+    return std::any_of(sections.begin(), sections.end(),
+                       [](const auto& s) { return s.bore.has_value() || !s.region.holes.empty(); });
+}
+
+std::vector<LoftSectionSpec> loft_bore_sections(std::vector<LoftSectionSpec> sections) {
+    for (auto& section : sections) {
+        if (!section.point_id.empty() || section.region.holes.size() != 1)
+            throw std::invalid_argument("LOFT_BORE_CORRESPONDENCE_REQUIRED");
+        const auto loop = section.region.holes.front();
+        const auto choice = section.bore;
+        if (choice && choice->loop_id != loop.id)
+            throw std::invalid_argument("LOFT_CORRESPONDENCE_LOST:BORE_LOOP_MISSING");
+        section.region = {loop.id, loop, {}};
+        section.seam_entity_id = choice ? choice->seam_entity_id : "";
+        section.reversed = choice && choice->reversed;
+        section.seam_angle = choice ? choice->seam_angle : 0;
+        section.correspondence_resolved = choice.has_value();
+        section.bore.reset();
+    }
+    return sections;
+}
+
+ToolBuild cut_loft_passage(ToolBuild shell, ToolBuild bore, ShapeFacts* facts = nullptr) {
+    if (has_material_difference(bore.shape, shell.shape, facts))
+        throw std::invalid_argument("LOFT_BORE_BREAKS_WALL");
+
+    // Inner and outer caps share the section plane. Only the exterior cap
+    // supplies the persistent identity of the remaining annular material.
+    bore.named.erase(std::remove_if(bore.named.begin(), bore.named.end(),
+                                    [](const NamedShape& name) {
+                                        return name.ref.output_slot == "LOFT_START_CAP" ||
+                                               name.ref.output_slot == "LOFT_END_CAP";
+                                    }),
+                     bore.named.end());
+    auto result = apply_body_operation(shell.shape, shell.named, bore, "REMOVE", true, facts);
+    if (solid_count(result.shape) != 1)
+        throw std::invalid_argument("LOFT_BORE_BREAKS_WALL");
+    shell.shape = result.shape;
+    shell.named = std::move(result.named);
+    shell.generated.insert(shell.generated.end(), bore.generated.begin(), bore.generated.end());
+    shell.generated.insert(shell.generated.end(), result.derived.begin(), result.derived.end());
+    return shell;
+}
+
+// With one bore the loop correspondence is unique across all sections. Keep its
+// sketch curves as the history sources when removing the inner envelope.
+ToolBuild make_loft_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* runtime = nullptr) {
+    if (!loft_has_bore(spec.sections))
+        return make_loft_envelope(spec, runtime);
+    ProfilePadSpec inner = spec;
+    inner.sections = loft_bore_sections(spec.sections);
+    // End conditions refer to the exterior skin and its selected supports.
+    inner.loft_start = {};
+    inner.loft_end = {};
+    auto shell = make_loft_envelope(spec, runtime);
+    auto bore = make_loft_envelope(inner, runtime);
+    ShapeFacts facts;
+    if (runtime)
+        facts.cancelled = runtime->cancelled;
+    return cut_loft_passage(std::move(shell), std::move(bore), &facts);
+}
+
+ToolBuild named_geometry_tool(const GeometryFeatureSpec& definition,
+                              const PartRuntimeOptions& runtime, const std::string& operation) {
+    auto built = detail::build_geometry_feature(definition, runtime.cancelled, operation);
+    ToolBuild result;
+    result.shape = built.shape;
+    result.feature_id = definition.feature_id;
+    for (const auto& n : built.named) {
+        result.named.push_back({n.ref, n.shape});
+        result.generated.push_back({n.sources, n.ref, TopologyLineageKind::generated, {}});
+    }
+    return result;
+}
+
+ToolBuild build_geometry_body_tool(const ProfilePadSpec& spec, const PartRuntimeOptions& runtime,
+                                   ShapeFacts& facts) {
+    const auto& definition = *spec.geometry_generator;
+    auto tool = named_geometry_tool(definition, runtime, spec.body_operation);
+    const auto& sections = definition.surface.sections;
+    if (spec.generator == "SECTION_SOLID" &&
+        std::any_of(sections.begin(), sections.end(),
+                    [](const auto& section) { return section.bore.has_value(); })) {
+        auto passage = definition;
+        passage.surface.guide.reset();
+        if (passage.surface.frame_mode == "GUIDE_FRAME")
+            passage.surface.frame_mode = "CORRECTED_FRENET";
+        std::set<uint32_t> bound;
+        for (auto& section : passage.surface.sections) {
+            if (!section.bore || section.section_index >= passage.inputs.size() ||
+                !bound.insert(section.section_index).second)
+                throw std::invalid_argument("LOFT_BORE_CORRESPONDENCE_REQUIRED");
+            passage.inputs[section.section_index] = std::move(*section.bore);
+            section.bore.reset();
+            section.closing_point.reset();
+            section.couplings.clear();
+        }
+        if (bound.size() != passage.inputs.size())
+            throw std::invalid_argument("LOFT_BORE_CORRESPONDENCE_REQUIRED");
+        auto bore = named_geometry_tool(passage, runtime, spec.body_operation);
+        tool = cut_loft_passage(std::move(tool), std::move(bore), &facts);
+    }
+    return tool;
 }
 
 bool material_range_start(const ProfilePadSpec& spec) {
@@ -3916,6 +4024,72 @@ BodyOperationResult split_body_stage(const TopoDS_Shape& stock,
     return {kept,std::move(mapped),std::move(derived),{},{},true};
 }
 
+// Extend the walls of a prismatic seat to a datum or planar support. A
+// different class of neighbour needs its own intersection/extension builder.
+BodyOperationResult replace_seat_face(const TopoDS_Shape& stock,
+                                      const std::vector<NamedShape>& names, const TopoDS_Face& face,
+                                      const ProfilePadSpec& spec, ShapeFacts* facts) {
+    BRepAdaptor_Surface seat(face);
+    if (seat.GetType() != GeomAbs_Plane)
+        throw std::invalid_argument("REPLACE_PLANAR_SEAT_REQUIRED");
+    auto travel = seat.Plane().Axis().Direction();
+    if (face.Orientation() == TopAbs_REVERSED)
+        travel.Reverse();
+    TopTools_IndexedDataMapOfShapeListOfShape adjacent;
+    TopExp::MapShapesAndAncestors(stock, TopAbs_EDGE, TopAbs_FACE, adjacent);
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        for (const auto& other : adjacent.FindFromKey(it.Current())) {
+            if (other.IsSame(face))
+                continue;
+            BRepAdaptor_Surface wall(TopoDS::Face(other));
+            if ((wall.GetType() == GeomAbs_Plane &&
+                 wall.Plane().Axis().Direction().IsNormal(travel, Precision::Angular())) ||
+                (wall.GetType() == GeomAbs_Cylinder &&
+                 wall.Cylinder().Axis().Direction().IsParallel(travel, Precision::Angular())))
+                continue;
+            throw std::invalid_argument("REPLACE_PRISMATIC_WALLS_REQUIRED");
+        }
+    }
+    const auto& o = spec.neutral_origin;
+    const auto& n = spec.neutral_normal;
+    const gp_Pln target(gp_Pnt(o.x, o.y, o.z), gp_Dir(n.x, n.y, n.z));
+    const double projection = travel.Dot(target.Axis().Direction());
+    if (std::abs(projection) < 1e-6)
+        throw std::invalid_argument("REPLACE_TARGET_PARALLEL_TO_TRAVEL");
+    gp_Trsf local;
+    local.SetTransformation(target.Position());
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(face.Moved(TopLoc_Location(local)), box, false, false);
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    const double t0 = -z0 / projection, t1 = -z1 / projection;
+    if (std::min(t0, t1) <= Precision::Confusion() && std::max(t0, t1) >= -Precision::Confusion())
+        throw std::invalid_argument("REPLACE_TARGET_CROSSES_SEAT");
+    const bool adding = t0 > 0;
+    const auto prism =
+        BRepPrimAPI_MakePrism(
+            face, gp_Vec(travel) * ((adding ? 1 : -1) * (1 + std::max(std::abs(t0), std::abs(t1)))),
+            true)
+            .Shape();
+    const auto support = BRepBuilderAPI_MakeFace(target).Face();
+    const auto half = BRepPrimAPI_MakeHalfSpace(support, seat.Plane().Location()).Solid();
+    BRepAlgoAPI_Common clip(prism, half);
+    if (!clip.IsDone() || solid_count(clip.Shape()) != 1)
+        throw std::invalid_argument("REPLACE_TOOL_INVALID");
+    ToolBuild tool;
+    tool.shape = clip.Shape();
+    tool.feature_id = spec.feature_id;
+    const auto& anchor = spec.selections.front();
+    SemanticTopologyRef source{anchor.feature_id, anchor.output_slot, anchor.source_ids};
+    tool.named = map_named_shapes({{source, support}}, clip, tool.shape);
+    if (tool.named.size() != 1 || (!adding && has_material_difference(tool.shape, stock, facts)))
+        throw std::invalid_argument("REPLACE_TARGET_OUTSIDE_STOCK");
+    auto result = apply_body_operation(stock, names, tool, adding ? "ADD" : "REMOVE", false, facts);
+    if (solid_count(result.shape) != solid_count(stock))
+        throw std::invalid_argument("REPLACE_SOLID_COUNT_CHANGED");
+    return result;
+}
+
 // Local modifiers use the exact upstream shape and semantic references. No
 // saved local topology index, geometry search, or nearest-element recovery.
 BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
@@ -4037,6 +4211,27 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                 output.unchanged.push_back(source);
         return output;
     };
+    if (spec.generator == "DELETE_FACE") {
+        BRepAlgoAPI_Defeaturing heal;
+        heal.SetShape(input);
+        heal.SetRunParallel(false);
+        heal.SetToFillHistory(true);
+        for (const auto& face : selected)
+            heal.AddFaceToRemove(face);
+        heal.Build();
+        if (!heal.IsDone() || heal.HasErrors() || heal.HasWarnings() ||
+            solid_count(heal.Shape()) != solid_count(input))
+            throw std::invalid_argument("DELETE_FACE_HEAL_FAILED");
+        for (const auto& face : selected)
+            if (!heal.IsDeleted(face))
+                throw std::invalid_argument("DELETE_FACE_HEAL_FAILED");
+        return finish(heal);
+    }
+    if (spec.generator == "REPLACE_FACE") {
+        if (selected.size() != 1)
+            throw std::invalid_argument("REPLACE_SINGLE_FACE_REQUIRED");
+        return replace_seat_face(input, named, TopoDS::Face(selected.front()), spec, facts);
+    }
     if (spec.generator == "FILLET") {
         validate_positive(spec.pad_length, "fillet radius");
         // A selection is a set; construction and history must not depend on
@@ -4047,16 +4242,36 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             return ref_key(source->ref);
         };
         std::sort(selected.begin(), selected.end(), [&](const auto& a, const auto& b) { return semantic_key(a) < semantic_key(b); });
-        try {
-            auto corner = planar_bevel_corner_fillets(input, selected, spec.pad_length);
-            if (corner.IsDone()) return finish(corner);
-        } catch (const std::invalid_argument& e) {
-            if (std::string(e.what()) != "FILLET_RADIUS_EXCEEDS_SUPPORT") throw;
+        const bool variable = spec.second_length != 0;
+        if (variable) {
+            validate_positive(spec.second_length, "fillet midpoint radius");
+            if (selected.size() != 1 || BRep_Tool::IsClosed(selected.front()))
+                throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
         }
+        if (!variable)
+            try {
+                auto corner = planar_bevel_corner_fillets(input, selected, spec.pad_length);
+                if (corner.IsDone())
+                    return finish(corner);
+            } catch (const std::invalid_argument& e) {
+                if (std::string(e.what()) != "FILLET_RADIUS_EXCEEDS_SUPPORT")
+                    throw;
+            }
         BRepBuilderAPI_Copy attempt(input, Standard_True, Standard_False);
         BRepFilletAPI_MakeFillet algorithm(attempt.Shape());
-        for (const auto& shape : selected)
-            algorithm.Add(spec.pad_length, TopoDS::Edge(attempt.ModifiedShape(shape)));
+        for (const auto& shape : selected) {
+            auto edge = TopoDS::Edge(attempt.ModifiedShape(shape));
+            if (variable) {
+                TColgp_Array1OfPnt2d law(1, 3);
+                law.SetValue(1, {0, spec.pad_length});
+                law.SetValue(2, {0.5, spec.second_length});
+                law.SetValue(3, {1, spec.pad_length});
+                algorithm.Add(law, edge);
+                if (algorithm.NbContours() != 1 || algorithm.NbEdges(1) != 1)
+                    throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
+            } else
+                algorithm.Add(spec.pad_length, edge);
+        }
         const auto started = std::chrono::steady_clock::now();
         algorithm.Build();
         std::clog << "fillet stage=generic done=" << algorithm.IsDone() << " ms="
@@ -4083,6 +4298,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             const auto copied_sources = map_named_shapes(named, attempt, attempt.Shape());
             return finish(composed, &copied_sources);
         }
+        if (variable) throw std::invalid_argument("FILLET_VARIABLE_BUILD_FAILED");
         for (int i = 1; i <= algorithm.NbFaultyContours(); ++i)
             std::clog << "fillet stage=generic contour_status="
                       << algorithm.StripeStatus(algorithm.FaultyContour(i)) << '\n';
@@ -4251,9 +4467,16 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         gp_Dir normal(spec.neutral_normal.x, spec.neutral_normal.y, spec.neutral_normal.z);
         gp_Pln neutral(gp_Pnt(spec.neutral_origin.x, spec.neutral_origin.y, spec.neutral_origin.z),
                        normal);
+        gp_Dir pull = normal;
+        const auto& v = spec.draft_pull_direction;
+        if (v.x != 0 || v.y != 0 || v.z != 0) {
+            pull = gp_Dir(v.x, v.y, v.z);
+            if (std::abs(pull.Dot(normal)) <= Precision::Angular())
+                throw std::invalid_argument("DRAFT_PULL_PARALLEL_TO_PLANE");
+        }
         BRepOffsetAPI_DraftAngle algorithm(input);
         for (const auto& shape : selected) {
-            algorithm.Add(TopoDS::Face(shape), normal,
+            algorithm.Add(TopoDS::Face(shape), pull,
                           spec.reversed ? -spec.revolve_angle : spec.revolve_angle, neutral);
             if (!algorithm.AddDone())
                 throw std::invalid_argument("DRAFT_FACE_FAILED");
@@ -4541,7 +4764,16 @@ public:
 
 std::vector<LoftSectionSpec> resolve_loft_correspondence(
     const std::vector<LoftSectionSpec>& sections) {
-    return resolve_loft_sections(sections);
+    auto resolved = resolve_loft_sections(sections);
+    if (loft_has_bore(sections)) {
+        const auto bores = resolve_loft_sections(loft_bore_sections(sections));
+        for (std::size_t i = 0; i < bores.size(); ++i) {
+            const auto& b = bores[i];
+            resolved[i].bore =
+                LoftLoopCorrespondence{b.region.id, b.seam_entity_id, b.reversed, b.seam_angle};
+        }
+    }
+    return resolved;
 }
 std::vector<std::vector<Vec3>> loft_connection_points(
     const std::vector<LoftSectionSpec>& sections) {
@@ -5262,7 +5494,8 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
             const bool split_output = spec.generator == "SPLIT_RESULT";
             const bool pattern_output=spec.generator=="PATTERN_RESULT";
             const bool modifier = spec.generator == "FILLET" || spec.generator == "CHAMFER" ||
-                                  spec.generator == "DRAFT" || spec.generator == "SHELL" || spec.generator == "SPLIT_FACE";
+                                  spec.generator == "DRAFT" || spec.generator == "SHELL" || spec.generator == "SPLIT_FACE" ||
+                                  spec.generator == "DELETE_FACE" || spec.generator == "REPLACE_FACE";
             if(!modifier && !split_owner && !split_output && spec.generator!="SOLID_PATTERN" && spec.generator!="BOOLEAN")++stats.generator_calls;
             if (modifier || split_owner) {
                 tool.feature_id = spec.feature_id;
@@ -5432,15 +5665,10 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                         tool.shape = combine.Shape();
                     }
                 }
-            } else if ((spec.generator == "THICKEN" || spec.generator == "CLOSE_SURFACE" || spec.generator == "MOVE_PLANAR_FACE" || spec.generator == "RESIZE_BORE")) {
+            } else if ((spec.generator == "SECTION_SOLID" || spec.generator == "CYLINDRICAL_WRAP" || spec.generator == "THICKEN" || spec.generator == "CLOSE_SURFACE" || spec.generator == "MOVE_PLANAR_FACE" || spec.generator == "RESIZE_BORE")) {
                 if(!spec.geometry_generator || spec.geometry_generator->operation!=spec.generator || spec.geometry_generator->feature_id!=spec.feature_id)
                     throw std::invalid_argument("THICKEN_DEFINITION_REQUIRED");
-                auto built=detail::build_geometry_feature(*spec.geometry_generator,runtime.cancelled,spec.body_operation);
-                tool.shape=built.shape;tool.feature_id=spec.feature_id;
-                for(const auto& n:built.named) {
-                    tool.named.push_back({n.ref,n.shape});
-                    tool.generated.push_back({n.sources,n.ref,TopologyLineageKind::generated,{}});
-                }
+                tool = build_geometry_body_tool(spec, runtime, facts);
             } else if (spec.generator == "SWEEP") {
                 tool=build_generator_tool(spec,input_shape,input_named,&runtime);
             } else if (spec.generator == "LOFT") {
@@ -6001,7 +6229,7 @@ ProfileEvaluationResult OcctKernel::evaluateGeometryFeature(const GeometryFeatur
     const PartRuntimeOptions& runtime) {
     const auto began=std::chrono::steady_clock::now();
     auto built=detail::build_geometry_feature(spec,runtime.cancelled);
-    if(spec.operation=="THICKEN"||spec.operation=="CLOSE_SURFACE"||spec.operation=="MOVE_PLANAR_FACE"||spec.operation=="RESIZE_BORE")throw std::invalid_argument("THICKEN_REQUIRES_BODY_FEATURE_PIPELINE");
+    if(spec.operation=="SECTION_SOLID" || spec.operation=="CYLINDRICAL_WRAP" || spec.operation=="THICKEN"||spec.operation=="CLOSE_SURFACE"||spec.operation=="MOVE_PLANAR_FACE"||spec.operation=="RESIZE_BORE")throw std::invalid_argument("THICKEN_REQUIRES_BODY_FEATURE_PIPELINE");
     ProfileEvaluationResult result;
     result.geometry_id=impl_->store(built.shape);
     FeatureResult f;f.feature_id=spec.feature_id;f.result_id=spec.result_id;

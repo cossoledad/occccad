@@ -534,6 +534,7 @@ message GeometrySectionControl {
     Vec3 closing_point = 3;
     Vec3 station_point = 4;
     repeated GeometryCouplingPoint couplings = 5;
+    GeometryFeatureInput bore = 6; // associated inner loop of a solid section
 }
 message GeometryCouplingPoint {
     string id = 1; // same explicit correspondence role across sections
@@ -719,7 +720,14 @@ message ResolveLoftCorrespondenceRequest {
     string request_id = 1;
     repeated LoftSectionSpec sections = 2;
 }
+message LoftLoopCorrespondence {
+    string loop_id = 1;
+    string seam_entity_id = 2;
+    bool reversed = 3;
+    double seam_angle = 4;
+}
 message LoftCorrespondence {
+    LoftLoopCorrespondence bore = 5;
     repeated Vec3 boundary_points = 4;
     string seam_entity_id = 1;
     bool reversed = 2;
@@ -741,6 +749,7 @@ message LoftSectionSpec {
     bool correspondence_resolved = 9;
     string point_id = 10;
     Vec3 point = 11;
+    LoftLoopCorrespondence bore = 12;
 }
 message ProfilePadSpec {
     repeated ProfileRegion regions = 1;
@@ -806,6 +815,7 @@ message ProfilePadSpec {
     LoftBoundarySpec loft_end = 49;
     GeometryFeatureSpec geometry_generator = 50;
     GeometryFeatureInput pattern_path = 53; // directed finite curve or connected wire
+    Vec3 draft_pull_direction = 55;
     uint32 pattern_path_count = 54; // includes skipped stations and the seed
     bool rib = 52;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face

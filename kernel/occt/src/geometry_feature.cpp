@@ -33,6 +33,8 @@
 #include <GProp_GProps.hxx>
 #include <Geom2d_BSplineCurve.hxx>
 #include <Geom2d_Curve.hxx>
+#include <GCE2d_MakeSegment.hxx>
+#include <Geom_CylindricalSurface.hxx>
 #include <GeomAPI.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -338,7 +340,7 @@ void validate_result(const GeometryFeatureBuild& b, const std::string& op) {
             throw std::invalid_argument("GEOMETRY_RESULT_UNBOUNDED");
     const auto solids = members(b.shape, TopAbs_SOLID), faces = members(b.shape, TopAbs_FACE),
                edges = members(b.shape, TopAbs_EDGE), vertices = members(b.shape, TopAbs_VERTEX);
-    const bool solid_result = op == "THICKEN" || op == "CLOSE_SURFACE" || op == "MOVE_PLANAR_FACE" || op == "RESIZE_BORE";
+    const bool solid_result = op == "SECTION_SOLID" || op == "CYLINDRICAL_WRAP" || op == "THICKEN" || op == "CLOSE_SURFACE" || op == "MOVE_PLANAR_FACE" || op == "RESIZE_BORE";
     if (solid_result) {
         BRepAlgoAPI_Check check(b.shape, Standard_True, Standard_True);
         if (!check.IsValid()) {
@@ -676,6 +678,112 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
             }
         }
         curve_result(out, s.feature_id, edge, sources);
+    } else if (s.operation == "HELIX" || s.operation == "CYLINDRICAL_WRAP") {
+        const bool helix = s.operation == "HELIX";
+        require(helix ? 1 : 3);
+        const auto& reference = inputs[helix ? 0 : 1];
+        const auto rim = single_edge(reference);
+        BRepAdaptor_Curve curve(rim);
+        if (curve.GetType() != GeomAbs_Circle || !BRep_Tool::IsClosed(rim))
+            throw std::invalid_argument("CYLINDER_CIRCULAR_REFERENCE_REQUIRED");
+        const auto circle = curve.Circle();
+        const auto start = curve.Value(curve.FirstParameter());
+        auto axis = circle.Axis().Direction();
+        if (rim.Orientation() == TopAbs_REVERSED)
+            axis.Reverse();
+        Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(
+            gp_Ax3(circle.Location(), axis, gp_Dir(gp_Vec(circle.Location(), start))),
+            circle.Radius());
+        const auto rim_source = named(reference, rim).ref;
+        if (helix) {
+            if (p.distance <= tolerance || std::abs(p.angle) < 1e-8 ||
+                std::abs(p.angle) > 128 * 2 * pi)
+                throw std::invalid_argument("HELIX_PITCH_OR_ANGLE_INVALID");
+            const double height = p.distance * std::abs(p.angle) / (2 * pi);
+            auto line = GCE2d_MakeSegment(gp_Pnt2d(0, 0), gp_Pnt2d(p.angle, height)).Value();
+            auto edge = BRepBuilderAPI_MakeEdge(line, cylinder).Edge();
+            if (!BRepLib::BuildCurve3d(edge, construction_tolerance))
+                throw std::invalid_argument("HELIX_CURVE_BUILD_FAILED");
+            curve_result(out, s.feature_id, edge, {rim_source}, "helix");
+        } else {
+            if (!s.inputs.back().plane || p.distance <= tolerance ||
+                (body_operation == "REMOVE" && p.distance >= circle.Radius() - tolerance))
+                throw std::invalid_argument("WRAP_DEPTH_OR_FRAME_INVALID");
+            const auto& plane = *s.inputs.back().plane;
+            const gp_Ax3 frame(point(plane.origin), direction(plane.normal),
+                               direction(plane.u_direction));
+            GeometryFeatureBuild outline_history;
+            BRepBuilderAPI_MakeWire outline_builder;
+            for (const auto& shape : members(inputs[0].shape, TopAbs_EDGE)) {
+                outline_builder.Add(TopoDS::Edge(shape));
+                if (!outline_builder.IsDone())
+                    throw std::invalid_argument("WRAP_CLOSED_OUTLINE_REQUIRED");
+                const auto source = named(inputs[0], shape).ref;
+                outline_history.shape = outline_builder.Wire();
+                add(outline_history, source, outline_builder.Edge(), {source});
+            }
+            if (!outline_builder.IsDone())
+                throw std::invalid_argument("WRAP_CLOSED_OUTLINE_REQUIRED");
+            const auto outline = outline_builder.Wire();
+            if (!outline.Closed())
+                throw std::invalid_argument("WRAP_CLOSED_OUTLINE_REQUIRED");
+            auto uv = [&](const gp_Pnt& pt) {
+                const gp_Vec delta(frame.Location(), pt);
+                if (std::abs(delta.Dot(frame.Direction())) > construction_tolerance)
+                    throw std::invalid_argument("WRAP_PROFILE_PLANE_MISMATCH");
+                return gp_Pnt2d(delta.Dot(frame.XDirection()) / circle.Radius(),
+                                delta.Dot(frame.YDirection()));
+            };
+            GeometryFeatureBuild sheet;
+            BRepBuilderAPI_MakeWire boundary;
+            std::vector<SemanticTopologyRef> sources{rim_source};
+            double umin = std::numeric_limits<double>::max(), umax = -umin, signed_area = 0;
+            for (BRepTools_WireExplorer it(outline); it.More(); it.Next()) {
+                const auto edge = it.Current();
+                if (BRepAdaptor_Curve(edge).GetType() != GeomAbs_Line)
+                    throw std::invalid_argument("WRAP_POLYGON_REQUIRED");
+                TopoDS_Vertex a, b;
+                TopExp::Vertices(edge, a, b, Standard_True);
+                const auto from = uv(BRep_Tool::Pnt(a)), to = uv(BRep_Tool::Pnt(b));
+                umin = std::min(umin, from.X());
+                umax = std::max(umax, from.X());
+                signed_area += from.X() * to.Y() - to.X() * from.Y();
+                auto path = GCE2d_MakeSegment(from, to).Value();
+                auto wrapped = BRepBuilderAPI_MakeEdge(path, cylinder).Edge();
+                if (!BRepLib::BuildCurve3d(wrapped, construction_tolerance))
+                    throw std::invalid_argument("WRAP_BOUNDARY_INVALID");
+                boundary.Add(wrapped);
+                if (!boundary.IsDone())
+                    throw std::invalid_argument("WRAP_BOUNDARY_INVALID");
+                const auto source = named(outline_history, edge).ref;
+                sources.push_back(source);
+                sheet.shape = boundary.Wire();
+                add(sheet, derived(s.feature_id, "wrap/boundary", {rim_source, source}),
+                    boundary.Edge(), {rim_source, source});
+            }
+            if (umax - umin >= 2 * pi - tolerance ||
+                std::abs(signed_area) * circle.Radius() <= tolerance * tolerance)
+                throw std::invalid_argument("WRAP_OUTLINE_RANGE_INVALID");
+            auto loop = boundary.Wire();
+            if (signed_area < 0)
+                loop.Reverse();
+            BRepBuilderAPI_MakeFace face(cylinder, loop, Standard_True);
+            if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
+                throw std::invalid_argument("WRAP_BOUNDARY_INVALID");
+            sheet.shape = face.Face();
+            add(sheet, derived(s.feature_id, "wrap/skin", sources), sheet.shape, sources);
+            BRepOffsetAPI_MakeThickSolid thick;
+            thick.MakeThickSolidBySimple(sheet.shape,
+                                         body_operation == "REMOVE" ? -p.distance : p.distance);
+            if (!thick.IsDone())
+                throw std::invalid_argument("WRAP_TOOL_FAILED");
+            out.shape = thick.Shape();
+            history(out, sheet, thick, s.feature_id, "wrap");
+            // The source skin survives this construction as a boundary face.
+            for (const auto& n : sheet.named)
+                if (contains(out.shape, n.shape))
+                    add(out, n.ref, n.shape, n.sources);
+        }
     } else if (s.operation == "POINT_ON_CURVE") {
         require(1);
         const auto e = single_edge(inputs[0]);

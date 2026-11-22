@@ -524,3 +524,83 @@ TEST(GeometryFeature, ExistingSolidSweepConsumesAnAssociativeSpatialSpline) {
     EXPECT_EQ(before, identities(changed));
 }
 }  // namespace occccad::kernel
+
+namespace occccad::kernel {
+TEST(GeometryFeature, CylindricalWrapAndHelicalShaft) {
+    OcctKernel k;
+    const double pi = std::acos(-1.);
+    GeometryFeatureSpec ring;
+    ring.feature_id = "shaft-rim";
+    ring.operation = "CIRCLE";
+    ring.curve.points = {{"center", {0, 0, 0}, {}}};
+    ring.curve.normal = {0, 0, 1};
+    ring.curve.x_direction = {1, 0, 0};
+    ring.curve.radius = 10;
+    auto rim = input(k, k.evaluateGeometryFeature(ring));
+    GeometryFeatureSpec helix;
+    helix.feature_id = "groove-path";
+    helix.operation = "HELIX";
+    helix.inputs = {rim};
+    helix.parameters.distance = 8;
+    helix.parameters.angle = 4 * pi;
+    const auto path = k.evaluateGeometryFeature(helix);
+    EXPECT_EQ(k.getTopology(path.geometry_id).edge_count, 1U);
+    ProfileCurveSpec circle;
+    circle.entity_id = "shaft-ring";
+    circle.kind = "CIRCLE";
+    circle.radius = 10;
+    ProfilePadSpec stock;
+    stock.feature_id = "shaft";
+    stock.body_id = "body";
+    stock.profile_feature_id = "shaft-profile";
+    stock.pad_length = 20;
+    stock.regions = {{"disk", {"outer", {circle}}, {}}};
+    ProfilePadSpec groove;
+    groove.feature_id = "groove";
+    groove.body_id = "body";
+    groove.generator = "SWEEP";
+    groove.profile_feature_id = "tool";
+    groove.body_operation = "REMOVE";
+    groove.plane_origin = {10, 0, 0};
+    groove.plane_normal = {0, 10, 8 / (2 * pi)};
+    groove.plane_u_direction = {1, 0, 0};
+    groove.sweep_path.exact_path = std::make_shared<GeometryFeatureInput>(input(k, path));
+    circle.entity_id = "cutter";
+    circle.radius = .65;
+    groove.regions = {{"tool", {"loop", {circle}}, {}}};
+    auto machined = k.evaluateProfilePadsWithHistory({stock, groove});
+    EXPECT_EQ(k.getTopology(machined.geometry_id).solid_count, 1);
+    const double removed = 2000 * pi - k.getVolume(machined.geometry_id);
+    EXPECT_GT(removed, 60);
+    EXPECT_LT(removed, 110);
+
+    GeometryFeatureSpec sketch;
+    sketch.feature_id = "label";
+    sketch.operation = "EXTRACT";
+    sketch.sketch_wire.sketch_id = "label";
+    sketch.sketch_wire.normal = {0, 0, 1};
+    sketch.sketch_wire.u_direction = {1, 0, 0};
+    const std::array<Vec2, 4> pts{{{2, 3}, {8, 3}, {8, 7}, {2, 7}}};
+    for (size_t i = 0; i < pts.size(); ++i) {
+        ProfileCurveSpec e;
+        e.entity_id = "side-" + std::to_string(i);
+        e.kind = "LINE";
+        e.start = pts[i];
+        e.end = pts[(i + 1) % pts.size()];
+        sketch.sketch_wire.curves.push_back(e);
+    }
+    GeometryFeatureInput frame;
+    frame.plane = GeometryPlane{{0, 0, 0}, {0, 0, 1}, {1, 0, 0}, "xy"};
+    auto wrap = thickener(rim);
+    wrap.feature_id = "stamp";
+    wrap.generator = "CYLINDRICAL_WRAP";
+    wrap.body_operation = "REMOVE";
+    wrap.geometry_generator->feature_id = "stamp";
+    wrap.geometry_generator->operation = wrap.generator;
+    wrap.geometry_generator->inputs = {input(k, k.evaluateGeometryFeature(sketch)), rim, frame};
+    wrap.geometry_generator->parameters.distance = 1;
+    const auto stamped = k.evaluateProfilePadsWithHistory({stock, wrap});
+    EXPECT_NEAR(k.getVolume(stamped.geometry_id), 2000 * pi - (100 - 81) * .5 * .6 * 4, 1e-5);
+    EXPECT_TRUE(stamped.feature_results.back().topology_history_complete);
+}
+}  // namespace occccad::kernel

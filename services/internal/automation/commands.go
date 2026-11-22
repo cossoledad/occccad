@@ -54,6 +54,7 @@ var commandContracts = []commandContract{
 	{"CREATE_MODIFY_FEATURE", "PART", "创建圆角、倒角、拔模或抽壳", "afterFeatureId feature geometryKey parameterExpressions versionId", "feature", ""},
 	{"CREATE_GEOMETRY_FEATURE", "PART", "创建关联曲线或拉伸曲面", "afterFeatureId feature parameterExpressions", "feature", ""},
 	{"CREATE_BOOLEAN_FEATURE", "PART", "创建布尔特征", "bodyId booleanResult keepTools operation tools", "bodyId operation tools", ""},
+	{"PLACE_FEATURE_TEMPLATE", "PART", "放置独立轮廓工序模板", "featureTemplate templateOrigin bodyId datumPlaneId operation", "featureTemplate bodyId datumPlaneId operation", ""},
 	{"CREATE_SOLID_FEATURE", "PART", "创建拉伸、切除、旋转、扫掠、放样或孔", "afterFeatureId versionId geometryKey angle axisEntityId axisReference bodyId extent feature generator length length2 lengthExpression operation parameterExpressions profileMemberSlot profileSelection reversed sketchId terminationPlane terminationPlaneId terminationSurface startOffset endOffset thinWall", "", ""},
 	{"SET_FEATURE_SUPPRESSION", "PART", "停用或启用特征", "expectedFeatureDigest suppressed targetId", "targetId suppressed expectedFeatureDigest", ""},
 	{"CREATE_PATTERN", "PART", "创建阵列或镜像", "afterFeatureId versionId geometryKey feature parameterExpressions", "feature", ""},

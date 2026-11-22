@@ -58,7 +58,14 @@ type BodyToolInput struct {
 	BRep, Naming      ArtifactReference
 	BodyID, FeatureID string
 }
+type LoftLoopCorrespondence struct {
+	LoopID       string  `json:"loopId"`
+	SeamEntityID string  `json:"seamEntityId"`
+	SeamAngle    float64 `json:"seamAngle,omitempty"`
+	Reversed     bool    `json:"reversed,omitempty"`
+}
 type LoftSection struct {
+	Bore                       *LoftLoopCorrespondence
 	BoundaryPoints             [][3]float64
 	CorrespondenceResolved     bool
 	PointID                    string
@@ -123,6 +130,7 @@ type ProfilePad struct {
 	Sections                                            []LoftSection
 	Ruled                                               bool
 	Selections                                          []modelcore.SemanticTopologyRef
+	DraftPullDirection                                  [3]float64
 	NeutralOrigin, NeutralNormal                        [3]float64
 	Extent                                              string
 	Length2                                             float64
@@ -204,6 +212,9 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		}
 		value.TerminationNormal = &workerv1.Vec3{X: pad.TerminationNormal[0], Y: pad.TerminationNormal[1], Z: pad.TerminationNormal[2]}
 		value.NeutralOrigin = &workerv1.Vec3{X: pad.NeutralOrigin[0], Y: pad.NeutralOrigin[1], Z: pad.NeutralOrigin[2]}
+		if pad.DraftPullDirection != [3]float64{} {
+			value.DraftPullDirection = &workerv1.Vec3{X: pad.DraftPullDirection[0], Y: pad.DraftPullDirection[1], Z: pad.DraftPullDirection[2]}
+		}
 		value.NeutralNormal = &workerv1.Vec3{X: pad.NeutralNormal[0], Y: pad.NeutralNormal[1], Z: pad.NeutralNormal[2]}
 		value.Extent, value.SecondLength = pad.Extent, pad.Length2
 		value.PlaneOrigin = &workerv1.Vec3{X: pad.PlaneOrigin[0], Y: pad.PlaneOrigin[1], Z: pad.PlaneOrigin[2]}
@@ -245,7 +256,11 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		value.Ruled = pad.Ruled
 		for _, section := range pad.Sections {
 			region := profilePadsProto([]ProfilePad{{Regions: []ProfileRegion{section.Region}}})[0].Regions[0]
-			value.Sections = append(value.Sections, &workerv1.LoftSectionSpec{SketchId: section.SketchID, Region: region, Origin: &workerv1.Vec3{X: section.Origin[0], Y: section.Origin[1], Z: section.Origin[2]}, Normal: &workerv1.Vec3{X: section.Normal[0], Y: section.Normal[1], Z: section.Normal[2]}, UDirection: &workerv1.Vec3{X: section.UDirection[0], Y: section.UDirection[1], Z: section.UDirection[2]}, Reversed: section.Reversed, SeamEntityId: section.SeamEntityID, SeamAngle: section.SeamAngle, CorrespondenceResolved: section.CorrespondenceResolved, PointId: section.PointID, Point: &workerv1.Vec3{X: section.Point[0], Y: section.Point[1], Z: section.Point[2]}})
+			var bore *workerv1.LoftLoopCorrespondence
+			if b := section.Bore; b != nil {
+				bore = &workerv1.LoftLoopCorrespondence{LoopId: b.LoopID, SeamEntityId: b.SeamEntityID, SeamAngle: b.SeamAngle, Reversed: b.Reversed}
+			}
+			value.Sections = append(value.Sections, &workerv1.LoftSectionSpec{Bore: bore, SketchId: section.SketchID, Region: region, Origin: &workerv1.Vec3{X: section.Origin[0], Y: section.Origin[1], Z: section.Origin[2]}, Normal: &workerv1.Vec3{X: section.Normal[0], Y: section.Normal[1], Z: section.Normal[2]}, UDirection: &workerv1.Vec3{X: section.UDirection[0], Y: section.UDirection[1], Z: section.UDirection[2]}, Reversed: section.Reversed, SeamEntityId: section.SeamEntityID, SeamAngle: section.SeamAngle, CorrespondenceResolved: section.CorrespondenceResolved, PointId: section.PointID, Point: &workerv1.Vec3{X: section.Point[0], Y: section.Point[1], Z: section.Point[2]}})
 		}
 		result = append(result, value)
 	}
@@ -1150,6 +1165,9 @@ func (client *Client) ResolveLoftCorrespondence(ctx context.Context, requestID s
 	}
 	result := append([]LoftSection(nil), sections...)
 	for i, choice := range response.Sections {
+		if b := choice.Bore; b != nil {
+			result[i].Bore = &LoftLoopCorrespondence{LoopID: b.LoopId, SeamEntityID: b.SeamEntityId, SeamAngle: b.SeamAngle, Reversed: b.Reversed}
+		}
 		result[i].SeamEntityID = choice.SeamEntityId
 		result[i].SeamAngle = choice.SeamAngle
 		result[i].Reversed = choice.Reversed

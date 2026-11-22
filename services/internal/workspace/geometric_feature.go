@@ -75,6 +75,7 @@ type GeometrySurfaceDefinition struct {
 	Boundaries []GeometryBoundaryControl `json:"boundaries,omitempty"`
 }
 type GeometrySectionControl struct {
+	Bore         *GeometricInput         `json:"bore,omitempty"`
 	ID           string                  `json:"id"`
 	Section      GeometricInput          `json:"section"`
 	ClosingPoint *GeometricInput         `json:"closingPoint,omitempty"`
@@ -114,14 +115,14 @@ var geometryKinds = map[string]int{
 	"TRANSLATE": 1, "ROTATE": 1, "MIRROR": 1,
 	"SPLIT": 1, "TRIM": 1, "EXTEND": 1, "G1_CONNECT": 2,
 	"OFFSET": 2, "PROJECT": 2, "INTERSECTION": 2,
-	"SURFACE_SWEEP": 2, "SURFACE_LOFT": -1, "SURFACE_FILL": -1,
+	"SURFACE_SWEEP": 2, "SURFACE_LOFT": -1, "SECTION_SOLID": -1, "HELIX": 1, "CYLINDRICAL_WRAP": 2, "SURFACE_FILL": -1,
 	"SURFACE_TRIM": 2, "SURFACE_MUTUAL_TRIM": 2, "SURFACE_EXTEND": 2, "SURFACE_JOIN": -1,
 	"SURFACE_SEW": -1, "SURFACE_OFFSET": 1, "CLOSE_SURFACE": 1,
 	"SURFACE_BOUNDARY": 4, "SURFACE_BLEND": 2,
 }
 
 func isEngineeringSurface(kind string) bool {
-	return strings.HasPrefix(kind, "SURFACE_") && kind != "SURFACE_EXTRUDE" || kind == "CLOSE_SURFACE"
+	return strings.HasPrefix(kind, "SURFACE_") && kind != "SURFACE_EXTRUDE" || kind == "SECTION_SOLID" || kind == "CLOSE_SURFACE"
 }
 
 // CATIA Fill's automatic deviation is 100 modelling resolutions. The
@@ -169,7 +170,7 @@ func setGeometryTolerancePolicy(d *GeometricFeatureDefinition) error {
 }
 
 func isGeometryBodyFeature(kind string) bool {
-	return kind == "THICKEN" || kind == "CLOSE_SURFACE" || kind == "MOVE_PLANAR_FACE" || kind == "RESIZE_BORE"
+	return kind == "CYLINDRICAL_WRAP" || kind == "THICKEN" || kind == "SECTION_SOLID" || kind == "CLOSE_SURFACE" || kind == "MOVE_PLANAR_FACE" || kind == "RESIZE_BORE"
 }
 
 func geometryResultReference(f Feature) *modelcore.GeometryResultReference {
@@ -220,7 +221,7 @@ func validateGeometricFeature(f Feature, earlier map[string]Feature, model PartM
 		if d.Surface == nil || (math.IsNaN(d.Surface.Tolerance) || math.IsInf(d.Surface.Tolerance, 0)) || d.Surface.Tolerance < 1e-7 || d.Surface.Tolerance > 1e-2 {
 			return fmt.Errorf("%w: SURFACE_TOLERANCE_OUT_OF_RANGE", ErrValidation)
 		}
-		if d.Kind == "SURFACE_LOFT" && (len(d.Inputs) < 2 || len(d.Inputs) > 32) {
+		if (d.Kind == "SURFACE_LOFT" || d.Kind == "SECTION_SOLID") && (len(d.Inputs) < 2 || len(d.Inputs) > 32) {
 			return fmt.Errorf("%w: SURFACE_LOFT_SECTION_COUNT_INVALID", ErrValidation)
 		}
 		if d.Kind == "SURFACE_SWEEP" && !slices.Contains([]string{"CORRECTED_FRENET", "FRENET", "GUIDE_FRAME", "GUIDE_BORDER"}, d.Surface.FrameMode) {
@@ -258,6 +259,12 @@ func validateGeometricFeature(f Feature, earlier map[string]Feature, model PartM
 	}
 	if isGeometryBodyFeature(f.Type) && !slices.Contains([]string{"NEW_BODY", "ADD", "REMOVE", "INTERSECT"}, f.Operation) {
 		return fmt.Errorf("%w: THICKEN_OPERATION_INVALID", ErrValidation)
+	}
+	if d.Kind == "HELIX" && (!positiveFinite(d.Parameters.Distance) || !finite(d.Parameters.Angle) || math.Abs(d.Parameters.Angle) < 1e-6 || math.Abs(d.Parameters.Angle) > 128*360) {
+		return fmt.Errorf("%w: HELIX_PITCH_OR_ANGLE_INVALID", ErrValidation)
+	}
+	if d.Kind == "CYLINDRICAL_WRAP" && (d.Inputs[0].Kind != "SKETCH" || !positiveFinite(d.Parameters.Distance)) {
+		return fmt.Errorf("%w: WRAP_SKETCH_AND_DEPTH_REQUIRED", ErrValidation)
 	}
 	if d.Kind == "MOVE_PLANAR_FACE" || d.Kind == "RESIZE_BORE" {
 		pick := d.Inputs[0].Selection
@@ -434,6 +441,11 @@ func geometryParameters(d *GeometricFeatureDefinition) []geometricParameter {
 		}
 	}
 	switch d.Kind {
+	case "HELIX":
+		add("distance", "Pitch", "mm", &d.Parameters.Distance)
+		add("angle", "Winding angle", "deg", &d.Parameters.Angle)
+	case "CYLINDRICAL_WRAP":
+		add("distance", "Depth", "mm", &d.Parameters.Distance)
 	case "MOVE_PLANAR_FACE":
 		add("distance", "Offset", "mm", &d.Parameters.Distance)
 	case "RESIZE_BORE":
@@ -792,6 +804,18 @@ func (s *Service) geometryFeatureSpec(ctx context.Context, requestID string, mod
 		}
 		spec.Inputs = append(spec.Inputs, resolved)
 	}
+	if d.Kind == "CYLINDRICAL_WRAP" {
+		i := slices.IndexFunc(model.Features, func(f Feature) bool { return f.ID == d.Inputs[0].FeatureID })
+		if i < 0 || model.Features[i].Sketch == nil {
+			return nil, fmt.Errorf("%w: WRAP_SKETCH_AND_DEPTH_REQUIRED", ErrValidation)
+		}
+		sketch := model.Features[i]
+		origin, u, normal, ok := supportFrame(model, sketch.Sketch.Support)
+		if !ok {
+			return nil, fmt.Errorf("%w: WRAP_PROFILE_PLANE_MISMATCH", ErrValidation)
+		}
+		spec.Inputs = append(spec.Inputs, &workerv1.GeometryFeatureInput{Plane: &workerv1.GeometryPlane{Id: sketch.ID, Origin: geometryVec(origin), Normal: geometryVec(normal), UDirection: geometryVec(u)}})
+	}
 	return spec, nil
 }
 func (s *Service) evaluateGeometricFeature(ctx context.Context, requestID string, model *PartModel, id string) (string, error) {
@@ -920,7 +944,7 @@ func qualifyGeometryInputs(documentID string, f Feature) error {
 	return nil
 }
 func geometryKindLabel(kind string) string {
-	labels := map[string]string{"LINE": "直线", "CIRCLE": "圆", "ARC": "圆弧", "SPLINE": "样条", "POINT_ON_CURVE": "曲线上点", "EXTRACT": "提取", "BOUNDARY": "边界", "COMPOSITE": "复合曲线", "SURFACE_EXTRUDE": "拉伸曲面", "THICKEN": "加厚", "MOVE_PLANAR_FACE": "移动平面", "RESIZE_BORE": "修改孔径", "TRANSLATE": "平移", "ROTATE": "旋转", "MIRROR": "镜像", "SPLIT": "分割", "TRIM": "裁剪", "EXTEND": "延伸", "G1_CONNECT": "连接曲线", "OFFSET": "偏移曲线", "PROJECT": "投影", "INTERSECTION": "交线", "SURFACE_SWEEP": "曲面扫掠", "SURFACE_LOFT": "曲面放样", "SURFACE_FILL": "填充曲面", "SURFACE_TRIM": "裁剪曲面", "SURFACE_EXTEND": "延长曲面", "SURFACE_JOIN": "连接曲面", "SURFACE_SEW": "缝合曲面", "SURFACE_OFFSET": "偏移曲面", "CLOSE_SURFACE": "封闭曲面", "SURFACE_BOUNDARY": "边界曲面", "SURFACE_BLEND": "桥接曲面"}
+	labels := map[string]string{"LINE": "直线", "CIRCLE": "圆", "ARC": "圆弧", "SPLINE": "样条", "POINT_ON_CURVE": "曲线上点", "EXTRACT": "提取", "BOUNDARY": "边界", "COMPOSITE": "复合曲线", "SURFACE_EXTRUDE": "拉伸曲面", "THICKEN": "加厚", "MOVE_PLANAR_FACE": "移动平面", "RESIZE_BORE": "修改孔径", "TRANSLATE": "平移", "ROTATE": "旋转", "MIRROR": "镜像", "SPLIT": "分割", "TRIM": "裁剪", "EXTEND": "延伸", "G1_CONNECT": "连接曲线", "OFFSET": "偏移曲线", "PROJECT": "投影", "INTERSECTION": "交线", "SURFACE_SWEEP": "曲面扫掠", "HELIX": "螺旋线", "CYLINDRICAL_WRAP": "圆柱包覆", "SECTION_SOLID": "多截面实体", "SURFACE_LOFT": "曲面放样", "SURFACE_FILL": "填充曲面", "SURFACE_TRIM": "裁剪曲面", "SURFACE_EXTEND": "延长曲面", "SURFACE_JOIN": "连接曲面", "SURFACE_SEW": "缝合曲面", "SURFACE_OFFSET": "偏移曲面", "CLOSE_SURFACE": "封闭曲面", "SURFACE_BOUNDARY": "边界曲面", "SURFACE_BLEND": "桥接曲面"}
 	if label := labels[kind]; label != "" {
 		return label
 	}

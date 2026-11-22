@@ -1,4 +1,6 @@
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <gp_Pln.hxx>
 #include <BRepAlgoAPI_Check.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -497,14 +499,12 @@ GeometryFeatureBuild controlled_pipe(const GeometryFeatureSpec& s,
             throw std::invalid_argument("SURFACE_GUIDE_G1_REQUIRED");
         for (const auto& section : sections) {
             const auto w = wire(section.shape);
-            if (w.Closed())
-                throw std::invalid_argument("SURFACE_GUIDE_OPEN_SECTION_REQUIRED");
             TopoDS_Vertex first, last;
             TopExp::Vertices(w, first, last);
             BRepExtrema_DistShapeShape d0(guide->shape, first), d1(guide->shape, last);
             if (!d0.IsDone() || !d1.IsDone() ||
                 std::min(d0.Value(), d1.Value()) > s.surface.tolerance ||
-                std::max(d0.Value(), d1.Value()) <= s.surface.tolerance)
+                (!w.Closed() && std::max(d0.Value(), d1.Value()) <= s.surface.tolerance))
                 throw std::invalid_argument("SURFACE_GUIDE_SECTION_ENDPOINT_REQUIRED");
         }
         pipe.SetMode(wire(guide->shape), Standard_False, BRepFill_NoContact);
@@ -967,7 +967,7 @@ GeometryFeatureBuild close(const GeometryFeatureSpec& s,
 }  // namespace
 bool is_surface_feature(const std::string& op) {
     return op == "SURFACE_BOUNDARY" || op == "SURFACE_BLEND" || op == "SURFACE_SWEEP" ||
-           op == "SURFACE_LOFT" || op == "SURFACE_FILL" || op == "SURFACE_TRIM" ||
+           op == "SECTION_SOLID" || op == "SURFACE_LOFT" || op == "SURFACE_FILL" || op == "SURFACE_TRIM" ||
            op == "SURFACE_MUTUAL_TRIM" || op == "SURFACE_EXTEND" || op == "SURFACE_JOIN" ||
            op == "SURFACE_SEW" || op == "SURFACE_OFFSET" || op == "CLOSE_SURFACE";
 }
@@ -979,6 +979,55 @@ GeometryFeatureBuild build_surface_feature(const GeometryFeatureSpec& s,
             throw std::runtime_error("EVALUATION_CANCELLED");
     };
     check();
+    if (s.operation == "SECTION_SOLID") {
+        if (inputs.size() < 2 || inputs.size() > 32)
+            throw std::invalid_argument("SURFACE_LOFT_SECTION_COUNT_INVALID");
+        auto skin = s;
+        skin.operation = "SURFACE_LOFT";
+        std::vector<GeometryFeatureBuild> pieces;
+        for (const auto& section : inputs) {
+            if (!wire(section.shape).Closed())
+                throw std::invalid_argument("SECTION_SOLID_CLOSED_PROFILE_REQUIRED");
+        }
+        for (const auto& control : s.surface.sections) {
+            if (!control.bore)
+                continue;
+            if (control.section_index >= inputs.size())
+                throw std::invalid_argument("SURFACE_SECTION_CONTROL_INVALID");
+            const auto inside = connected_curve(read_geometry_input(*control.bore));
+            auto bore_wire = wire(inside.shape);
+            if (!bore_wire.Closed())
+                throw std::invalid_argument("SECTION_SOLID_CLOSED_PROFILE_REQUIRED");
+            BRepBuilderAPI_MakeFace outer(wire(inputs[control.section_index].shape), Standard_True);
+            BRepBuilderAPI_MakeFace inner(bore_wire, Standard_True);
+            if (!outer.IsDone() || !inner.IsDone())
+                throw std::invalid_argument("SECTION_BORE_PLANE_REQUIRED");
+            BRepAdaptor_Surface a(outer.Face()), b(inner.Face());
+            if (a.GetType() != GeomAbs_Plane || b.GetType() != GeomAbs_Plane ||
+                !a.Plane().Axis().Direction().IsParallel(b.Plane().Axis().Direction(),
+                                                         Precision::Angular()) ||
+                a.Plane().Distance(b.Plane().Location()) >
+                    std::max(s.surface.tolerance, Precision::Confusion()))
+                throw std::invalid_argument("SECTION_BORE_PLANE_REQUIRED");
+        }
+        pieces.push_back(build_surface_feature(skin, inputs, cancelled));
+        for (const auto end : {std::size_t{0}, inputs.size() - 1}) {
+            const auto& section = inputs[end];
+            BRepBuilderAPI_MakeFace face(wire(section.shape), Standard_True);
+            if (!face.IsDone())
+                throw std::invalid_argument("SECTION_SOLID_PLANAR_END_REQUIRED");
+            GeometryFeatureBuild cap;
+            cap.shape = face.Face();
+            std::vector<SemanticTopologyRef> sources;
+            for (const auto& edge : members(section.shape, TopAbs_EDGE))
+                sources.push_back(named(section, edge).ref);
+            add(cap,
+                derived(s.feature_id, end == 0 ? "section/start-cap" : "section/end-cap", sources),
+                cap.shape, sources);
+            pieces.push_back(std::move(cap));
+        }
+        return close(s, {sewn(pieces, s, check, false)});
+    }
     const bool path_control = s.operation == "SURFACE_SWEEP" || s.operation == "SURFACE_LOFT";
     if ((s.surface.spine && s.operation != "SURFACE_LOFT") ||
         (!s.surface.sections.empty() && !path_control) || (s.surface.guide && !path_control) ||

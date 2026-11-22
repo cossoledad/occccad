@@ -7,7 +7,7 @@ import type { DocumentStructureNode, DocumentView, Feature, Selection, Selection
 import type { SpecificationTreeNode } from "./specification-tree";
 
 export function isSolidFeature(feature: Feature): boolean {
-  return ["MOVE_PLANAR_FACE","RESIZE_BORE","THICKEN","CLOSE_SURFACE","SWEEP", "HOLE", "SOLID_PATTERN", "PAD", "LINEAR_EXTRUDE", "REVOLVE", "IMPORT_BODY", "BOOLEAN", "FILLET", "CHAMFER", "DRAFT", "SHELL", "SPLIT_FACE", "SPLIT_BODY", "PATTERN_RESULT", "SPLIT_RESULT", "LOFT"].includes(feature.type.toUpperCase());
+  return ["CYLINDRICAL_WRAP","SECTION_SOLID","MOVE_PLANAR_FACE","RESIZE_BORE","THICKEN","CLOSE_SURFACE","SWEEP", "HOLE", "SOLID_PATTERN", "PAD", "LINEAR_EXTRUDE", "REVOLVE", "IMPORT_BODY", "BOOLEAN", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY", "PATTERN_RESULT", "SPLIT_RESULT", "LOFT"].includes(feature.type.toUpperCase());
 }
 
 export function findStructureEntity(node: DocumentStructureNode | undefined, entityID: string): DocumentStructureNode | undefined {

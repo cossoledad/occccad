@@ -32,7 +32,7 @@ import (
 
 const geometryValidationPolicy = "occccad.geometry.brep-valid.v1"
 
-const evaluatorVersion = "part-solid-generators-v92-occt-fb4a17b508257b7fd375ead67d019146"
+const evaluatorVersion = "part-solid-generators-v93-occt-fb4a17b508257b7fd375ead67d019146"
 
 // Representation changes qualify newly evaluated artifacts independently of
 // the semantic Naming policy, exact shape identity and dependency manifest.
@@ -1878,7 +1878,7 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			continue
 		}
 		switch strings.ToUpper(feature.Type) {
-		case "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE":
+		case "CYLINDRICAL_WRAP", "SECTION_SOLID", "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE":
 			sourceModel := fullModel
 			for i, f := range fullModel.Features {
 				if f.ID == feature.ID {
@@ -1951,7 +1951,7 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			spec.InputFeatureID = bodyTipFeatureID
 			solidFeatures = append(solidFeatures, spec)
 			bodyTipFeatureID = feature.ID
-		case "FILLET", "CHAMFER", "DRAFT", "SHELL", "SPLIT_FACE":
+		case "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE":
 			spec, err := service.modifierInput(ctx, reqID, fullModel, feature)
 			if err != nil {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)

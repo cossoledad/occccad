@@ -199,6 +199,11 @@ struct BooleanRegion {
     std::string geometry_id;
     bool in_target{}, in_tool{};
 };
+struct LoftLoopCorrespondence {
+    std::string loop_id, seam_entity_id;
+    bool reversed{};
+    double seam_angle{};
+};
 struct LoftSectionSpec {
     std::string sketch_id, seam_entity_id;
     ProfileRegionSpec region;
@@ -209,6 +214,7 @@ struct LoftSectionSpec {
     // Point position is evaluated from a stable domain reference by the caller.
     std::string point_id;
     Vec3 point;
+    std::optional<LoftLoopCorrespondence> bore;
 };
 std::vector<LoftSectionSpec> resolve_loft_correspondence(const std::vector<LoftSectionSpec>& sections);
 std::vector<std::vector<Vec3>> loft_connection_points(const std::vector<LoftSectionSpec>& resolved_sections);
@@ -262,7 +268,7 @@ struct ProfilePadSpec {
     bool rib{};
     std::string chamfer_mode;
     std::vector<FeatureTopologyRef> selections;
-    Vec3 neutral_origin, neutral_normal;
+    Vec3 neutral_origin, neutral_normal, draft_pull_direction;
     std::vector<LoftSectionSpec> sections;
     bool ruled{};
 };

@@ -553,3 +553,88 @@ test('Move planar face picks the owning Body and previews committed numeric inpu
  expect(updated.part.features.at(-1)).toMatchObject({type:'MOVE_PLANAR_FACE',bodyId:updated.part.activeBodyId,geometry:{parameters:{distance:.01}}});
  await page.request.delete('/api/documents/'+seed);
 });
+
+test('helical shaft path and variable section solid use exact workbench previews', async ({page}) => {
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore Vite module in the running workbench
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','Reducer and helical path');
+  const id=v.document.id;
+  const circle=async(z:number,r:number)=>{
+   v=await api.command(id,{type:'CREATE_GEOMETRY_FEATURE',feature:{type:'GEOMETRY',geometry:{kind:'CIRCLE',curve:{points:[{id:'center',position:[0,0,z]}],radius:r,normal:[0,0,1],xDirection:[1,0,0]}}}});
+   return v.part!.features.at(-1)!;
+  };
+  const a=await circle(0,5),b=await circle(30,10),innerA=await circle(0,2),innerB=await circle(30,4);
+  return {id,a,b,innerA,innerB};
+ });
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();
+ await command(page,'螺旋线','geometry.helix');
+ const spiral=page.getByRole('dialog',{name:'螺旋线',exact:true});
+ await expect(spiral.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await selectTree(page,seed.a.id,seed.a.name!);
+ await ready(page,spiral);await spiral.getByRole('button',{name:confirmCommandName}).click();await expect(spiral).toHaveCount(0);
+ const helix=(await document(page,seed.id)).part.features.at(-1);
+ expect(helix.geometry.kind).toBe('HELIX');expect(helix.geometry.inputs[0].featureId).toBe(seed.a.id);
+ await command(page,'多截面实体','geometry.section-solid');
+ const dialog=page.getByRole('dialog',{name:'多截面实体',exact:true});
+ await selectTree(page,seed.a.id,seed.a.name!);
+ await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await selectTree(page,seed.b.id,seed.b.name!);await ready(page,dialog);
+ const sections=dialog.getByRole('listbox',{name:'截面设置'});
+ await sections.getByRole('option').first().click();
+ await dialog.getByRole('button',{name:'选择内轮廓',exact:true}).click();await selectTree(page,seed.innerA.id,seed.innerA.name!);
+ await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await expect(sections.getByRole('option').nth(1)).toHaveAttribute('aria-selected','true');
+ await expect(dialog.getByRole('button',{name:'选择内轮廓',exact:true})).toHaveAttribute('aria-pressed','true');
+ await selectTree(page,seed.innerB.id,seed.innerB.name!);
+ await ready(page,dialog);
+ const head=(await document(page,seed.id)).document.versionId;
+ await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ const model=await document(page,seed.id),feature=model.part.features.at(-1);
+ expect(model.document.versionId).not.toBe(head);
+ expect(feature.type).toBe('SECTION_SOLID');
+ const body=model.part.bodies.find((b:any)=>b.id===feature.bodyId);
+ expect(await measuredArtifactVolume(page,model.artifacts[body.geometryKey])).toBeCloseTo(1470*Math.PI,3);
+});
+
+test('profile template exports a pad and places an editable copy in another Part',async({page},info)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore Vite module in the running workbench
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','Spacer source');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[{type:'ADD_RECTANGLE',first:{x:0,y:0},second:{x:8,y:5}}]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',generator:'LINEAR_EXTRUDE',sketchId,operation:'ADD',length:4});
+  const target=await api.createDocument('PART','Spacer fixture');
+  return {id,sourceName:v.part!.features.at(-1)!.name!,target:target.document.id};
+ });
+ const open=async(id:string)=>{
+   await page.goto('/documents/'+id);await expect(page.locator('canvas')).toBeVisible();
+   await command(page,'特征模板','part.feature-template');
+   return page.getByRole('dialog',{name:'特征模板',exact:true});
+ };
+ let dialog=await open(seed.id);
+ await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await dialog.getByRole('combobox',{name:'模板来源'}).click();
+ await page.locator('.ant-select-item-option').getByText(seed.sourceName,{exact:true}).click();
+ const downloading=page.waitForEvent('download');
+ await dialog.getByRole('button',{name:'导出模板'}).click();
+ const path=info.outputPath('spacer.occcad-feature.json');
+ await (await downloading).saveAs(path);
+ dialog=await open(seed.target);
+ const head=(await document(page,seed.target)).document.versionId;
+ await dialog.locator('input[type=file]').setInputFiles(path);
+ await dialog.getByRole('spinbutton',{name:'平移 U'}).fill('12');
+ await dialog.getByRole('spinbutton',{name:'拉伸长度'}).fill('6');
+ await dialog.getByRole('spinbutton',{name:'拉伸长度'}).blur();
+ await ready(page,dialog);
+ expect((await document(page,seed.target)).document.versionId).toBe(head);
+ await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ const placed=await document(page,seed.target),[sketch,pad]=placed.part.features.slice(-2);
+ expect(pad.profile).toBe(sketch.id);expect(pad.length).toBe(6);
+ const body=placed.part.bodies.find((b:any)=>b.id===pad.bodyId);
+ expect(await measuredArtifactVolume(page,placed.artifacts[body.geometryKey])).toBeCloseTo(240,4);
+});

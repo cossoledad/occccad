@@ -175,8 +175,8 @@ export type LoftBoundaryDefinition={condition:"NORMAL"|"DIRECTION"|"G1"|"G2";mag
 export type GeometryResultReference={featureId:string;resultId:string};
 export type GeometricInput={kind:"RESULT"|"TOPOLOGY"|"SKETCH"|"PLANE"|"DATUM"|"POINT";datum?:DatumReference;point?:{sketchId?:string;axisEntityId?:string;reference:SketchGeometryRef};featureId?:string;resultId?:string;entityIds?:string[];selection?:NonNullable<Feature["selections"]>[number];planeId?:string;reversed?:boolean};
 export type GeometryControlPoint={id:string;position:Vec3;pointId?:string;reference?:GeometricInput};
-export type GeometryKind="IMPORTED"|"LINE"|"CIRCLE"|"ARC"|"SPLINE"|"POINT_ON_CURVE"|"EXTRACT"|"BOUNDARY"|"COMPOSITE"|"SURFACE_EXTRUDE"|"SURFACE_REVOLVE"|"SURFACE_MUTUAL_TRIM"|"THICKEN"|"MOVE_PLANAR_FACE"|"RESIZE_BORE"|"TRANSLATE"|"ROTATE"|"MIRROR"|"SPLIT"|"TRIM"|"EXTEND"|"G1_CONNECT"|"OFFSET"|"PROJECT"|"INTERSECTION"|"SURFACE_SWEEP"|"SURFACE_LOFT"|"SURFACE_FILL"|"SURFACE_TRIM"|"SURFACE_EXTEND"|"SURFACE_JOIN"|"SURFACE_SEW"|"SURFACE_OFFSET"|"CLOSE_SURFACE"|"SURFACE_BOUNDARY"|"SURFACE_BLEND";
-export type GeometrySectionControl={id:string;section:GeometricInput;closingPoint?:GeometricInput;stationPoint?:GeometricInput;couplings?:{id:string;point?:GeometricInput}[]};
+export type GeometryKind="HELIX"|"CYLINDRICAL_WRAP"|"IMPORTED"|"LINE"|"CIRCLE"|"ARC"|"SPLINE"|"POINT_ON_CURVE"|"EXTRACT"|"BOUNDARY"|"COMPOSITE"|"SURFACE_EXTRUDE"|"SURFACE_REVOLVE"|"SURFACE_MUTUAL_TRIM"|"SECTION_SOLID" | "THICKEN"|"MOVE_PLANAR_FACE"|"RESIZE_BORE"|"TRANSLATE"|"ROTATE"|"MIRROR"|"SPLIT"|"TRIM"|"EXTEND"|"G1_CONNECT"|"OFFSET"|"PROJECT"|"INTERSECTION"|"SURFACE_SWEEP"|"SURFACE_LOFT"|"SURFACE_FILL"|"SURFACE_TRIM"|"SURFACE_EXTEND"|"SURFACE_JOIN"|"SURFACE_SEW"|"SURFACE_OFFSET"|"CLOSE_SURFACE"|"SURFACE_BOUNDARY"|"SURFACE_BLEND";
+export type GeometrySectionControl={id:string;section:GeometricInput;bore?:GeometricInput;closingPoint?:GeometricInput;stationPoint?:GeometricInput;couplings?:{id:string;point?:GeometricInput}[]};
 export type GeometryBoundaryControl={id:string;boundary:GeometricInput;support?:GeometricInput;continuity:"G0"|"G1"|"G2";tension:number};
 export type GeometrySurfaceDefinition={ruled:boolean;frameMode?:"FRENET"|"CORRECTED_FRENET"|"GUIDE_FRAME"|"GUIDE_BORDER";tolerance:number;spine?:GeometricInput;guide?:GeometricInput;sections?:GeometrySectionControl[];boundaries?:GeometryBoundaryControl[]};
 export type GeometricFeatureDefinition={toleranceMode?:"AUTO"|"MANUAL";constructionTolerance?:number;secondKeepPoint?:GeometricInput;surface?:GeometrySurfaceDefinition;keepPoint?:GeometricInput;kind:GeometryKind;direction?:GeometricInput;axis?:GeometricInput;mirrorPlane?:GeometricInput;inputs?:GeometricInput[];curve?:{support?:GeometricInput;framePlaneId?:string;points:GeometryControlPoint[];normal:Vec3;xDirection:Vec3;radius?:number;startAngle?:number;endAngle?:number;degree?:number;knots?:number[];multiplicities?:number[];weights?:number[];closed?:boolean};parameters:{direction:Vec3;origin:Vec3;distance:number;angle:number;start:number;end:number;side?:"START"|"END"|"BOTH";tension:number}};
@@ -186,6 +186,7 @@ export type Feature = {
  geometricalSetId?:string;geometry?:GeometricFeatureDefinition;result?:{id:string;domain:"POINT_SET"|"WIRE_SET"|"SHEET_SET"|"SOLID_SET"|"MIXED_SET";geometryKey:string};
  loftStart?:LoftBoundaryDefinition;loftEnd?:LoftBoundaryDefinition;
  sweep?:{path:{geometry?:GeometricInput;sketchId:string;entityIds:string[];direction?:{entityId:string;reversed:boolean};reversed?:boolean};frameMode:"CORRECTED_FRENET"|"FRENET";cornerMode:"MITER"|"G1_ONLY"};
+ filletMode?:"VARIABLE_MIDPOINT";
  chamferMode?:"TWO_DISTANCES"|"DISTANCE_ANGLE";
  thinWall?:ThinWallDefinition;
  order?:number;
@@ -198,7 +199,7 @@ export type Feature = {
   profileMemberSlot?:number;
   evaluationStatus?: "FAILED" | "BLOCKED" | "SUPPRESSED";
   diagnostic?: string;
-  sections?:{sketchId:string;memberSlot?:number;reversed?:boolean;seamEntityId?:string;seamAngle?:number;correspondenceResolved?:boolean;point?:SolidPointReference}[];
+  sections?:{sketchId:string;bore?:{loopId:string;seamEntityId:string;seamAngle?:number;reversed?:boolean};memberSlot?:number;reversed?:boolean;seamEntityId?:string;seamAngle?:number;correspondenceResolved?:boolean;point?:SolidPointReference}[];
   ruled?:boolean;
   selections?:{selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
   neutralPlaneId?:string;
@@ -216,7 +217,7 @@ export type Feature = {
   splitKeepSide?: "POSITIVE"|"NEGATIVE";
   splitBodyId?: string;
   splitParentId?: string;
-  type: "GEOMETRY" | "THICKEN" | "MOVE_PLANAR_FACE" | "RESIZE_BORE" | "CLOSE_SURFACE" | "SWEEP" | "SKETCH_PATTERN" | "SOLID_PATTERN" | "SKETCH" | "sketch" | "PAD" | "pad" | "LINEAR_EXTRUDE" | "REVOLVE" | "IMPORT_BODY" | "BOOLEAN" | "FILLET" | "CHAMFER" | "DRAFT" | "SHELL" | "SPLIT_BODY" | "SPLIT_RESULT" | "PATTERN_RESULT" | "SPLIT_FACE" | "LOFT" | "HOLE";
+  type: "GEOMETRY" | "CYLINDRICAL_WRAP" | "SECTION_SOLID" | "THICKEN" | "MOVE_PLANAR_FACE" | "RESIZE_BORE" | "CLOSE_SURFACE" | "SWEEP" | "SKETCH_PATTERN" | "SOLID_PATTERN" | "SKETCH" | "sketch" | "PAD" | "pad" | "LINEAR_EXTRUDE" | "REVOLVE" | "IMPORT_BODY" | "BOOLEAN" | "FILLET" | "CHAMFER" | "DRAFT" | "SHELL" | "SPLIT_BODY" | "SPLIT_RESULT" | "PATTERN_RESULT" | "DELETE_FACE" | "REPLACE_FACE" | "SPLIT_FACE" | "LOFT" | "HOLE";
   name?: string;
   plane?: PlaneName | "CUSTOM";
   sketch?: SketchFeature;

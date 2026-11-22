@@ -462,6 +462,13 @@
     ]
   },
   {
+    "path": "services/internal/control/complex_solid_integration_test.go",
+    "resources": [
+      "configured Worker executable",
+      "configured development database and ArtifactStore"
+    ]
+  },
+  {
     "path": "services/internal/control/conic_projection_integration_test.go",
     "resources": [
       "fixture dependency: services/internal/control/cut_hole_naming_integration_test.go#p6Actor"

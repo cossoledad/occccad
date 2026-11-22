@@ -26,6 +26,7 @@ const (
 	typeCreateBooleanFeature   = "occccad://part/boolean/create"
 	typeCreateModifierFeature  = "occccad://part/modifier/create"
 	typeCreateGeometryFeature  = "occccad://part/geometry-feature/create"
+	typePlaceFeatureTemplate   = "occccad://part/feature-template/place"
 	typeCreateSolidFeature     = "occccad://part/solid-generator/create"
 	typeSetFeatureSuppression  = "occccad://part/feature/suppression/set"
 	typeEditFeature            = "occccad://part/feature/edit"
@@ -99,6 +100,7 @@ func mustWorkspaceRegistry() *modelcore.Registry {
 		commandHandler{typeEditSketch, "PART", applyEditSketch},
 		commandHandler{typeCreatePad, "PART", applyCreateFeature},
 		commandHandler{typeCreateSolidFeature, "PART", applyCreateFeature},
+		commandHandler{typePlaceFeatureTemplate, "PART", applyPlaceFeatureTemplate},
 		commandHandler{typeCreateGeometryFeature, "PART", applyCreateFeature},
 		commandHandler{typeCreateBooleanFeature, "PART", applyCreateFeature},
 		commandHandler{typeCreateModifierFeature, "PART", applyCreateFeature},

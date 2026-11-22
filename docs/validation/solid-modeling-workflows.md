@@ -43,3 +43,12 @@
 | 两块配钻板 | 7 mm 与 20 mm 厚的板共用孔口和切除配方。第二块改为 24 mm，检查两块的孔深、倒角和实际剩余体积 | `TestCrossFeatureReexecutionUsesEachSelectedStock` |
 | 二维定位块 | 4×2×3 mm 定位块作 2×2 阵列，分别生成三个 24 mm³ 的 Body。跳过第二行首槽、撤销、重做；改为两目标合并，两个原 Body 应分别为 96 和 112 mm³。重开后强制冷预览第二目标；在恢复的独立块上单独倒角，再次跳过并撤销，检查下游诊断与倒角体积 | `TestCrossFeatureFixturePatternOutputs`；工作台 `grid locators preview all output bodies` |
 | 分度夹具 | 圆轨迹四等分后跳过对径槽，核对保留两槽真实顶点。在路径工序之前插入点表阵列，用空间原点和草图点定位第 7 槽，核对工序顺序、坐标与最终体积。另一组定位块跟随点表，再改为参考圆轨迹；反向后用具体槽位的顶点检查联动 | `TestCrossFeaturePathPointTableAndHistory` |
+
+## 复杂形状与复用样件
+
+| 零件和操作 | 可重复的判据 | 验证入口 |
+|---|---|---|
+| 中空渐扩流道。两站相距 30 mm，外半径 5、10 mm，内半径 3、6 mm。比较逐站绑定内外轮廓的一步工序，与外侧使用姿态导向、内侧沿同一脊线切除的两步工序 | 净体积等于两截锥体积差；把末端内半径改为 5 mm，撤销、重做、重开分别恢复相应体积和同一 Body | Router `TestGuidedHollowDuctThroughRouter`；单工序带内孔版本 `TestHollowLoftLoopBindingThroughRouter`，内核 `HollowReducerPreservesPassageAndColdNaming` |
+| 导入铸件。30×20×10 mm 毛坯带圆柱凸台，删凸台修复安装面，再把安装面换到倾斜基准 | 修补后 6000 mm³，换面后 4980 mm³；对比恒半径与中点变半径边，检查独立脱模方向及无效方向诊断 | 原生 BREP `ImportedCastingHealReplaceDraftAndVariableRounds`，实际命令改参 `TestFinishMountingSeatThroughRouter` |
+| 螺旋槽轴。在参考圆创建螺旋线，沿线扫掠切槽，再在半径 10 mm 圆柱上包覆 6×4 mm 标记并径向刻深 1 mm | 螺旋切槽沿轴去料；包覆去料量 22.8 mm³，裁切边保留草图来源 | 原生 `CylindricalWrapAndHelicalShaft`、Router 包覆深度改参 `TestCylindricalEngravingThroughRouter`；浏览器 `helical shaft path and variable section solid use exact workbench previews` 检查螺旋线、截面选择、预览与提交 |
+| 可复用隔套和垫块。把草图与拉伸放到另一基准面坐标，独立修改尺寸 | 半径 4/2 mm、长 6 mm 隔套随新草图半径改参，撤销一次放置同时移除草图和拉伸。跨零件导出、导入 8×5 mm 轮廓并拉伸 6 mm，得到 240 mm³ | Router `TestPortableProfileTemplateThroughRouter`；浏览器 `profile template exports a pad and places an editable copy in another Part` |

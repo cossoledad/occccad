@@ -15,7 +15,7 @@ import (
 )
 
 func isLocalModifier(kind string) bool {
-	return kind == "FILLET" || kind == "CHAMFER" || kind == "DRAFT" || kind == "SHELL" || kind == "SPLIT_FACE" || kind == "SPLIT_BODY"
+	return kind == "FILLET" || kind == "CHAMFER" || kind == "DRAFT" || kind == "SHELL" || kind == "DELETE_FACE" || kind == "REPLACE_FACE" || kind == "SPLIT_FACE" || kind == "SPLIT_BODY"
 }
 
 func isBodyFeature(kind string) bool {
@@ -108,7 +108,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 			return fmt.Errorf("%w: through all requires linear cut", ErrValidation)
 		}
 	}
-	if f.Type == "DRAFT" || f.Type == "SPLIT_FACE" || f.Type == "SPLIT_BODY" {
+	if f.Type == "DRAFT" || f.Type == "REPLACE_FACE" || f.Type == "SPLIT_FACE" || f.Type == "SPLIT_BODY" {
 		if (f.NeutralPlaneID == "") == (f.NeutralPlane == nil) {
 			return fmt.Errorf("%w: modifier requires one reference plane", ErrValidation)
 		}
@@ -122,6 +122,15 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 				return fmt.Errorf("%w: CHAMFER_SELECTION_INVALID", ErrValidation)
 			}
 		}
+	}
+	if f.Type == "REPLACE_FACE" && len(f.Selections) != 1 {
+		return fmt.Errorf("%w: REPLACE_SINGLE_FACE_REQUIRED", ErrValidation)
+	}
+	if f.FilletMode != "" && (f.Type != "FILLET" || f.FilletMode != "VARIABLE_MIDPOINT" || len(f.Selections) != 1 || !positiveFinite(f.Length2)) {
+		return fmt.Errorf("%w: FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED", ErrValidation)
+	}
+	if f.Type == "FILLET" && f.FilletMode == "" && f.Length2 != 0 {
+		return fmt.Errorf("%w: FILLET_MODE_REQUIRED", ErrValidation)
 	}
 	if f.ChamferMode != "" {
 		if f.Type != "CHAMFER" || (f.ChamferMode != "TWO_DISTANCES" && f.ChamferMode != "DISTANCE_ANGLE") {
@@ -617,7 +626,14 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 		}
 		spec.Selections = append(spec.Selections, resolution.Candidates[0].SemanticRef)
 	}
-	if feature.Type == "DRAFT" || feature.Type == "SPLIT_FACE" {
+	if feature.Type == "DRAFT" && feature.AxisReference != nil {
+		axis, err := s.solidAxisFrame(ctx, requestID+"/pull", prefix, *feature.AxisReference)
+		if err != nil {
+			return spec, err
+		}
+		spec.DraftPullDirection = axis.direction
+	}
+	if feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" {
 		spec.NeutralOrigin, spec.NeutralNormal, err = s.resolveReferencedPlane(ctx, requestID, model, feature.ID, feature.NeutralPlaneID, feature.NeutralPlane)
 		if err != nil {
 			return spec, err
@@ -714,6 +730,11 @@ func (s *Service) loftGeometrySections(ctx context.Context, requestID string, mo
 	result := make([]geometry.LoftSection, 0, len(feature.Sections))
 	for _, section := range feature.Sections {
 		value := geometry.LoftSection{SketchID: section.SketchID, Reversed: section.Reversed, SeamEntityID: section.SeamEntityID, SeamAngle: section.SeamAngle * math.Pi / 180, CorrespondenceResolved: section.CorrespondenceResolved}
+		if section.Bore != nil {
+			bore := *section.Bore
+			bore.SeamAngle *= math.Pi / 180
+			value.Bore = &bore
+		}
 		if section.Point != nil {
 			if section.Point.Geometry != nil {
 				point, _, err := s.geometryPointPosition(ctx, requestID, model, *section.Point.Geometry)
@@ -746,8 +767,8 @@ func (s *Service) loftGeometrySections(ctx context.Context, requestID string, mo
 			if err != nil {
 				return nil, err
 			}
-			if len(regions) != 1 || len(regions[0].Holes) != 0 {
-				return nil, fmt.Errorf("%w: loft requires one closed region without holes", ErrValidation)
+			if len(regions) != 1 || len(regions[0].Holes) > 1 {
+				return nil, fmt.Errorf("%w: loft requires one closed region with at most one inner loop", ErrValidation)
 			}
 			origin, u, normal, ok := supportFrame(model, sketch.Sketch.Support)
 			if !ok {
@@ -844,6 +865,11 @@ func (s *Service) prepareLoftDefinition(ctx context.Context, requestID string, m
 	}
 	feature.Sections = append([]LoftSection(nil), feature.Sections...)
 	for i, choice := range resolved {
+		if choice.Bore != nil {
+			bore := *choice.Bore
+			bore.SeamAngle *= 180 / math.Pi
+			feature.Sections[i].Bore = &bore
+		}
 		feature.Sections[i].SeamEntityID = choice.SeamEntityID
 		feature.Sections[i].SeamAngle = choice.SeamAngle * 180 / math.Pi
 		feature.Sections[i].Reversed = choice.Reversed

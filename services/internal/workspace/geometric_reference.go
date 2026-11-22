@@ -37,7 +37,7 @@ func geometryReferences(d *GeometricFeatureDefinition) []GeometricInput {
 					out = append(out, *p.Point)
 				}
 			}
-			for _, ref := range []*GeometricInput{c.ClosingPoint, c.StationPoint} {
+			for _, ref := range []*GeometricInput{c.ClosingPoint, c.StationPoint, c.Bore} {
 				if ref != nil {
 					out = append(out, *ref)
 				}

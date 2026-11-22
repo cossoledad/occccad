@@ -643,6 +643,11 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			return "", nil, err
 		}
 		return typeCreateGeometryFeature, createFeaturePayload{Feature: feature, ParameterSources: sources}, nil
+	case "PLACE_FEATURE_TEMPLATE":
+		if documentType != "PART" {
+			break
+		}
+		return typePlaceFeatureTemplate, placeTemplatePayload{Template: request.FeatureTemplate, SketchID: commandEntityID("sketch", request.RequestID), FeatureID: commandEntityID("extrude", request.RequestID), BodyID: request.BodyID, PlaneID: request.DatumPlaneID, Operation: request.Operation, Origin: request.TemplateOrigin}, nil
 	case "CREATE_SOLID_FEATURE":
 		if documentType == "PART" && request.Feature != nil && (request.Feature.Type == "LOFT" || request.Feature.Type == "HOLE" || request.Feature.Type == "SWEEP" || isGeometryBodyFeature(request.Feature.Type)) {
 			var model PartModel
@@ -654,7 +659,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 				return "", nil, err
 			}
 			feature.ID = commandEntityID(strings.ToLower(feature.Type), request.RequestID)
-			feature.Name = numberedFeatureName(model.Features, feature.Type, map[string]string{"LOFT": "Loft", "HOLE": "Hole", "SWEEP": "Sweep", "THICKEN": "Thicken", "CLOSE_SURFACE": "CloseSurface", "MOVE_PLANAR_FACE": "MoveFace", "RESIZE_BORE": "BoreDiameter"}[feature.Type])
+			feature.Name = numberedFeatureName(model.Features, feature.Type, map[string]string{"LOFT": "Loft", "HOLE": "Hole", "SWEEP": "Sweep", "CYLINDRICAL_WRAP": "Wrap", "SECTION_SOLID": "SectionSolid", "THICKEN": "Thicken", "CLOSE_SURFACE": "CloseSurface", "MOVE_PLANAR_FACE": "MoveFace", "RESIZE_BORE": "BoreDiameter"}[feature.Type])
 			if err := service.qualifyLoftBoundaries(ctx, documentID, &feature); err != nil {
 				return "", nil, err
 			}

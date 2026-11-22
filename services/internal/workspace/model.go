@@ -507,13 +507,14 @@ type FeatureSelection struct {
 	SourceFeatureID string                        `json:"sourceFeatureId,omitempty"`
 }
 type LoftSection struct {
-	Point                  *PatternPointReference `json:"point,omitempty"`
-	CorrespondenceResolved bool                   `json:"correspondenceResolved,omitempty"`
-	MemberSlot             *int                   `json:"memberSlot,omitempty"`
-	SketchID               string                 `json:"sketchId"`
-	Reversed               bool                   `json:"reversed,omitempty"`
-	SeamEntityID           string                 `json:"seamEntityId,omitempty"`
-	SeamAngle              float64                `json:"seamAngle,omitempty"`
+	Bore                   *geometry.LoftLoopCorrespondence `json:"bore,omitempty"`
+	Point                  *PatternPointReference           `json:"point,omitempty"`
+	CorrespondenceResolved bool                             `json:"correspondenceResolved,omitempty"`
+	MemberSlot             *int                             `json:"memberSlot,omitempty"`
+	SketchID               string                           `json:"sketchId"`
+	Reversed               bool                             `json:"reversed,omitempty"`
+	SeamEntityID           string                           `json:"seamEntityId,omitempty"`
+	SeamAngle              float64                          `json:"seamAngle,omitempty"`
 }
 type ProfileRegionSelection struct {
 	Mode      string   `json:"mode"` // WHOLE_SKETCH or REGIONS; nil selection preserves legacy whole-sketch input.
@@ -530,6 +531,7 @@ type Feature struct {
 	LoftStart          *LoftBoundaryDefinition `json:"loftStart,omitempty"`
 	LoftEnd            *LoftBoundaryDefinition `json:"loftEnd,omitempty"`
 	Sweep              *SweepDefinition        `json:"sweep,omitempty"`
+	FilletMode         string                  `json:"filletMode,omitempty"`
 	ChamferMode        string                  `json:"chamferMode,omitempty"`
 	HoleStandard       string                  `json:"holeStandard,omitempty"`
 	HoleDirection      *GeometricInput         `json:"holeDirection,omitempty"`
@@ -1263,6 +1265,8 @@ type DeleteNodeTarget struct {
 }
 
 type CommandRequest struct {
+	FeatureTemplate            *ProfileFeatureTemplate      `json:"featureTemplate,omitempty"`
+	TemplateOrigin             SketchPoint2                 `json:"templateOrigin,omitzero"`
 	SketchOwnerKind            string                       `json:"sketchOwnerKind,omitempty"`
 	GeometricalSetID           string                       `json:"geometricalSetId,omitempty"`
 	ReferenceConstruction      *ReferenceConstruction       `json:"referenceConstruction,omitempty"`
