@@ -175,6 +175,7 @@ func TestBooleanResultRegionsLifecycleThroughRouter(t *testing.T) {
 		t.Fatal("repair replaced feature identity")
 	}
 	apply(workspace.CommandRequest{Type: "SET_ACTIVE_BODY", BodyID: base.BodyID})
+	beforeDress := view
 	pick := findP7TopologyPick(t, service, view, "EDGE", func(p workspace.TopologyElementProperties, _ modelcore.PersistentSelection) bool {
 		return p.GeometryType == "LINE"
 	})
@@ -216,11 +217,57 @@ func TestBooleanResultRegionsLifecycleThroughRouter(t *testing.T) {
 	if e != nil || cold.Artifact == nil {
 		t.Fatal("cold exact Boolean rebuild", e)
 	}
-	for _, role := range []string{"BREP", "NAMING"} {
-		if cold.Artifact.Representations[role].Digest != activeBodyArtifact(t, view).Representations[role].Digest {
-			t.Fatal("cold result changed", role)
+	// Pick a face on the pre-dress Boolean stage whose analytic support and
+	// trimmed boundary survived both local modifiers.
+	resolve := func(sel modelcore.PersistentSelection, target string) (modelcore.SelectionResolution, error) {
+		return fresh.ResolvePersistentSelection(t.Context(), doc, workspace.ResolvePersistentSelectionRequest{Selection: sel, SourceVersionID: beforeDress.Document.VersionID, TargetVersionID: target, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+	}
+	intact := findP7TopologyPick(t, fresh, beforeDress, "FACE", func(p workspace.TopologyElementProperties, sel modelcore.PersistentSelection) bool {
+		if p.GeometryType != "PLANE" {
+			return false
+		}
+		r, err := resolve(sel, view.Document.VersionID)
+		return err == nil && r.Status == modelcore.SelectionResolved && len(r.Candidates) == 1 && r.Candidates[0].Evidence.EvidenceDigest == sel.CreationEvidence.EvidenceDigest
+	})
+	checkpoint := activeBodyArtifact(t, view)
+	checkResult := func(a workspace.Artifact) {
+		t.Helper()
+		for _, role := range []string{"BREP", "NAMING"} {
+			if digest := a.Representations[role].Digest; digest == "" || digest != checkpoint.Representations[role].Digest {
+				t.Fatal("rebuild changed frozen content", role)
+			}
+		}
+		if p6TopologyCount(t, a.Topology, "solids") != p6TopologyCount(t, checkpoint.Topology, "solids") || math.Abs(measuredArtifactVolume(t, a)-measuredArtifactVolume(t, checkpoint)) > 1e-6 {
+			t.Fatal("body material changed")
+		}
+		r, err := resolve(intact.Selection, view.Document.VersionID)
+		if err != nil || r.Status != modelcore.SelectionResolved || len(r.Candidates) != 1 || !reflect.DeepEqual(r.Candidates[0].SemanticRef, intact.Selection.Anchor) || r.Candidates[0].Evidence.EvidenceDigest != intact.Selection.CreationEvidence.EvidenceDigest {
+			t.Fatal("original face no longer resolves", r, err)
 		}
 	}
+	checkResult(*cold.Artifact)
+	current, e := resolve(intact.Selection, view.Document.VersionID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sequence++
+	view, e = fresh.ApplyCommand(workspace.WithColdEvaluation(t.Context()), doc, workspace.CommandRequest{ActorID: p6Actor, RequestID: fmt.Sprintf("%s-support-%d", doc, sequence), Type: "CREATE_SKETCH", TargetKind: "FACE", BodyID: base.BodyID, VersionID: view.Document.VersionID, GeometryKey: checkpoint.GeometryKey, TopologyID: current.Candidates[0].LocalID})
+	if e != nil {
+		t.Fatal("cold sketch support", e)
+	}
+	verifySupport := func() {
+		t.Helper()
+		f := view.Part.Features[len(view.Part.Features)-1]
+		if f.Sketch == nil || f.Sketch.Support.Status != "CONNECTED" || !reflect.DeepEqual(f.Sketch.Support.PersistentSelection.Anchor, intact.Selection.Anchor) {
+			t.Fatal("sketch lost original face")
+		}
+		checkResult(activeBodyArtifact(t, view))
+	}
+	verifySupport()
+	apply(workspace.CommandRequest{Type: "UNDO"})
+	checkResult(activeBodyArtifact(t, view))
+	apply(workspace.CommandRequest{Type: "REDO"})
+	verifySupport()
 	// Bind the region result through the ordinary assembly support route. Two
 	// occurrences of this same Part must retain distinct constraint scopes.
 	face := findP7TopologyPick(t, service, view, "FACE", func(p workspace.TopologyElementProperties, _ modelcore.PersistentSelection) bool {

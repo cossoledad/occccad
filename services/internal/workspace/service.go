@@ -32,7 +32,7 @@ import (
 
 const geometryValidationPolicy = "occccad.geometry.brep-valid.v1"
 
-const evaluatorVersion = "part-solid-generators-v95-occt-fb4a17b508257b7fd375ead67d019146"
+const evaluatorVersion = "part-solid-generators-v96-occt-fb4a17b508257b7fd375ead67d019146"
 
 // Representation changes qualify newly evaluated artifacts independently of
 // the semantic Naming policy, exact shape identity and dependency manifest.
@@ -1952,6 +1952,9 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			solidFeatures = append(solidFeatures, spec)
 			bodyTipFeatureID = feature.ID
 		case "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE":
+			if bodyTipFeatureID == "" {
+				return "", fmt.Errorf("FEATURE_FAILED[%s]: MODIFIER_STOCK_MISSING: 目标 Body 在此特征前没有可用实体", feature.ID)
+			}
 			spec, err := service.modifierInput(ctx, reqID, fullModel, feature)
 			if err != nil {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)

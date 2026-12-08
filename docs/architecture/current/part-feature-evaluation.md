@@ -46,7 +46,8 @@ OCCT IsDone 不是接纳条件。结果须非空、有效、满足多 Solid Body
 ## 源码、验证与限制
 
 - [执行计划](../../../services/internal/workspace/part_execution_plan.go)、[前驱恢复](../../../services/internal/workspace/part_checkpoint.go)、[几何接纳](../../../services/internal/workspace/geometry_artifacts.go)、[命名接纳](../../../services/internal/workspace/naming_history_artifacts.go)。
-- 跨 Body 分区布尔后连续倒角、圆角，提交与冷重建的部分 Naming 证据摘要可能不同。撤销删除 Body 后，恢复制品的摘要可能变化。
+- 分区布尔 → 倒角 → 圆角样件曾在圆角阶段的边端点首次产生舍入差异，并传到邻面的证据。冻结 BREP 按 double 往返精度写入顶点与边参数。回归比较冷、热 BREP/Naming 摘要、实体数、体积和原面引用的唯一解析，再用该面建立草图并撤销、重做。来源证据仍按绑定时的不可变制品严格校验。
+- 撤销删除 Body 时，求值路径（例如使用已接纳前缀）可改变缓存键 GeometryKey。恢复判据是 Body ID、冻结 BREP/Naming 的内容与原引用解析。对应回归为 `TestBooleanResultRegionsLifecycleThroughRouter` 和 `TestMultiBodyIndependentGeometryAndHistory`。
 - 贯穿孔与它的阵列之间插入其他特征时，BREP/Naming 前驱可能缺少原孔构造上下文，导致额外重算。`TestDirectionalThroughEngineeringHoleReplicationThroughRouter` 检查此路径的几何与阶段复用。
 
 [工程验证场景](../../validation/part-feature-performance.md)

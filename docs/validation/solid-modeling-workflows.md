@@ -61,3 +61,11 @@
 | 导入铸件。30×20×10 mm 毛坯带圆柱凸台，删凸台修复安装面，再把安装面换到倾斜基准 | 修补后 6000 mm³，换面后 4980 mm³；对比恒半径与中点变半径边，检查独立脱模方向及无效方向诊断 | 原生 BREP `ImportedCastingHealReplaceDraftAndVariableRounds`，实际命令改参 `TestFinishMountingSeatThroughRouter` |
 | 螺旋槽轴。在参考圆创建螺旋线，沿线扫掠切槽，再在半径 10 mm 圆柱上包覆 6×4 mm 标记并径向刻深 1 mm | 螺旋切槽沿轴去料；包覆去料量 22.8 mm³，裁切边保留草图来源 | 原生 `CylindricalWrapAndHelicalShaft`、Router 包覆深度改参 `TestCylindricalEngravingThroughRouter`；浏览器 `helical shaft path and variable section solid use exact workbench previews` 检查螺旋线、截面选择、预览与提交 |
 | 可复用隔套和垫块。把草图与拉伸放到另一基准面坐标，独立修改尺寸 | 半径 4/2 mm、长 6 mm 隔套随新草图半径改参，撤销一次放置同时移除草图和拉伸。跨零件导出、导入 8×5 mm 轮廓并拉伸 6 mm，得到 240 mm³ | Router `TestPortableProfileTemplateThroughRouter`；浏览器 `profile template exports a pad and places an editable copy in another Part` |
+
+## 抑制、分割与冷重建
+
+| 工程操作 | 判据 | 回归入口 |
+|---|---|---|
+| 40 mm 拉伸接 1 mm 单边圆角与倒角，改长至 50 mm 后抑制拉伸 | 圆角失去原边，后续倒角受阻。两入口显示相同影响，取消保持 Head；确认后只有显示回退，撤销与重做恢复对应状态 | `TestSuppressionImpactAndComponentPartition/suppression`、浏览器 `editor and tree preview the same suppression impact` |
+| 两根分离矩形毛坯共属一个 Body，以面指定其中一根分割；再用 U 形叉架测试两个截面的合并 | 矩形样件原 Body 剩余 10000 mm³，另一侧 2000 mm³。叉臂截面随平面移动保持唯一解析，合并后原截面需要重选，撤销恢复引用 | `TestSuppressionImpactAndComponentPartition/partition`、`/fork`、浏览器 `multi-component split` |
+| 跨 Body 分区布尔接倒角、圆角，用原布尔阶段上未变的平面建草图 | 检查冷重建、正常提交和撤销重做的实体数、体积、BREP/Naming 内容摘要、原面解析和草图支撑；删除 Body 再撤销另核对稳定身份与冻结内容 | `TestBooleanResultRegionsLifecycleThroughRouter`、`TestMultiBodyIndependentGeometryAndHistory` |

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/occccad/occccad/internal/artifact"
@@ -145,8 +146,33 @@ func TestMultiBodyIndependentGeometryAndHistory(t *testing.T) {
 		t.Fatal("delete")
 	}
 	apply(workspace.CommandRequest{Type: "UNDO"})
-	if len(part.Part.Bodies) != 2 || part.Part.Bodies[0].GeometryKey != beforeDelete.Part.Bodies[0].GeometryKey {
-		t.Fatal("undo did not restore Body geometry")
+	if len(part.Part.Bodies) != 2 {
+		t.Fatal("undo did not restore two bodies")
+	}
+	for _, prior := range beforeDelete.Part.Bodies {
+		var restored workspace.Artifact
+		for _, body := range part.Part.Bodies {
+			if body.ID == prior.ID {
+				restored = part.Artifacts[body.GeometryKey]
+			}
+		}
+		original := beforeDelete.Artifacts[prior.GeometryKey]
+		// GeometryKey also identifies the frozen computation prefix. Compare the
+		// actual BREP/Naming and the same source selection in both revisions.
+		if restored.GeometryID != original.GeometryID || restored.Representations["NAMING"].Digest != original.Representations["NAMING"].Digest {
+			t.Fatal("undo changed Body contents", prior.ID)
+		}
+		get := func(v workspace.DocumentView) modelcore.SelectionResolution {
+			r, err := service.ResolvePersistentSelection(t.Context(), part.Document.ID, workspace.ResolvePersistentSelectionRequest{Selection: selections[prior.ID], SourceVersionID: baseline.Document.VersionID, TargetVersionID: v.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+			if err != nil || r.Status != modelcore.SelectionResolved || len(r.Candidates) != 1 {
+				t.Fatal("original Body face unavailable", err, r.Status)
+			}
+			return r
+		}
+		old, now := get(beforeDelete), get(part)
+		if old.Candidates[0].Evidence.EvidenceDigest != now.Candidates[0].Evidence.EvidenceDigest || !reflect.DeepEqual(old.Candidates[0].SemanticRef, now.Candidates[0].SemanticRef) {
+			t.Fatal("undo changed face identity", prior.ID)
+		}
 	}
 	apply(workspace.CommandRequest{Type: "REDO"})
 	if len(part.Part.Bodies) != 1 {

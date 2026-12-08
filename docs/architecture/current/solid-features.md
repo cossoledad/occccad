@@ -24,7 +24,7 @@
 | SECTION_SOLID | 闭合截面、可关联脊线与站位、可选姿态导向和逐站内轮廓，用于变截面扫掠和放样；两端要求平面截面 | 显式实体阶段 |
 | CYLINDRICAL_WRAP | 单一闭合多边形草图按参考圆展开贴覆，可径向加料或刻槽 | 显式实体阶段 |
 | DELETE_FACE / REPLACE_FACE | 去除所选面并延伸邻面修补；直壁包围的单平面可换到所选基准面或上游平面 | 显式实体阶段 |
-| SPLIT_BODY / SPLIT_RESULT | 单一连通实体由有向平面切成两侧。分割定义保存原 Body 的保留侧和另一 Body 的稳定 ID。两个 Body 均可继续加工 | 分别显式复制各自成功阶段 |
+| SPLIT_BODY / SPLIT_RESULT | 有向平面分割一个连通分量。多分量 Body 用持久面指定分量，未选材料留在原 Body，同侧碎块归入同一 Body。两侧稳定 ID 可继续加工 | 分别显式复制各自成功阶段 |
 | SPLIT_FACE | 基准面或上游平面分割选定面；同一 Body 保留两侧，按源引用及有向平面侧命名；同侧多个后继无法区分时拒绝 | 仅实体阶段 |
 | SHELL | 开口面集、恒定厚度、内/外偏置；支持历史阶段插入和面集修复，算法边界见[抽壳](shell-algorithm.md) | 仅实体阶段 |
 | BOOLEAN | 同 Part 目标/工具阶段，并/差/交；编辑来源，单工具支持显式结果区域及修复；无尺寸参数 | 仅实体阶段 |
@@ -44,7 +44,7 @@
 
 一次分割在目标 Body 内建立 `SPLIT_BODY`，同时生成第二个 Body。其首阶段 `SPLIT_RESULT` 持有分割特征 ID。原 Body ID 与当前工作 Body 保持原值。两个阶段读取同一分割前缀和有向平面，分别取两侧，预览同时显示两个瞬态结果。改变平面或切换保留侧后，各自的下游操作继续引用原来的 Body ID。抑制与撤销同时作用于两个阶段，第二阶段没有独立的平面或保留侧可编辑。
 
-首批支持一个平面将一个连通材料切为两个连通实体，并形成一个公共截面。相切、未切到材料、单侧多块或公共面无法唯一命名会中止求值。分型面在各自 Body 内有独立的稳定引用。单纯分割已有表面使用 `SPLIT_FACE`，保留同一 Body。实现入口为 `workspace/split_body.go` 与 `kernel/occt/src/plane_partition.cpp`。[减速箱样件](../../validation/solid-modeling-workflows.md)
+单连通输入可直接选平面。多连通输入还须选择待切分量上的一个面。服务按分割前阶段解析该持久面，内核要求该面唯一属于一个 Solid。未选材料保持在原 Body，同侧多个碎块归入同一结果 Body。选择分量或产生多个截面时，截面按各自相邻来源面的组合命名。来源无法唯一区分时要求调整输入；平面移动使截面合并或分叉后，失去唯一来源的下游引用需要重选。相切或未切到所选材料会拒绝确认。单纯分割已有表面使用 `SPLIT_FACE`，保留同一 Body。实现入口为 `workspace/split_body.go` 与 `kernel/occt/src/plane_partition.cpp`。[减速箱样件](../../validation/solid-modeling-workflows.md)
 
 ## 定义与求值
 
@@ -109,7 +109,7 @@ Boolean 并/差最多32工具，交集一个；工具定义保存 Body+Feature �
 
 精确边的直线识别由同一个内核判定供类型查询、方向属性与 Naming evidence 使用。非周期 B-spline 在实际裁剪参数区间内，正权控制点全部落在端点直线的 `Precision::Confusion()`（1e-7 mm）容差内，且沿直线单调排列时，识别为 `LINE`；不依据显示折线或有限采样。原 BREP 和真实 History 保留，属性同时报告 `underlyingCurveType=BSPLINE_CURVE` 与原生参数。选择 evidence 使用解析直线原点、单位方向和端点距离参数，现有轴/方向解析及外部几何投影消费同一证据，不能把 0–1 的样条参数当作毫米。弯曲、回折或周期样条保守保留曲线类型。evaluator 版本进入缓存键；旧制品须经正常特征编辑/重新求值生成新的成套 Naming/Visual，再选择其边。
 
-Feature 定义编辑保持稳定 ID、顺序和名称；生成和局部修改保持所属 Body。参数 Source 的更新与新增/移除和定义共用一次 ChangeSet。结构树可抑制/解除抑制所有建模实体 Feature，专用 `SET_FEATURE_SUPPRESSION` 命令检查 definition digest 并只改变显式 suppressed 字段，沿用 entity ChangeSet 和 Undo/Redo；导入基础实体保持受保护。失败状态与诊断为派生值，不进入可补偿的 Feature 定义。
+Feature 定义编辑保持稳定 ID、顺序和名称；生成和局部修改保持所属 Body。参数 Source 的更新与新增/移除和定义共用一次 ChangeSet。实体与布尔编辑器的抑制开关和结构树共用依赖影响预览。预览按变更前后的依赖图列出首个计算失败、可识别的失效输入及受阻后代。取消保持 Head，确认允许带诊断的失败修订；上次成功的显示仅供查看。专用 `SET_FEATURE_SUPPRESSION` 命令检查 definition digest 并只改变显式 suppressed 字段，沿用 entity ChangeSet 和 Undo/Redo；导入基础实体保持受保护。失败状态与诊断为派生值，不进入可补偿的 Feature 定义。
 
 ## 用户操作与编辑上下文
 

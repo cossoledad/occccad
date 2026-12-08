@@ -162,7 +162,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 		}
 	}
 	if f.Type == "SPLIT_BODY" {
-		if (f.SplitKeepSide != "POSITIVE" && f.SplitKeepSide != "NEGATIVE") || f.SplitBodyID != splitResultBodyID(f.ID) || len(f.Selections) != 0 {
+		if (f.SplitKeepSide != "POSITIVE" && f.SplitKeepSide != "NEGATIVE") || f.SplitBodyID != splitResultBodyID(f.ID) || len(f.Selections) > 1 {
 			return fmt.Errorf("%w: SPLIT_DEFINITION_INVALID", ErrValidation)
 		}
 		found := false
@@ -173,7 +173,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("%w: SPLIT_REQUIRES_SINGLE_SOLID", ErrValidation)
+			return fmt.Errorf("%w: SPLIT_STOCK_REQUIRED", ErrValidation)
 		}
 	} else if f.SplitKeepSide != "" || f.SplitBodyID != "" {
 		return fmt.Errorf("%w: split fields require a body split", ErrValidation)
@@ -194,8 +194,8 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 	} else if f.SplitParentID != "" {
 		return fmt.Errorf("%w: invalid split parent", ErrValidation)
 	}
-	if isLocalModifier(f.Type) && f.Type != "SPLIT_BODY" {
-		if len(f.Selections) == 0 || len(f.Selections) > 128 {
+	if isLocalModifier(f.Type) {
+		if (len(f.Selections) == 0 && f.Type != "SPLIT_BODY") || len(f.Selections) > 128 {
 			return fmt.Errorf("%w: modifier requires 1..128 selections", ErrValidation)
 		}
 		for _, pick := range f.Selections {

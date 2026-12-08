@@ -1422,6 +1422,7 @@ type FeaturePreviewIssue struct {
 }
 
 type CommandPreview struct {
+	SuppressionIssues    []SuppressionIssue                   `json:"suppressionIssues,omitempty"`
 	ReplacementView      *DocumentView                        `json:"replacementView,omitempty"`
 	RepairRequired       []FeaturePreviewIssue                `json:"repairRequired,omitempty"`
 	PropertyAppearances  []PropertyAppearanceProjection       `json:"propertyAppearances,omitempty"`

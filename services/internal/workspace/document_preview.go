@@ -24,6 +24,10 @@ type documentPreviewInput struct {
 }
 
 func previewPartDocument(ctx context.Context, service *Service, input documentPreviewInput) (CommandPreview, *PartModel, error) {
+	if input.prepared.command.TypeURI == typeSetFeatureSuppression {
+		return previewSuppression(ctx, service, input)
+	}
+
 	documentID, prepared, request, nextJSON, previewChanges, diagnostic := input.documentID, input.prepared, input.request, input.nextJSON, input.previewChanges, input.diagnostic
 	var diagnosticModel *PartModel
 	var err error

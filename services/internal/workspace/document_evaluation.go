@@ -45,9 +45,9 @@ func evaluatePartDocument(ctx context.Context, service *Service, input documentE
 		if err := json.Unmarshal(nextJSON, &model); err != nil {
 			return err
 		}
-		// A single-Body preview cannot certify downstream consumers of a
-		// measurement. Reuse immutable artifacts through the staged evaluator.
-		if partConsumesMeasurementOutputs(model) {
+		// A suppression candidate records the dependency impact and may have no tip.
+		// Measurement consumers also require full evaluation at acceptance.
+		if prepared.command.TypeURI == typeSetFeatureSuppression || partConsumesMeasurementOutputs(model) {
 			promoted = false
 		}
 		for i := range model.ContextInputs {

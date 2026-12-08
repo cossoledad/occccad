@@ -548,6 +548,7 @@ test("chamfered box fillet and shell retain exact history, failed display and tr
   await revealTree(name);const feature=page.getByRole("treeitem").filter({hasText:name}).first();
   await feature.click({button:"right"});await page.getByRole("menuitem",{name:/对象/}).hover();
   const suppress=page.getByRole("menuitem",{name:"抑制",exact:true});await expect(suppress).toBeVisible();await suppress.click();
+  await page.getByRole("dialog",{name:"抑制 "+name,exact:true}).getByRole("button",{name:/^抑\s*制$/}).click();
   await expect(feature.getByLabel("状态 已抑制")).toBeVisible();
  }
  await expect(page.locator(".cad-failed-body-notice")).toHaveCount(0);
@@ -2394,4 +2395,81 @@ test('bearing seat rounds a whole mounting face and reopens the face definition'
  await expect(edit.getByText('圆角面',{exact:true})).toBeVisible();
  await edit.getByRole('button',{name:/取\s*消/}).click();
  expect((await current(page,id)).document.versionId).toBe(view.document.versionId);
+});
+
+test('editor and tree preview the same suppression impact before confirming',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','圆角抑制修复');
+  const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features.at(-1)!.id;
+  await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[{type:'ADD_RECTANGLE',first:{x:0,y:0},second:{x:20,y:30}}]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId,generator:'LINEAR_EXTRUDE',operation:'ADD',length:50});
+  const pad=v.part!.features.at(-1)!,body=v.part!.bodies.find(b=>b.id===pad.bodyId)!;
+  const edge=await api.getTopologyProperties(id,body.geometryKey!,'EDGE',1,v.document.versionId);
+  v=await api.command(id,{type:'CREATE_MODIFY_FEATURE',feature:{type:'FILLET',bodyId:body.id,length:1,selections:[{selection:edge.persistentSelection,sourceVersionId:v.document.versionId}]}});
+  return {id,pad:pad.name,fillet:v.part!.features.at(-1)!.name,head:v.document.versionId};
+ });
+ await page.goto('/documents/'+seed.id);
+ const tree=page.getByRole('treeitem').filter({hasText:seed.pad}).first();
+ const impact=page.getByRole('dialog',{name:'抑制 '+seed.pad,exact:true});
+ const editor=async()=>{
+  await treeNavigator(page)(seed.pad);await tree.dblclick();
+  const edit=page.getByRole('dialog',{name:/编辑.*拉伸/});
+  await edit.getByRole('switch',{name:'抑制'}).click();return edit;
+ };
+ const edit=await editor();
+ await expect(impact.getByRole('listitem')).toContainText(seed.fillet);
+ const forecast=await impact.getByRole('listitem').innerText();
+ await impact.getByRole('button',{name:/^取\s*消$/}).click();
+ await edit.getByRole('button',{name:/^取\s*消$/}).click();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await tree.click({button:'right'});await page.getByRole('menuitem',{name:'对象',exact:true}).hover();
+ await page.getByRole('menuitem',{name:'抑制',exact:true}).click();
+ await expect(impact.getByRole('listitem')).toHaveText(forecast,{useInnerText:true});
+ const confirm=impact.getByRole('button',{name:/^抑\s*制$/});
+ await confirm.click();await expect(impact).toHaveCount(0);
+ const statuses=(v:any)=>v.part.features.map((f:any)=>[f.name,!!f.suppressed,f.evaluationStatus]);
+ const failed=statuses(await current(page,seed.id));expect(failed).toContainEqual([seed.fillet,false,'FAILED']);
+ await page.evaluate(async id=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');await api.command(id,{type:'UNDO'});
+ },seed.id);
+ await page.reload();await editor();
+ await expect(impact.getByRole('listitem')).toHaveText(forecast,{useInnerText:true});await confirm.click();
+ await expect(impact).toHaveCount(0);expect(statuses(await current(page,seed.id))).toEqual(failed);
+ await expect(page.locator('.cad-failed-body-notice')).toBeVisible();
+});
+
+test('multi-component split requires a face and only partitions its selected stock',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','并排毛坯按分量分割');
+  const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features.at(-1)!.id;
+  await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[
+   {type:'ADD_RECTANGLE',first:{x:-20,y:-5},second:{x:-10,y:5}},
+   {type:'ADD_RECTANGLE',first:{x:10,y:-5},second:{x:30,y:5}}
+  ]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId,generator:'LINEAR_EXTRUDE',operation:'ADD',length:40});
+  v=await api.command(id,{type:'CREATE_DATUM_PLANE',name:'毛坯中面',origin:[0,0,0],normal:[0,1,0],uDirection:[1,0,0]});
+  return {id,owner:v.part!.activeBodyId,head:v.document.versionId};
+ });
+ await page.goto('/documents/'+seed.id);await openCommand(page,'分割实体');
+ const dialog=page.getByRole('dialog',{name:'创建 分割实体',exact:true});
+ await treeNavigator(page)('毛坯中面');await page.getByRole('treeitem').filter({hasText:'毛坯中面'}).first().click();
+ await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ await dialog.getByRole('button',{name:'选择分割分量'}).click();await clickWorld(page,[-15,2,40]);
+ await ready(page,dialog);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ const v=await current(page,seed.id),split=v.part.features.find((f:any)=>f.type==='SPLIT_BODY');
+ expect(split.selections[0].selection.expectedType).toBe('FACE');
+ const volume=async(id:string)=>measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===id).geometryKey]);
+ expect(await volume(seed.owner)).toBeCloseTo(10000,5);expect(await volume(split.splitBodyId)).toBeCloseTo(2000,5);
 });

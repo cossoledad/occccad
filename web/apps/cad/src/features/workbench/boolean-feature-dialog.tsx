@@ -1,3 +1,4 @@
+import {FeatureSuppressionDialog} from "./feature-suppression-dialog";
 import {useFeatureDialogFeedback} from './use-feature-dialog-feedback';
 import {CommandField,CommandStatus} from "../../cad/overlay/command-form";
 import {recordDeveloperEvidence} from "../../cad/command/developer-evidence";
@@ -32,7 +33,7 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
 }) {
     const stages = booleanInputStages(view.part!.features, initial?.id);
     const [target, setTarget] = useState(initial?.bodyId ?? bodyId), [operation, setOperation] = useState<Feature["operation"]>(initial?.operation ?? "REMOVE");
-    const [tools, setTools] = useState(initial?.tools ?? []), [keep, setKeep] = useState(initial?.keepTools ?? false), [suppressed, setSuppressed] = useState(initial?.suppressed ?? false);
+    const [tools, setTools] = useState(initial?.tools ?? []), [keep, setKeep] = useState(initial?.keepTools ?? false), [suppressionOpen,setSuppressionOpen]=useState(false);
     const [role, setRole] = useState<"target" | "tools" | "regions" | undefined>(initial?.booleanResult?.mode==='EXPLICIT'?'regions':'tools'), [error, setError] = useState<unknown>(), [committing, setCommitting] = useState(false);
     const [replacing,setReplacing]=useState<string>();
     const [resultMode,setResultMode]=useState<'ALL'|'EXPLICIT'>(initial?.booleanResult?.mode??'ALL');
@@ -119,11 +120,11 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
             onPick:s=>pickRef.current(s)});
     },[token,resultMode]);
     const valid = !loading && version.current === view.document.versionId && booleanDefinitionReady(target, operation, tools, stages);
-    const definition: Feature = { ...initial, id: initial?.id ?? "", type: "BOOLEAN", bodyId: target, operation, tools, keepTools: keep, suppressed };
+    const definition: Feature = { ...initial, id: initial?.id ?? "", type: "BOOLEAN", bodyId: target, operation, tools, keepTools: keep };
     const resultReady=resultMode==='ALL'||!!analysis&&!analysisPending&&!failedRegions.length&&retained.length>0;
     definition.booleanResult=resultMode==='EXPLICIT'?{mode:'EXPLICIT',regions:[...new Map(resolved.flatMap(r=>r.cell?[r.cell.reference]:[]).map(ref=>[ref.cellDigest,ref])).values()]}:undefined;
     const input: Record<string, unknown> | undefined = valid && resultReady ? initial ? { type: "EDIT_FEATURE", targetId: initial.id, expectedFeatureDigest: digest, feature: definition, requestId: intent.current } : { type: "CREATE_BOOLEAN_FEATURE", bodyId: target, operation, tools, keepTools: keep, booleanResult:definition.booleanResult, requestId: intent.current } : undefined;
-    const preview = useFeaturePreview(view.document.id, view.document.versionId, input, operation, (artifact,op)=>{if(resultMode==='ALL')onPreview(artifact,op);else onPreview();});
+    const preview = useFeaturePreview(view.document.id, view.document.versionId, suppressionOpen?undefined:input, operation, (artifact,op)=>{if(resultMode==='ALL')onPreview(artifact,op);else onPreview();});
     const feedback=useFeatureDialogFeedback(error??analysisError??preview.failure??(!analysisPending&&analysis&&!retained.length?"至少保留一个结果区域":undefined),"布尔运算",undefined,preview.repairRequired,analysisError?()=>setAnalysisRetry(n=>n+1):preview.failure?preview.retry:undefined);
     const apply = async () => { if (!input || !preview.ready || committing)
         return; setCommitting(true); try {
@@ -134,6 +135,7 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
         setError(cause);
         setCommitting(false);
     } };
+    if(suppressionOpen&&initial&&digest)return <FeatureSuppressionDialog fromEditor view={view} feature={initial} digest={digest} onClose={()=>setSuppressionOpen(false)} onApply={async request=>{const result=await onApply(request);onClose();return result}}/>;
     return <CommandDialog setPreviewField={preview.setPreviewField} id="boolean-feature" title={initial ? "编辑布尔" : "布尔运算"} open size="S" onClose={onClose} onCancelPick={cancelPick} commandStatus={<CommandStatus pending={loading||analysisPending||preview.pending}/>} onConfirm={apply} confirmDisabled={!input || !preview.ready || committing} confirmLoading={committing}>
   <fieldset disabled={committing} onBlurCapture={feedback.onBlurCapture} className="instance-pattern-fields feature-input-fields">
    <FeaturePickField label="目标实体" value={target?roleName(view.part?.bodies.find(b => b.id === target)?.name??"实体已丢失",'target'):undefined} selected={!!target} active={role === "target"} onActivate={() => {setReplacingRegion(undefined);setReplacing(undefined);setRole("target")}} onClear={target?()=>setTarget(undefined):undefined}/>
@@ -155,7 +157,7 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
              actions:<><Tooltip title={isolateId===id?'显示全部区域':'单独显示'}><Button size="small" type="text" aria-label={`单独显示${name}`} aria-pressed={isolateId===id} icon={<EyeOutlined/>} onClick={()=>{setFocusId(id);setIsolateId(previous=>previous===id?undefined:id)}}/></Tooltip><Switch size="small" aria-label={`保留${name}`} checked={selected} checkedChildren="保留" unCheckedChildren="排除" onChange={()=>toggleRegion(cell)}/></>};
         })]}/>}
    <CommandField  label={<>保留工具实体</>} width="option"><Switch checked={keep} onChange={setKeep}/></CommandField>
-   {initial && <CommandField  label={<>抑制</>} width="option"><Switch checked={suppressed} onChange={setSuppressed}/></CommandField>}
+   {initial && <CommandField  label={<>抑制</>} width="option"><Switch aria-label="抑制" checked={!!initial.suppressed} disabled={!digest||committing} onChange={()=>setSuppressionOpen(true)}/></CommandField>}
 
 
 

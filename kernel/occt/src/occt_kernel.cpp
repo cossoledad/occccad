@@ -25,6 +25,7 @@
 #include <internal/ruled_shell.hpp>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepTools_ShapeSet.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Check.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -536,9 +537,25 @@ void append_curve_properties(const TopoDS_Edge& edge, EdgeInfo& output) {
     }
 }
 
+// The default ASCII writer reduces vertex coordinates and trimmed edge ranges
+// to 15 significant digits. Downstream operators must see the same double
+// values on a native stage and a restored immutable checkpoint.
+class CheckpointShapeSet final : public BRepTools_ShapeSet {
+public:
+    void WriteGeometry(const TopoDS_Shape& shape, Standard_OStream& stream) const override {
+        const auto previous = stream.precision(std::numeric_limits<double>::max_digits10);
+        BRepTools_ShapeSet::WriteGeometry(shape, stream);
+        stream.precision(previous);
+    }
+};
+
 std::vector<uint8_t> write_brep(const TopoDS_Shape& shape) {
     std::ostringstream stream(std::ios::binary);
-    BRepTools::Write(shape, stream);
+    CheckpointShapeSet shapes;
+    shapes.SetFormatNb(TopTools_FormatVersion_CURRENT);
+    shapes.Add(shape);
+    shapes.Write(stream);
+    shapes.Write(shape, stream);
     if (!stream.good()) {
         throw std::runtime_error("B-Rep serialization failed");
     }
@@ -4018,27 +4035,83 @@ ToolBuild rebuild_through_hole(const ThroughHoleTool& recipe, const TopoDS_Shape
     return tool;
 }
 
-// Assign the cut face from the common boundary of the two exact cells.
+// Name section patches from the common boundaries of the classified cells.
 BodyOperationResult split_body_stage(const TopoDS_Shape& stock,
                                      const std::vector<NamedShape>& names,
-                                     const ProfilePadSpec& spec) {
+                                     const ProfilePadSpec& spec,
+                                     const std::vector<NamedShape>& sourceNames) {
     const auto& o = spec.neutral_origin;
     const auto& n = spec.neutral_normal;
-    const auto cells = detail::partition_solid(stock, gp_Pln(gp_Pnt(o.x,o.y,o.z),gp_Dir(n.x,n.y,n.z)));
+    TopoDS_Shape anchor;
+    if (!spec.selections.empty()) {
+        const auto& pick = spec.selections.front();
+        if (spec.selections.size() != 1)
+            throw std::invalid_argument("SPLIT_COMPONENT_FACE_AMBIGUOUS");
+        for (const auto& source : sourceNames) {
+            if (!same_ref(source.ref, {pick.feature_id, pick.output_slot, pick.source_ids}))
+                continue;
+            if (!anchor.IsNull() || source.shape.ShapeType() != TopAbs_FACE)
+                throw std::invalid_argument("SPLIT_COMPONENT_FACE_AMBIGUOUS");
+            anchor = source.shape;
+        }
+        if (anchor.IsNull())
+            throw std::invalid_argument("SPLIT_COMPONENT_FACE_REQUIRED");
+    }
+    const auto cells =
+        detail::partition_solid(stock, gp_Pln(gp_Pnt(o.x, o.y, o.z), gp_Dir(n.x, n.y, n.z)), anchor,
+                                spec.generator == "SPLIT_BODY", spec.reversed);
     const auto& kept = spec.reversed ? cells.negative : cells.positive;
     const auto& other = spec.reversed ? cells.positive : cells.negative;
-    auto mapped = map_named_history(names,cells.history,kept);
+    auto mapped = map_named_history(names, cells.history, kept);
     TopTools_IndexedMapOfShape other_faces;
-    TopExp::MapShapes(other,TopAbs_FACE,other_faces);
-    std::size_t count = 0;
-    for (TopExp_Explorer face(kept,TopAbs_FACE); face.More(); face.Next()) {
-        if (!other_faces.Contains(face.Current())) continue;
-        ++count;
-        mapped.push_back({{spec.feature_id,"SPLIT_SECTION",{}},face.Current()});
+    TopExp::MapShapes(other, TopAbs_FACE, other_faces);
+    std::vector<TopoDS_Shape> sections;
+    for (TopExp_Explorer face(kept, TopAbs_FACE); face.More(); face.Next())
+        if (other_faces.Contains(face.Current()))
+            sections.push_back(face.Current());
+    if (sections.empty())
+        throw std::invalid_argument("SPLIT_SECTION_AMBIGUOUS");
+    TopTools_IndexedDataMapOfShapeListOfShape neighbors;
+    const bool nameBySource = !anchor.IsNull() || sections.size() > 1;
+    std::unordered_map<TopoDS_Shape, std::vector<std::string>> wallSources;
+    if (nameBySource) {
+        TopExp::MapShapesAndUniqueAncestors(kept, TopAbs_EDGE, TopAbs_FACE, neighbors);
+        for (const auto& wall : mapped) {
+            if (wall.shape.ShapeType() != TopAbs_FACE)
+                continue;
+            wallSources[wall.shape.Oriented(TopAbs_FORWARD)].push_back(ref_key(wall.ref));
+        }
     }
-    if (count != 1) throw std::invalid_argument("SPLIT_SECTION_AMBIGUOUS");
-    auto derived = complete_boolean_topology_naming(kept,mapped,spec.feature_id);
-    return {kept,std::move(mapped),std::move(derived),{},{},true};
+    std::set<std::string> slots;
+    for (const auto& section : sections) {
+        std::string slot = "SPLIT_SECTION";
+        if (nameBySource) {
+            // Distinguish section patches by the named walls cut by the plane.
+            TopTools_IndexedMapOfShape walls;
+            for (TopExp_Explorer edge(section, TopAbs_EDGE); edge.More(); edge.Next())
+                for (const auto& face : neighbors.FindFromKey(edge.Current()))
+                    if (!face.IsSame(section))
+                        walls.Add(face);
+            std::set<std::string> sources;
+            for (int i = 1; i <= walls.Extent(); ++i) {
+                const auto found = wallSources.find(walls(i).Oriented(TopAbs_FORWARD));
+                if (found == wallSources.end())
+                    throw std::invalid_argument("SPLIT_SECTION_AMBIGUOUS");
+                sources.insert(found->second.begin(), found->second.end());
+            }
+            if (sources.empty())
+                throw std::invalid_argument("SPLIT_SECTION_AMBIGUOUS");
+            std::string signature;
+            for (const auto& source : sources)
+                signature += std::to_string(source.size()) + "/" + source;
+            slot += "/" + make_geometry_id(signature).substr(7);
+        }
+        if (!slots.insert(slot).second)
+            throw std::invalid_argument("SPLIT_SECTION_AMBIGUOUS");
+        mapped.push_back({{spec.feature_id, slot, {}}, section});
+    }
+    auto derived = complete_boolean_topology_naming(kept, mapped, spec.feature_id);
+    return {kept, std::move(mapped), std::move(derived), {}, {}, true};
 }
 
 // Extend the walls of a prismatic seat to a datum or planar support. A
@@ -5767,8 +5840,8 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                 : spec.generator=="BOOLEAN" && spec.explicit_boolean_regions
                     ? assemble_boolean_regions(*impl_->boolean_partition(result,live_named,tool.shape,tool.region_named),result,live_named,tool,spec)
                 : spec.generator=="SOLID_PATTERN" && (tool.private_boolean || !tool.through_holes.empty()) ? apply_private_pattern()
-                : split_owner ? split_body_stage(result,live_named,spec)
-                : split_output ? split_body_stage(tool.shape,tool.named,spec)
+                : split_owner ? split_body_stage(result,live_named,spec,live_named)
+                : split_output ? split_body_stage(tool.shape,tool.named,spec,tool.region_named)
                 : modifier ? apply_local_modifier(result, live_named, spec, &facts)
                            : apply_body_operation(result, live_named, tool, spec.body_operation, spec.generator == "LOFT", &facts);
             stats.body_operation_ms += std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-operation_started).count();

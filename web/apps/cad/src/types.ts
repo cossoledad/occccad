@@ -105,6 +105,7 @@ export type CommandPreview = {
   replacementView?:DocumentView;
   propertyAppearances?:PropertyAppearanceProjection[];
   expiresAt?: string;
+ suppressionIssues?:{featureId:string;name:string;status:string;diagnostic:string;inputs?:{featureId:string;name:string;role:string;outputSlot?:string}[]}[];
  repairRequired?:{featureId:string;name:string;diagnostic:string}[];referenceGeometry?:ReferenceGeometry;parameterCandidates?:ParameterDefinition[];
   sketchCandidates?: Array<{featureId:string;entities:SketchEntity[];solve:SketchFeature["solve"]}>;
   evaluationOutcome?: "DEFINITION_ONLY";

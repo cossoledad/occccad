@@ -888,6 +888,12 @@
     ]
   },
   {
+    "path": "services/internal/control/solid_repair_partition_integration_test.go",
+    "resources": [
+      "fixture dependency: services/internal/control/feature_association_integration_test.go#featureAssociationRuntimeService"
+    ]
+  },
+  {
     "path": "services/internal/control/spatial_analysis_integration_test.go",
     "resources": [
       "fixture dependency: services/internal/control/feature_association_integration_test.go#featureAssociationRuntimeService",

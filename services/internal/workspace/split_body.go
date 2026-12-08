@@ -54,13 +54,20 @@ func (s *Service) splitBodyInput(ctx context.Context, reqID string, model PartMo
 			}
 		}
 		if stock == "" {
-			return spec, fmt.Errorf("%w: SPLIT_REQUIRES_SINGLE_SOLID", ErrValidation)
+			return spec, fmt.Errorf("%w: SPLIT_STOCK_REQUIRED", ErrValidation)
 		}
 		tools, err := s.booleanToolInputs(ctx, reqID, model, Feature{Tools: []FeatureStageRef{{BodyID: parent.BodyID, FeatureID: stock}}})
 		if err != nil {
 			return spec, err
 		}
 		spec.Tools = tools
+	}
+	if len(parent.Selections) > 0 {
+		bound, err := s.modifierInput(ctx, reqID+"/component", model, parent)
+		if err != nil {
+			return spec, err
+		}
+		spec.Selections = bound.Selections
 	}
 	origin, normal, err := s.resolveReferencedPlane(ctx, reqID, model, parent.ID, parent.NeutralPlaneID, parent.NeutralPlane)
 	spec.NeutralOrigin, spec.NeutralNormal = origin, normal
