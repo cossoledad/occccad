@@ -72,6 +72,9 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 				face := findP7TopologyPick(t, s, v, "FACE", func(p workspace.TopologyElementProperties, _ modelcore.PersistentSelection) bool {
 					return queriedTopologyCenter(t, p)[0] < 0
 				})
+				untouched := findP7TopologyPick(t, s, v, "FACE", func(p workspace.TopologyElementProperties, _ modelcore.PersistentSelection) bool {
+					return queriedTopologyCenter(t, p)[0] > 0
+				})
 				def.Selections = []workspace.FeatureSelection{{SourceVersionID: face.SourceVersionID, Selection: face.Selection}}
 				r = request(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &def})
 				preview, e := s.PreviewCommand(ctx, id, r)
@@ -95,6 +98,10 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 				commit(r)
 				verify := func() {
 					t.Helper()
+					unchanged, e := s.ResolvePersistentSelection(ctx, id, workspace.ResolvePersistentSelectionRequest{Selection: untouched.Selection, SourceVersionID: untouched.SourceVersionID, TargetVersionID: v.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+					if e != nil || unchanged.Status != modelcore.SelectionResolved || len(unchanged.Candidates) != 1 || unchanged.Candidates[0].Evidence.EvidenceDigest != untouched.Selection.CreationEvidence.EvidenceDigest {
+						t.Fatalf("unselected stock face changed: %v, %+v", e, unchanged)
+					}
 					if len(v.Part.Bodies) != 2 {
 						t.Fatal("expected two split Bodies")
 					}
