@@ -16,7 +16,7 @@ export function FeatureMoveDialog({view,features,digests,orderDigest,onClose,onA
  const anchors=view.part!.features.filter(f=>!ids.includes(f.id)&&f.bodyId===feature.bodyId&&isSolidStage(f));
  const input=valid&&anchor?{type:"MOVE_FEATURE",requestId:intent.current,featureIds:ids,versionId:version.current,anchorFeatureId:anchor,placement,expectedFeatureDigests:digests,expectedFeatureOrderDigest:orderDigest}:undefined;
  const preview=useFeaturePreview(view.document.id,view.document.versionId,input,"ADD",onPreview);
- useFeatureDialogFeedback(error??preview.failure??(!valid?"模型已改变，请重新打开":undefined),"调整特征顺序",undefined,preview.repairRequired,()=>{setError(undefined);preview.retry()});
+ useFeatureDialogFeedback(error??preview.notificationFailure??(!valid?"模型已改变，请重新打开":undefined),"调整特征顺序",undefined,preview.repairRequired,()=>{setError(undefined);preview.retry()});
  const apply=async()=>{
   if(!input||!preview.ready||busy)return;
   setBusy(true);setError(undefined);

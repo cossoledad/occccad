@@ -19,12 +19,21 @@ const scopeKey=(scope:SketchScope|undefined)=>scope&&`${scope.documentId}/${scop
 const point=(value:Vec2):SketchPoint2=>({x:value[0],y:value[1]});
 const labels:Record<SketchEditKind,string>={delete:"删除",copy:"复制",move:"移动",mirror:"镜像",split:"分割",trim:"修剪保留范围",quick_trim:"快速修剪",fillet:"圆角",chamfer:"倒角",extend:"延伸",complement:"补弧",close:"闭合",offset:"偏移",spline_insert:"样条插入拟合点/结点",spline_delete:"样条删除拟合点/结点",spline_close:"样条开/闭合",spline_control:"转为控制点样条",construction:"构造线"};
 
-export function localSketchSelection(selections:readonly SelectionItem[],context:ToolContext,forDeletion=false):SketchEntity[]{
+export function localSketchSelection(selections:readonly SelectionItem[],context:ToolContext,forDeletion=false,requireAll=false):SketchEntity[]{
   const scope=context.viewport.currentSketchIdentity?.(),entities=(forDeletion?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[];
-  const ids=[...new Set(selections.filter(selection=>selection.kind==="visual"&&(!scope||selection.featureId===scope.sketchId)&&
-    (!scope||(selection.ownerDocumentId??selection.documentId)===scope.documentId||(!scope.occurrencePath&&!selection.ownerDocumentId&&!selection.documentId))&&(!scope|| (selection.occurrencePath??"")===(scope.occurrencePath??""))&&(!scope||!selection.versionId||selection.versionId===scope.versionId)).map(selection=>selection.entityId))];
   const byID=new Map(entities.map(entity=>[entity.id,entity]));
-  return ids.flatMap(id=>byID.has(id!)?[byID.get(id!)!]:[]);
+  const result=new Map<string,SketchEntity>();
+  for(const selection of selections){
+    const entity=selection.entityId && byID.get(selection.entityId);
+    const local=selection.kind==="visual" && (!scope || (
+      selection.featureId===scope.sketchId &&
+      (selection.ownerDocumentId??selection.documentId??(scope.occurrencePath?undefined:scope.documentId))===scope.documentId &&
+      (selection.occurrencePath??"")===(scope.occurrencePath??"") &&
+      (!selection.versionId || selection.versionId===scope.versionId)));
+    if(entity && local)result.set(entity.id,entity);
+    else if(requireAll)return [];
+  }
+  return [...result.values()];
 }
 
 // This is an approximate display transform only. The operation carries original
@@ -249,8 +258,8 @@ export class SketchEditTool implements CadTool{
   private directSelection(selections:readonly SelectionItem[],context:ToolContext,source:SelectionInputSource):SelectionInputResult {
     if(this.phase==="committing"||this.phase==="unknown")return SelectionInputResult.Rejected;
     if(!selections.length){if(source!=="activation"&&this.direct?.kind==="mirror"&&this.direct.stage==="sources"){this.selected.clear();this.refreshDirectSources(context);}return SelectionInputResult.Accepted;}
-    const entities=localSketchSelection(selections,context),direct=this.direct!;
-    if(entities.length!==new Set(selections.map(s=>s.entityId)).size||entities.length!==selections.length){this.error="选择中包含其它文档、草图或不可编辑对象，请重新选择";this.publishDirect(context);return SelectionInputResult.Rejected;}
+    const entities=localSketchSelection(selections,context,false,true),direct=this.direct!;
+    if(!entities.length){this.error="选择中包含其它文档、草图或不可编辑对象，请重新选择";this.publishDirect(context);return SelectionInputResult.Rejected;}
     if(direct.kind==="mirror"){
       if(source==="activation"){
         this.selected=new Set(entities.map(e=>e.id));this.baseline=structuredClone(entities);this.scope=context.viewport.currentSketchIdentity?.();this.operationID=randomUUID();this.phase="definition";
@@ -517,11 +526,13 @@ export class SketchEditTool implements CadTool{
       }
       context.viewport.setToolPrompt("当前阶段只接受指定对象角色；命令保持激活");return SelectionInputResult.Rejected;
     }
-    if(source==="selection"&&!selections.length){this.selected.clear();this.highlight(context);this.prompt(context);return SelectionInputResult.Accepted;}
-    const entities=localSketchSelection(selections,context,this.kind==="delete");
-    if(!entities.length||entities.length!==selections.length){
+    if(!selections.length){this.error=undefined;this.selected.clear();this.highlight(context);this.prompt(context);return SelectionInputResult.Accepted;}
+    const entities=localSketchSelection(selections,context,this.kind==="delete",true);
+    if(!entities.length){
+      this.selected.clear();this.highlight(context);
       this.error="选择包含当前草图以外或不可编辑的对象，请修正选择";this.publish(context);return SelectionInputResult.Rejected;
     }
+    this.error=undefined;
     if(source==="selection")this.selected=new Set(entities.map(entity=>entity.id));else for(const entity of entities)this.selected.add(entity.id);
     this.highlight(context);if((this.kind==="construction"||this.transformTool&&!!context.viewport.showSketchManipulator&&source==="activation")&&entities.length)this.arm(context);else this.prompt(context);return SelectionInputResult.Accepted;
   }
@@ -585,7 +596,7 @@ export class SketchEditTool implements CadTool{
   private arm(context:ToolContext):boolean{
     if(this.phase==="committing"||this.phase==="unknown")return false;
     const entities=((this.kind==="delete"?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[]).filter(entity=>this.selected.has(entity.id));
-    if(!entities.length){context.viewport.setToolPrompt("先选择本地草图几何；外部几何保持只读，可先显式分离");return false;}
+    if(!entities.length || entities.length!==this.selected.size){context.viewport.setToolPrompt("先选择本地草图几何；外部几何保持只读，可先显式分离");return false;}
     if(["split","trim","quick_trim"].includes(this.kind)&&(entities.length!==1||entities[0].kind==="POINT")){context.viewport.setToolPrompt("曲线拓扑编辑只接受一条本地真实曲线；独立点无参数区间");return false;}
     if((this.kind==="fillet"||this.kind==="chamfer")&&(entities.length!==2||entities.some(entity=>this.kind==="chamfer"?entity.kind!=="LINE":!["LINE","ARC"].includes(entity.kind)))){
       context.viewport.setToolPrompt(this.kind==="fillet"?"圆角选择两条不同本地线段/圆弧；样条及椭圆圆角不在当前组合":"倒角只接受两条不同本地线段");return false;
@@ -596,7 +607,7 @@ export class SketchEditTool implements CadTool{
       context.viewport.setToolPrompt(this.kind==="extend"?"延伸选择一条本地线段、圆弧或椭圆弧，并明确端点与目标边界":"补弧/闭合选择一条圆弧或椭圆弧；闭合样条使用样条专用开闭命令");return false;
     }
     if(this.kind==="offset"&&entities.some(entity=>!["LINE","CIRCLE","ARC"].includes(entity.kind))){context.viewport.setToolPrompt("恒定距离偏移只接受线段、圆、圆弧及它们的连续链；椭圆/样条不转成采样折线");return false;}
-    this.baseline=structuredClone(entities);this.scope=context.viewport.currentSketchIdentity?.();this.phase="definition";this.operationID=randomUUID();this.copy=this.kind==="copy";
+    this.error=undefined;this.baseline=structuredClone(entities);this.scope=context.viewport.currentSketchIdentity?.();this.phase="definition";this.operationID=randomUUID();this.copy=this.kind==="copy";
     if(this.kind==="delete"){this.commit(context,[{type:"DELETE_ENTITIES",entityIds:entities.map(entity=>entity.id)}]);return true;}
     if(this.kind==="construction"){const role=entities.every(entity=>entity.role==="CONSTRUCTION")?"PROFILE":"CONSTRUCTION";
       this.commit(context,entities.map(entity=>({type:"UPDATE_ENTITY_ROLE",entityId:entity.id,role})));return true;}

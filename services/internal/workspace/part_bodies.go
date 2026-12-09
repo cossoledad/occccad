@@ -301,6 +301,48 @@ func (s *Service) evaluatePartBodies(ctx context.Context, requestID string, m *P
 		}
 	}
 	if failure != nil {
+		downstream := suppressionDescendants(*m)
+		if len(downstream) > 0 {
+			for i := range m.Bodies {
+				body := &m.Bodies[i]
+				if !needsPartBody(ctx, body.ID) || body.GeometryKey != "" {
+					continue
+				}
+				first := -1
+				for j, f := range m.Features {
+					if f.BodyID != body.ID || !isBodyFeature(f.Type) || !featureUnavailable(f) {
+						continue
+					}
+					if !downstream[modelcore.DependencyKey("feature:"+f.ID)] {
+						first = -1
+						break
+					}
+					if first < 0 {
+						first = j
+					}
+				}
+				if first < 0 {
+					continue
+				}
+				// Replay only material which actually exists in this revision.
+				prefix := *m
+				prefix.Features = m.Features[:first:first]
+				hasMaterial := false
+				for _, f := range prefix.Features {
+					if f.BodyID == body.ID && isBodyFeature(f.Type) && !f.Suppressed {
+						hasMaterial = true
+						break
+					}
+				}
+				if hasMaterial {
+					key, err := s.evaluateBodyPrefix(ctx, requestID+"/available/"+body.ID, prefix, body.ID, true)
+					if err != nil {
+						return err
+					}
+					body.GeometryKey = key
+				}
+			}
+		}
 		return &solidEvaluationFailure{cause: failure}
 	}
 	return nil
@@ -504,9 +546,99 @@ func removeFeatureBody(m *PartModel, featureID string) ([]modelcore.ModelChange,
 	return nil, nil
 }
 
+func featureUnavailable(f Feature) bool {
+	return f.EvaluationStatus == "FAILED" || f.EvaluationStatus == "BLOCKED"
+}
+
+func partIssueNodes(model PartModel) map[modelcore.DependencyKey]string {
+	issues := map[modelcore.DependencyKey]string{}
+	datum := func(id, status string) {
+		if status != "" {
+			issues[modelcore.DependencyKey("datum:"+id)] = status
+		}
+	}
+	for _, v := range model.DatumPoints {
+		datum(v.ID, v.EvaluationStatus)
+	}
+	for _, v := range model.DatumPlanes {
+		datum(v.ID, v.EvaluationStatus)
+	}
+	for _, v := range model.DatumAxes {
+		datum(v.ID, v.EvaluationStatus)
+	}
+	for _, f := range model.Features {
+		if featureUnavailable(f) {
+			issues[modelcore.DependencyKey("feature:"+f.ID)] = f.EvaluationStatus
+		}
+	}
+	return issues
+}
+
+func onlySuppressionFailures(model PartModel) bool {
+	if !partHasFailedFeature(model) {
+		return false
+	}
+	downstream := suppressionDescendants(model)
+	if len(downstream) == 0 {
+		return false
+	}
+	for key := range partIssueNodes(model) {
+		if !downstream[key] {
+			return false
+		}
+	}
+	return true
+}
+
+// Independent commands can regenerate a Part with existing localized issues.
+// A newly failed or blocked definition must still pass the command's own gate.
+func inheritedSuppressionFailures(before, after PartModel) bool {
+	if !onlySuppressionFailures(after) {
+		return false
+	}
+	prior := partIssueNodes(before)
+	for key, status := range partIssueNodes(after) {
+		if prior[key] != status {
+			return false
+		}
+	}
+	return true
+}
+
+// Restore definition edges for this classification only. Suppression removes
+// active evaluation edges, including stock and face-supported sketch inputs.
+func suppressionDescendants(model PartModel) map[modelcore.DependencyKey]bool {
+	var seeds []modelcore.DependencyKey
+	for _, f := range model.Features {
+		if f.Suppressed {
+			seeds = append(seeds, modelcore.DependencyKey("feature:"+f.ID))
+		}
+	}
+	if len(seeds) == 0 {
+		return nil
+	}
+	model.Features = append([]Feature(nil), model.Features...)
+	for i := range model.Features {
+		model.Features[i].Suppressed = false
+	}
+	graph, err := buildPartGraph(model)
+	if err != nil {
+		return nil
+	}
+	result := map[modelcore.DependencyKey]bool{}
+	for _, key := range graph.DirtyClosure(seeds) {
+		result[key] = true
+	}
+	return result
+}
+
 // A stale visual is provenance-bearing display context, never a Body result.
 // It survives re-open and repeated failures; successful evaluation clears it.
 func retainFailedBodyDisplay(model *PartModel, before PartModel, sourceVersion string) {
+	var downstream map[modelcore.DependencyKey]bool
+	if partHasFailedFeature(*model) {
+		downstream = suppressionDescendants(*model)
+	}
 	for i := range model.Bodies {
 		body := &model.Bodies[i]
 		if body.GeometryKey != "" {
@@ -516,6 +648,9 @@ func retainFailedBodyDisplay(model *PartModel, before PartModel, sourceVersion s
 		failed := false
 		for _, f := range model.Features {
 			if f.BodyID == body.ID && (f.EvaluationStatus == "FAILED" || f.EvaluationStatus == "BLOCKED") {
+				if downstream[modelcore.DependencyKey("feature:"+f.ID)] {
+					continue
+				}
 				failed = true
 				break
 			}

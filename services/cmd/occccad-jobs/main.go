@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/occccad/occccad/internal/observability"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -55,6 +56,9 @@ func run() error {
 		return err
 	}
 	configuration := config.Load()
+	if err := observability.ConfigureLogging("occccad-jobs", configuration.LogDirectory); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	pool, err := database.Open(ctx, configuration.DatabaseURL)

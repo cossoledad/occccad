@@ -1,3 +1,4 @@
+import {PreviewFailure} from "../../cad/command/operation-failure";
 import {contextCommand} from '../../api/context-edit-scope';
 import {engineeringProblem} from "../../cad/command/operation-feedback";
 import {recordDeveloperEvidence} from "../../cad/command/developer-evidence";
@@ -17,7 +18,7 @@ export function useFeaturePreview(documentId: string, versionId: string, input: 
         pending: boolean;
         waitingForBlur?: boolean;
         error?: string;
- failure?:unknown;
+ failure?:PreviewFailure;
         loftSections?: Feature["sections"];
         loftConnections?: [number,number,number][][];
     }>({ pending: false });
@@ -55,7 +56,12 @@ export function useFeaturePreview(documentId: string, versionId: string, input: 
     const evaluate=async()=>{
         const expected=key;
         const candidate=acquire();
-        const result=await candidate.start();
+        const attemptId=candidateIdentity.current.id+"/"+retry;
+        const result=await candidate.start().catch(cause=>{
+            if(candidate.controller.signal.aborted||latest.current.key!==expected)
+                throw new DOMException("预览输入已过期","AbortError");
+            throw new PreviewFailure(cause,attemptId);
+        });
         if(candidate.controller.signal.aborted||latest.current.key!==expected||result.baseVersionId!==versionId)
             throw new DOMException("预览输入已过期", "AbortError");
         return result;
@@ -80,7 +86,7 @@ export function useFeaturePreview(documentId: string, versionId: string, input: 
                 if(!alive)return;
                 setState({key,result,repairRequired:result.repairRequired,referenceGeometry:result.referenceGeometry,parameterCandidates:result.parameterCandidates,id:result.previewId,pending:false,loftSections:result.loftSections,loftConnections:result.loftConnections});
                 callback.current(result.artifact,latest.current.operation,result.outputArtifacts??(result.splitResultArtifact?[result.splitResultArtifact]:undefined));
-            }catch(error){if(alive&&!candidate.controller.signal.aborted){recordDeveloperEvidence("特征预览",error);setState({key,pending:false,error:engineeringProblem(error),failure:error});}}
+            }catch(error){if(alive&&latest.current.key===key&&!candidate.controller.signal.aborted){recordDeveloperEvidence("特征预览",error);setState({key,pending:false,error:engineeringProblem(error),failure:error instanceof PreviewFailure?error:undefined});}}
         };
         let delayed: ReturnType<typeof setTimeout> | undefined;
         const schedule = () => {
@@ -109,5 +115,5 @@ export function useFeaturePreview(documentId: string, versionId: string, input: 
         };
     },[key,retry,automatic]);
     return {setPreviewField,ensure,ready:!!key&&(!automatic||state.key!==key||state.pending||state.waitingForBlur||!!state.id)&&!((state.key===key)&&state.error),result:state.key===key?state.result:undefined,repairRequired:state.key===key?state.repairRequired:undefined,referenceGeometry:state.key===key?state.referenceGeometry:undefined,parameterCandidates:state.key===key?state.parameterCandidates:undefined, loftSections:state.key===key?state.loftSections:undefined,loftConnections:state.key===key?state.loftConnections:undefined, pending: automatic && !!key && (state.key !== key || state.pending), previewId: state.key === key ? state.id : undefined,
-        failure:state.key===key?state.failure:undefined, error: state.key === key ? state.error : undefined, retry: () => setRetry(value => value + 1) };
+        failure:state.key===key?state.failure?.cause:undefined, notificationFailure:state.key===key?state.failure:undefined, error: state.key === key ? state.error : undefined, retry: () => setRetry(value => value + 1) };
 }

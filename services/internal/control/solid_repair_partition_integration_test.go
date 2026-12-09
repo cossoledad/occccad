@@ -13,9 +13,9 @@ import (
 )
 
 func TestSuppressionImpactAndComponentPartition(t *testing.T) {
-	for _, scenario := range []string{"suppression", "partition", "fork"} {
+	for _, scenario := range []string{"suppression", "surviving-stock", "partition", "fork"} {
 		t.Run(scenario, func(t *testing.T) {
-			component := scenario != "suppression"
+			component := scenario == "partition" || scenario == "fork"
 			s, _, _, _, _ := featureAssociationRuntimeService(t)
 			ctx := t.Context()
 			v, err := s.CreateDocument(ctx, workspace.CreateDocumentRequest{Type: "PART", Name: t.Name(), ActorID: p6Actor})
@@ -62,6 +62,31 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 			apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "LINEAR_EXTRUDE", Operation: "ADD", SketchID: sketch, Length: 40})
 			pad := v.Part.Features[1]
 			original := pad.BodyID
+			if scenario == "surviving-stock" {
+				unchanged := findP7TopologyPick(t, s, v, "FACE", func(workspace.TopologyElementProperties, modelcore.PersistentSelection) bool { return true })
+				apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+				secondSketch := v.Part.Features[len(v.Part.Features)-1].ID
+				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: secondSketch, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: 10, Y: 1}, Second: &workspace.SketchPoint2{X: 20, Y: 11}}}})
+				apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "LINEAR_EXTRUDE", Operation: "ADD", BodyID: original, SketchID: secondSketch, Length: 12})
+				addition := v.Part.Features[len(v.Part.Features)-1]
+				edge := findP7TopologyPick(t, s, v, "EDGE", func(p workspace.TopologyElementProperties, _ modelcore.PersistentSelection) bool {
+					return queriedTopologyCenter(t, p)[0] > 5
+				})
+				apply(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &workspace.Feature{Type: "FILLET", BodyID: original, Length: 1, Selections: []workspace.FeatureSelection{{Selection: edge.Selection, SourceVersionID: edge.SourceVersionID}}}})
+				on := true
+				apply(workspace.CommandRequest{Type: "SET_FEATURE_SUPPRESSION", TargetID: addition.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, v.StructureTree, addition.ID), Suppressed: &on})
+				if v.Part.Features[len(v.Part.Features)-1].EvaluationStatus != "FAILED" || v.Part.Bodies[0].DisplayFallback != nil {
+					t.Fatal("expected localized fillet failure")
+				}
+				if volume := measuredArtifactVolume(t, activeBodyArtifact(t, v)); math.Abs(volume-4000) > 1e-5 {
+					t.Fatal("wrong surviving stock", volume)
+				}
+				r, e := s.ResolvePersistentSelection(ctx, id, workspace.ResolvePersistentSelectionRequest{Selection: unchanged.Selection, SourceVersionID: unchanged.SourceVersionID, TargetVersionID: v.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+				if e != nil || r.Status != modelcore.SelectionResolved {
+					t.Fatal("surviving face unavailable", r, e)
+				}
+				return
+			}
 			if component {
 				apply(workspace.CommandRequest{Type: "CREATE_DATUM_PLANE", Normal: [3]float64{0, 1, 0}, UDirection: [3]float64{1, 0, 0}})
 				def := workspace.Feature{Type: "SPLIT_BODY", BodyID: original, SplitKeepSide: "POSITIVE", NeutralPlaneID: v.Part.DatumPlanes[len(v.Part.DatumPlanes)-1].ID}
@@ -186,13 +211,13 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 			commit(r)
 			failed := func() {
 				t.Helper()
-				if !v.Part.Features[1].Suppressed || v.Part.Features[2].EvaluationStatus != "FAILED" || v.Part.Bodies[0].DisplayFallback == nil {
+				if v.Document.Health == nil || v.Document.Health.Severity != workspace.HealthNormal {
+					t.Fatalf("unexpected Part health %+v", v.Document.Health)
+				}
+				if !v.Part.Features[1].Suppressed || v.Part.Features[2].EvaluationStatus != "FAILED" || v.Part.Bodies[0].DisplayFallback != nil || v.Part.Bodies[0].GeometryKey != "" {
 					t.Fatal("suppression state")
 				}
-				a := v.Artifacts[v.Part.Bodies[0].DisplayFallback.GeometryKey]
-				if len(a.Representations) != 1 || a.Representations["VISUAL"].ObjectID == "" {
-					t.Fatal("fallback is not display-only")
-				}
+
 			}
 			failed()
 			apply(workspace.CommandRequest{Type: "UNDO"})
@@ -200,6 +225,11 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 				t.Fatal("undo")
 			}
 			apply(workspace.CommandRequest{Type: "REDO"})
+			failed()
+			apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+			if v.Part.Features[len(v.Part.Features)-1].Sketch == nil {
+				t.Fatal("independent sketch creation failed")
+			}
 			failed()
 		})
 	}

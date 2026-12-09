@@ -68,6 +68,7 @@ struct GeometrySurfaceDefinition {
 };
 struct GeometryFeatureSpec {
     double construction_tolerance{1e-7};
+    bool automatic_tolerance{};
     std::string feature_id, result_id{"result"}, operation;
     std::vector<GeometryFeatureInput> inputs;
     GeometryCurveDefinition curve;

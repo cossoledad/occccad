@@ -548,7 +548,6 @@ test("chamfered box fillet and shell retain exact history, failed display and tr
   await revealTree(name);const feature=page.getByRole("treeitem").filter({hasText:name}).first();
   await feature.click({button:"right"});await page.getByRole("menuitem",{name:/对象/}).hover();
   const suppress=page.getByRole("menuitem",{name:"抑制",exact:true});await expect(suppress).toBeVisible();await suppress.click();
-  await page.getByRole("dialog",{name:"抑制 "+name,exact:true}).getByRole("button",{name:/^抑\s*制$/}).click();
   await expect(feature.getByLabel("状态 已抑制")).toBeVisible();
  }
  await expect(page.locator(".cad-failed-body-notice")).toHaveCount(0);
@@ -2397,7 +2396,7 @@ test('bearing seat rounds a whole mounting face and reopens the face definition'
  expect((await current(page,id)).document.versionId).toBe(view.document.versionId);
 });
 
-test('editor and tree preview the same suppression impact before confirming',async({page})=>{
+test('editor and tree apply suppression directly and recover through history',async({page})=>{
  await login(page);
  const seed=await page.evaluate(async()=>{
   // @ts-ignore production Vite module
@@ -2415,33 +2414,29 @@ test('editor and tree preview the same suppression impact before confirming',asy
  });
  await page.goto('/documents/'+seed.id);
  const tree=page.getByRole('treeitem').filter({hasText:seed.pad}).first();
- const impact=page.getByRole('dialog',{name:'抑制 '+seed.pad,exact:true});
- const editor=async()=>{
-  await treeNavigator(page)(seed.pad);await tree.dblclick();
-  const edit=page.getByRole('dialog',{name:/编辑.*拉伸/});
-  await edit.getByRole('switch',{name:'抑制'}).click();return edit;
+ const toggle=async(name:string)=>{
+  await treeNavigator(page)(seed.pad);await tree.click({button:'right'});
+  await page.getByRole('menuitem',{name:'对象',exact:true}).hover();
+  await page.getByRole('menuitem',{name,exact:true}).click();
  };
- const edit=await editor();
- await expect(impact.getByRole('listitem')).toContainText(seed.fillet);
- const forecast=await impact.getByRole('listitem').innerText();
- await impact.getByRole('button',{name:/^取\s*消$/}).click();
- await edit.getByRole('button',{name:/^取\s*消$/}).click();
- expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
- await tree.click({button:'right'});await page.getByRole('menuitem',{name:'对象',exact:true}).hover();
- await page.getByRole('menuitem',{name:'抑制',exact:true}).click();
- await expect(impact.getByRole('listitem')).toHaveText(forecast,{useInnerText:true});
- const confirm=impact.getByRole('button',{name:/^抑\s*制$/});
- await confirm.click();await expect(impact).toHaveCount(0);
- const statuses=(v:any)=>v.part.features.map((f:any)=>[f.name,!!f.suppressed,f.evaluationStatus]);
- const failed=statuses(await current(page,seed.id));expect(failed).toContainEqual([seed.fillet,false,'FAILED']);
- await page.evaluate(async id=>{
-  // @ts-ignore production Vite module
-  const {restApi:api}=await import('/src/api.ts');await api.command(id,{type:'UNDO'});
- },seed.id);
- await page.reload();await editor();
- await expect(impact.getByRole('listitem')).toHaveText(forecast,{useInnerText:true});await confirm.click();
- await expect(impact).toHaveCount(0);expect(statuses(await current(page,seed.id))).toEqual(failed);
- await expect(page.locator('.cad-failed-body-notice')).toBeVisible();
+ const failed=async()=> (await current(page,seed.id)).part?.features.find((f:any)=>f.name===seed.fillet)?.evaluationStatus==='FAILED';
+ await treeNavigator(page)(seed.pad);await tree.dblclick();
+ await page.getByRole('switch',{name:'抑制'}).click();
+ await expect.poll(failed).toBe(true);
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(page.locator('.cad-failed-body-notice')).toHaveCount(0);
+ await treeNavigator(page)(seed.fillet);
+ await expect(page.getByRole('treeitem').filter({hasText:seed.fillet}).first().getByLabel('状态 计算失败')).toBeVisible();
+ await toggle('解除抑制');await expect.poll(failed).toBe(false);
+ await toggle('抑制');await expect.poll(failed).toBe(true);
+ for(const [type,expected] of [['UNDO',false],['REDO',true]] as const){
+  await page.evaluate(async({id,type})=>{
+   // @ts-ignore production Vite module
+   const {restApi:api}=await import('/src/api.ts');await api.command(id,{type});
+  },{id:seed.id,type});
+  await page.reload();await expect.poll(failed).toBe(expected);
+ }
+
 });
 
 test('multi-component split requires a face and only partitions its selected stock',async({page})=>{
@@ -2472,4 +2467,91 @@ test('multi-component split requires a face and only partitions its selected sto
  expect(split.selections[0].selection.expectedType).toBe('FACE');
  const volume=async(id:string)=>measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===id).geometryKey]);
  expect(await volume(seed.owner)).toBeCloseTo(10000,5);expect(await volume(split.splitBodyId)).toBeCloseTo(2000,5);
+});
+
+test('Pad creation reuses the last committed length after closing the editor',async({page})=>{
+ await login(page);
+ const part=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','拉伸默认值');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketchId=v.part!.features.at(-1)!.id;
+  await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[{type:'ADD_RECTANGLE',first:{x:0,y:0},second:{x:10,y:10}}]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',generator:'LINEAR_EXTRUDE',operation:'ADD',sketchId,length:10});
+  return {id,pad:v.part!.features.at(-1)!};
+ });
+ await page.goto('/documents/'+part.id);await treeNavigator(page)(part.pad.name!);
+ await page.locator(`[role=treeitem][data-tree-key$="pad:${part.pad.id}"]`).dblclick();
+ const editor=page.getByRole('dialog',{name:'编辑 拉伸',exact:true}),label=quantityLabel('长度','mm');
+ await editor.getByLabel(label,{exact:true}).fill('37');await editor.getByLabel(label,{exact:true}).blur();
+ await ready(page,editor);await editor.getByRole('button',{name:confirmCommandName}).click();await expect(editor).toHaveCount(0);
+ await openCommand(page,'拉伸');const create=page.getByRole('dialog',{name:'创建 拉伸',exact:true});
+ await expect(create.getByLabel(label,{exact:true})).toHaveValue('37');
+ await create.getByLabel(label,{exact:true}).fill('41');await create.getByRole('button',{name:/取\s*消/}).click();
+ await page.evaluate(async id=>{
+  const {useUIPreferences}=await import('/src/state/ui-preferences.ts');useUIPreferences.getState().setDocumentLengthUnit(id,'cm');
+ },part.id);
+ await openCommand(page,'拉伸');await expect(create.getByLabel(quantityLabel('长度','cm'),{exact:true})).toHaveValue('3.7');
+});
+
+test('sketch move keeps one selected line through drag on light and dark backgrounds',async({page},info)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','草图移动');
+  const id=v.document.id;v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'ADD_ENTITY',entity:{id:'moving-line',kind:'LINE',role:'PROFILE',start:{x:2,y:4},end:{x:18,y:4}}}]});
+  return {id,sketch,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);await clickReadySketchWorld(page,[10,4,0]);await openCommand(page,'移动','sketch.edit.move');
+ await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.sketchManipulator?.isAttached())).toBe(true);
+ for(const style of ['NEUTRAL','DARK'] as const){
+  const hex=await page.evaluate(async style=>{
+   const {engineeringScenePreset}=await import('/src/cad/rendering/scene-settings.ts');
+   const e=(window as any).__cameraEngine;e.setSceneSettings({...e.sceneSettings,...engineeringScenePreset(style)});
+   const arrow=e.sketchManipulator.handles.find((h:any)=>h.operation==='translate'&&h.axis==='X');
+   return arrow.materials[0].uniforms.uColor.value.getHex();
+  },style);
+  expect(hex).toBe(style==='NEUTRAL'?0x192736:0xf4f6f7);
+  await page.screenshot({path:info.outputPath('sketch-move-'+style+'.png')});
+ }
+ await expect(page.getByText('选择包含当前草图以外或不可编辑的对象，请修正选择')).toHaveCount(0);
+ const start=await page.evaluate(()=>{
+  const e=(window as any).__cameraEngine,m=e.sketchManipulator;
+  m.root.updateMatrixWorld(true);const h=m.handles.find((h:any)=>h.operation==='translate'&&h.axis==='X');
+  const p=h.pick.getWorldPosition(h.pick.position.clone()).project(e.camera),r=e.renderer.domElement.getBoundingClientRect();
+  return {x:r.left+(p.x+1)*r.width/2,y:r.top+(1-p.y)*r.height/2};
+ });
+ await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(start.x+22,start.y,{steps:5});await page.mouse.up();
+ await expect.poll(async()=>(await current(page,seed.id)).document.versionId).not.toBe(seed.head);
+ const entity=(await sketchView(page,seed.id)).s.entities.find((e:any)=>e.id==='moving-line');
+ expect(entity.start.x).toBeGreaterThan(2);expect(entity.end.x-entity.start.x).toBeCloseTo(16);
+});
+
+test('direct sketch dragging moves the picked curve and retains a multiselection',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','直接拖动草图');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[4,12,20].map((y,i)=>({type:'ADD_ENTITY',entity:{id:'line-'+i,kind:'LINE',role:'PROFILE',start:{x:2,y},end:{x:18,y}}}))});
+  return {id,sketch,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);
+ const drag=async(start:number[],end:number[])=>{
+  const a=await worldScreen(page,start),b=await worldScreen(page,end);
+  await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:5});await page.mouse.up();
+ };
+ const lines=async()=>(await sketchView(page,seed.id)).s.entities;
+ await drag([10,4,0],[12,6,0]);
+ await expect.poll(async()=>(await lines())[0].start.y).toBeCloseTo(6,0);
+ const before=await lines();
+ await clickReadySketchWorld(page,[12,before[0].start.y,0]);
+ await page.keyboard.down('Control');try{await clickReadySketchWorld(page,[10,12,0]);}finally{await page.keyboard.up('Control');}
+ await expect.poll(()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().selections.map(s=>s.entityId).sort()})).toEqual(['line-0','line-1']);
+ await drag([10,12,0],[10,15,0]);
+ await expect.poll(async()=>(await lines())[1].start.y).toBeCloseTo(15,0);
+ const after=await lines();
+ expect(after[0].start.y-before[0].start.y).toBeCloseTo(after[1].start.y-before[1].start.y,3);
+ expect(after[2]).toEqual(before[2]);
+ await page.getByRole('button',{name:'撤销',exact:true}).click();
+ await expect.poll(lines).toEqual(before);
 });

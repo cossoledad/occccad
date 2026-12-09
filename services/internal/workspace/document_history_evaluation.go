@@ -86,6 +86,9 @@ func evaluatePartHistory(ctx context.Context, service *Service, input historyCom
 			if partHasFailedFeature(model) {
 				revisionState, evaluationStatus = "FAILED", "FAILED"
 			}
+			if onlySuppressionFailures(model) {
+				revisionState, evaluationStatus = "READY", "SUCCEEDED"
+			}
 			retainFailedBodyDisplay(&model, previous, input.headRevision)
 			refreshPartMeasurementCurrency(&model)
 			if err := syncMeasurementParameters(&model.Parameters, model.Measurements); err != nil {

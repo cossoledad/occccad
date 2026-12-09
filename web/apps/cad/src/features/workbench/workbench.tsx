@@ -1,3 +1,4 @@
+import {featureSuppressionCommand} from "./feature-suppression";
 import {useAppNavigation, useReplaceRouteQuery} from "../../app/navigation";
 import {deferredPanel} from "../../components/deferred-panel";
 
@@ -162,7 +163,6 @@ const DesignAssociationDialog=deferredPanel(()=>import("./design-association-dia
 const ObjectPropertiesDialog=deferredPanel(()=>import("./object-properties-dialog").then(module=>({default:module.ObjectPropertiesDialog})));
 const DatumEditor=deferredPanel(()=>import("./datum-editor").then(module=>({default:module.DatumEditor})));
 const InsertDocumentDialog=deferredPanel(()=>import("./insert-document-dialog").then(module=>({default:module.InsertDocumentDialog})));
-const FeatureSuppressionDialog=deferredPanel(()=>import("./feature-suppression-dialog").then(module=>({default:module.FeatureSuppressionDialog})));
 const FeatureMoveDialog=deferredPanel(()=>import("./feature-move-dialog").then(module=>({default:module.FeatureMoveDialog})));
 const SolidFeatureEditor=deferredPanel(()=>import("./solid-feature-editor").then(module=>({default:module.SolidFeatureEditor})));
 const BooleanFeatureDialog=deferredPanel(()=>import("./boolean-feature-dialog").then(module=>({default:module.BooleanFeatureDialog})));
@@ -283,7 +283,6 @@ export function Workbench() {
   const [sketchInsertion,setSketchInsertion]=useState<FeatureInsertionContext>();
   const sketchCreationScope=useRef(new FeaturePickScope());
   const [sketchStage,setSketchStage]=useState<{sketchId:string;scopeKey:string;inputs:Artifact[]}>();
-  const [suppression,setSuppression]=useState<{feature:Feature;digest:string;documentId:string}>();
   const [featureMove,setFeatureMove]=useState<{features:Feature[];digests:Record<string,string>;orderDigest:string}>();
   const [templateOpen,setTemplateOpen]=useState(false);
   const [solidEditor,setSolidEditor]=useState<{feature:Feature;digest?:string;insertion?:FeatureInsertionContext;resume?:SolidFeatureDraft}>();
@@ -1426,7 +1425,7 @@ export function Workbench() {
     setStaticInterferenceOpen(false);setSpatialEditor(undefined);viewport.current?.setSectionEdit();viewport.current?.showStaticInterference();
     closeAssemblyCandidate();stopConflictAnalysis();viewport.current?.showRemainingMotion();
     if(nextCommand!=="dmu.apply"||!motionDisplay)motionPanel.current?.closeCommand();
-    setTemplateOpen(false);setFeatureMove(undefined);setSuppression(undefined);setConflictOpen(false);setDependencyOpen(false);setSupportSketch(undefined);setSketchInsertion(undefined);setSolidEditor(undefined);setGeometryEditor(undefined);setBooleanDialog(undefined);setDatumEditor(undefined);setReferenceEditor(undefined);setGeometricalSetEditor(undefined);setDatumPreview(undefined);
+    setTemplateOpen(false);setFeatureMove(undefined);setConflictOpen(false);setDependencyOpen(false);setSupportSketch(undefined);setSketchInsertion(undefined);setSolidEditor(undefined);setGeometryEditor(undefined);setBooleanDialog(undefined);setDatumEditor(undefined);setReferenceEditor(undefined);setGeometricalSetEditor(undefined);setDatumPreview(undefined);
     setFeatureSelection(undefined);setNewPartTarget(undefined);
     setPropertyTargets(undefined);setReplacementOpen(false);setReplacementPreview(undefined);
     setInsertOpen(false);setPatternOpen(false);setVersionOpen(false);setShareResource(undefined);
@@ -1535,7 +1534,8 @@ onActivate:async(node,operation) => {
               if (!canEdit || !node.selection || !editingView) return;
               if (node.selection.kind === "sketch") {
                 const feature=editingView.part?.features.find((candidate)=>candidate.id===node.selection!.id);
-                const localPlane=feature?featureSketchPlane(editingView,feature):undefined;
+                if(feature?.sketch && ["FAILED_SUPPORT","BLOCKED"].includes(feature.sketch.support.status??"")){closeCommandPanels();setSupportSketch(feature);return;}
+  const localPlane=feature?featureSketchPlane(editingView,feature):undefined;
                 const plane=localPlane?occurrenceSketchPlane(localPlane,activeResolvedInstance?.translation,activeResolvedInstance?.rotation):undefined;
                 if(feature&&plane)store.beginSketch(feature.id,plane);
               } else if (node.selection.kind === "sketch-constraint") viewport.current?.editDimension(node.selection);
@@ -1552,6 +1552,7 @@ onEdit:(node,operation) => {
  }
  if(node.kind==="SKETCH"&&node.entityId){
   const feature=editingView?.part?.features.find(candidate=>candidate.id===node.entityId);
+  if(feature?.sketch && ["FAILED_SUPPORT","BLOCKED"].includes(feature.sketch.support.status??"")){closeCommandPanels();setSupportSketch(feature);return;}
   const localPlane=feature&&editingView?featureSketchPlane(editingView,feature):undefined;
   if(localPlane)store.beginSketch(node.entityId,occurrenceSketchPlane(localPlane,activeResolvedInstance?.translation,activeResolvedInstance?.rotation));
   return;
@@ -1660,7 +1661,11 @@ onToggleSuppression:(node)=>{
               }
               if (node.documentId === editingView?.document.id && node.entityId && ["PAD","REVOLVE","FEATURE","SKETCH"].includes(node.kind ?? "") && node.definitionDigest) {
                 const feature=editingView?.part?.features.find(f=>f.id===node.entityId);
-                if(feature){closeCommandPanels();setSuppression({feature,digest:node.definitionDigest,documentId:node.documentId!})}
+                if(feature && editingView){
+                  const input=featureSuppressionCommand(feature,node.definitionDigest,editingView.document.versionId);
+                  closeCommandPanels();
+                  command.mutate(()=>api.command(editingView.document.id,input));
+                }
                 return;
               }
               if(node.kind==="ASSEMBLY_CONSTRAINT"||node.kind==="ASSEMBLY_CONSTRAINT_SET") {
@@ -1688,7 +1693,7 @@ onToggleConstruction:(node)=>{
   const analysisMechanism=motionOpen?view?.product?.kinematics?.mechanisms.find(m=>m.id===mechanismDefinition?.id):undefined;
   useEffect(()=>{setMechanismAnalysisOpen(false)},[view?.document.id,analysisMechanism?.id]);
   const configuredToolbars=useWorkbenchCommandRegistration(commandRegistry,{beginInputSelection,openShapeQuality:()=>{closeCommandPanels();store.setActiveTool("select","once");setShapeQualityOpen(true)},shapeQualityOpen,openMeasurement:kind=>setMeasurementEditor({kind}),measurementKind:measurementEditor?.kind,measurementAllowed:!activeInstancePath&&!motionOpen&&!motionDisplay&&!motionPosePreview&&!replacementPreview&&!motionCommandActive&&!motionMutation.isPending,openSpatialAnalysis:kind=>{closeCommandPanels();setSpatialEditor({kind});setStaticInterferenceOpen(kind==="CLASH")},staticInterferenceAllowed:!motionOpen&&!motionDisplay&&!motionPosePreview&&!replacementPreview&&!motionCommandActive&&!motionMutation.isPending,setDeveloperOpen,openProperties:()=>openObjectProperties(),openOptions:globalOptions?.open,prepareAssemblyMove:async()=>{const owner=motionPanel.current?.motionSession();if(owner)await owner.prepareSpatial()},setMechanismAnalysisOpen,mechanismId:analysisMechanism?.id,setMotionOpen,motionOpen,motionCommandEnabled:action=>motionPanel.current?.enabled(action)??false,onMotionCommand:(action,operation)=>{motionPanel.current?.execute(action,undefined,operation)},treeActions,closePanels:closeCommandPanels,toolContinuation:Boolean(pendingAssemblyConstraint||editingAssemblyConstraint),
-    openFeatureTemplate:()=>{closeCommandPanels();store.setActiveTool("select","once");setTemplateOpen(true)},openGeometryFeature:kind=>{closeCommandPanels();store.setActiveTool("select","once");const feature=defaultGeometricFeature(kind);const selectedSet=editingView?.part?.geometricalSets?.find(s=>s.id===store.selection?.entityId);if(!geometryBodyKind(kind))feature.geometricalSetId=workingGeometricalSetID??selectedSet?.id;setGeometryEditor({feature})},openReferenceElement:kind=>{closeCommandPanels();setReferenceEditor({kind});},openGeometricalSet:()=>{closeCommandPanels();setGeometricalSetEditor({name:"",parentId:""});},setDesignAssociationOpen,setDesignInputsOpen,openReplaceInstance:(id)=>{setReplacementInstanceId(id??store.selection?.instanceId);setReplacementOpen(true)},spatialAnalysisKind:spatialEditor?.kind,openSketchDiagnostics:()=>{store.setActiveTool("select","once");setSketchDiagnosticsOpen(true)},formActive:Boolean(templateOpen||containerTargets||deleteTargets||shapeQualityOpen||geometryEditor||sketchDiagnosticsOpen||offsetEditor||repairComparison||creatingSolidSketch||referenceEditor||geometricalSetEditor||measurementEditor||staticInterferenceOpen||spatialEditor||sketchInsertion||designInputsOpen||replacementOpen||designAssociationOpen||suppression||featureMove||supportSketch||motionCommandActive||conflictOpen||dependencyOpen||solidEditor||booleanDialog||datumEditor||propertyTargets||newPartTarget||insertOpen||patternOpen||versionOpen||shareResource||parameterManagerOpen||publicationManagerOpen||externalParameterID||editingParameterID||editingPublication||editingContextInput||pendingAssemblyConstraint||editingAssemblyConstraint),store,editingView,view,canEdit,canEditRoot,command,selectedNamingIssue,conflictOpen,dependencyOpen,setDependencyOpen,moveReceiptPending,workingBodyID,treeNodes,viewport,startSketch,finishSketch,normalToSelection,openSolidFeature,deleteTreeNodes,executeHistory,setConflictOpen,setParameterManagerOpen,setPublicationManagerOpen,setInsertOpen,setPatternOpen,setVersionOpen,setShareResource,setSolidEditor,setBooleanDialog,setDatumEditor,setEditingDatumId,showMessage:text=>{void message.info(text);}},toolbarCatalog.data,
+    openFeatureTemplate:()=>{closeCommandPanels();store.setActiveTool("select","once");setTemplateOpen(true)},openGeometryFeature:kind=>{closeCommandPanels();store.setActiveTool("select","once");const feature=defaultGeometricFeature(kind);const selectedSet=editingView?.part?.geometricalSets?.find(s=>s.id===store.selection?.entityId);if(!geometryBodyKind(kind))feature.geometricalSetId=workingGeometricalSetID??selectedSet?.id;setGeometryEditor({feature})},openReferenceElement:kind=>{closeCommandPanels();setReferenceEditor({kind});},openGeometricalSet:()=>{closeCommandPanels();setGeometricalSetEditor({name:"",parentId:""});},setDesignAssociationOpen,setDesignInputsOpen,openReplaceInstance:(id)=>{setReplacementInstanceId(id??store.selection?.instanceId);setReplacementOpen(true)},spatialAnalysisKind:spatialEditor?.kind,openSketchDiagnostics:()=>{store.setActiveTool("select","once");setSketchDiagnosticsOpen(true)},formActive:Boolean(templateOpen||containerTargets||deleteTargets||shapeQualityOpen||geometryEditor||sketchDiagnosticsOpen||offsetEditor||repairComparison||creatingSolidSketch||referenceEditor||geometricalSetEditor||measurementEditor||staticInterferenceOpen||spatialEditor||sketchInsertion||designInputsOpen||replacementOpen||designAssociationOpen||featureMove||supportSketch||motionCommandActive||conflictOpen||dependencyOpen||solidEditor||booleanDialog||datumEditor||propertyTargets||newPartTarget||insertOpen||patternOpen||versionOpen||shareResource||parameterManagerOpen||publicationManagerOpen||externalParameterID||editingParameterID||editingPublication||editingContextInput||pendingAssemblyConstraint||editingAssemblyConstraint),store,editingView,view,canEdit,canEditRoot,command,selectedNamingIssue,conflictOpen,dependencyOpen,setDependencyOpen,moveReceiptPending,workingBodyID,treeNodes,viewport,startSketch,finishSketch,normalToSelection,openSolidFeature,deleteTreeNodes,executeHistory,setConflictOpen,setParameterManagerOpen,setPublicationManagerOpen,setInsertOpen,setPatternOpen,setVersionOpen,setShareResource,setSolidEditor,setBooleanDialog,setDatumEditor,setEditingDatumId,showMessage:text=>{void message.info(text);}},toolbarCatalog.data,
     commandFacts,
     JSON.stringify([documentID,activeID,editSession?.activationGeneration,workingBodyID,workingGeometricalSetID]));
 
@@ -2219,7 +2224,6 @@ onToggleConstruction:(node)=>{
       onClose={()=>{viewport.current?.clearCommandPreview();setDatumPreview(undefined);setSupportSketch(undefined);}}/>}
     {designInputsOpen&&editingView?.part&&!activeInstancePath&&<DesignInputDialog view={editingView} onClose={()=>{setDesignInputsOpen(false);setFeatureSelection(undefined)}} onApply={refresh} onPreview={artifact=>{if(artifact)viewport.current?.previewArtifact(artifact,"ADD");else viewport.current?.clearCommandPreview()}} onSelectionSession={setFeatureSelection} onLocate={s=>store.setSelections([s])}/>}
     {replacementOpen&&view.product&&<ReplaceInstanceDialog key={view.document.id} view={view} initialInstanceId={replacementInstanceId} onApply={refresh} onClose={()=>{setReplacementOpen(false);setReplacementPreview(undefined);setFeatureSelection(undefined)}}/>}
-    {suppression&&editingView?.document.id===suppression.documentId&&<FeatureSuppressionDialog view={editingView} {...suppression} onClose={()=>setSuppression(undefined)} onApply={input=>command.mutateAsync(Object.assign(()=>api.command(editingView.document.id,input),{inlineFailure:true}))}/>}
     {featureMove&&editingView?.part&&<FeatureMoveDialog key={editingView.document.id+featureMove.features.map(f=>f.id).join("/")} view={editingView} features={featureMove.features} digests={featureMove.digests} orderDigest={featureMove.orderDigest}
       onClose={()=>{viewport.current?.clearCommandPreview();setFeatureMove(undefined)}}
       onPreview={artifact=>{if(artifact)viewport.current?.previewArtifact(artifact,"ADD");else viewport.current?.clearCommandPreview()}}
@@ -2241,7 +2245,7 @@ onToggleConstruction:(node)=>{
         if(matched&&handoff){handoff.state="COMMITTED";void finishAssistantHandoff(handoff,"COMPLETED");}
         return updated;
       }} />}
-    {templateOpen&&editingView?.part&&<ProfileTemplateEditor key={editingView.document.id} view={editingView} unit={lengthUnit} onClose={()=>{viewport.current?.clearCommandPreview();setTemplateOpen(false)}} onPreview={(artifact,op)=>{if(artifact)viewport.current?.previewArtifact(artifact,op);else viewport.current?.clearCommandPreview()}} onApply={input=>command.mutateAsync(Object.assign(()=>api.command(editingView.document.id,input),{inlineFailure:true}))}/>}
+    {templateOpen&&editingView?.part&&<ProfileTemplateEditor onSelectionSession={setFeatureSelection} occurrencePath={activeInstancePath} key={editingView.document.id} view={editingView} unit={lengthUnit} onClose={()=>{viewport.current?.clearCommandPreview();setTemplateOpen(false)}} onPreview={(artifact,op)=>{if(artifact)viewport.current?.previewArtifact(artifact,op);else viewport.current?.clearCommandPreview()}} onApply={input=>command.mutateAsync(Object.assign(()=>api.command(editingView.document.id,input),{inlineFailure:true}))}/>}
     {geometryEditor&&editingView?.part&&<GeometricFeatureEditor onCurveInputs={setCurveInputs} key={editingView.document.id+":"+(geometryEditor.feature.id||"new")+":"+geometryEditor.feature.geometry?.kind} view={editingView} feature={geometryEditor.feature} digest={geometryEditor.digest} unit={lengthUnit} onSelectionSession={setFeatureSelection} onClose={()=>{viewport.current?.clearCommandPreview();setGeometryEditor(undefined)}} onPreview={(artifact,operation)=>{if(artifact)viewport.current?.previewArtifact(artifact,operation);else viewport.current?.clearCommandPreview()}} onApply={input=>command.mutateAsync(Object.assign(()=>api.command(editingView.document.id,input),{inlineFailure:true}))}/>}
     {booleanDialog && editingView?.part && <BooleanFeatureDialog key={editingView.document.id+":"+(booleanDialog.feature?.id??"new")} view={editingView} initial={booleanDialog.feature} digest={booleanDialog.digest} bodyId={workingBodyID} occurrencePath={activeInstancePath} occurrenceContext={featureOccurrenceContext} onSelectionSession={setFeatureSelection} onInputArtifacts={setFeatureInputs}
       onClose={()=>{viewport.current?.clearCommandPreview();setBooleanDialog(undefined);}}

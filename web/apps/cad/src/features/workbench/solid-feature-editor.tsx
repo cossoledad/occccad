@@ -1,4 +1,5 @@
-import {FeatureSuppressionDialog} from "./feature-suppression-dialog";
+import {isPad,lastPadLength,rememberCommittedPad,useCommandDefaultsOwner} from "./command-defaults";
+import {featureSuppressionCommand} from "./feature-suppression";
 import {acceptsGeometryReference,bindGeometryReference,bindGeometricInput} from './geometric-input-selection';
 import {geometryInputName,geometryInputAvailable,geometryInputSelections} from './geometric-feature-model';
 import {commandForView,viewContextKey} from "../../api/context-edit-scope";
@@ -52,7 +53,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     resume?:SolidFeatureDraft;
     onSketch?:(draft:SolidFeatureDraft,sketchId?:string)=>void;
     onClose: () => void;
-    onApply: (input: Record<string, unknown>) => Promise<unknown>;
+    onApply: (input: Record<string, unknown>) => Promise<DocumentView>;
     onPreview: (artifact?: Artifact, operation?: Feature["operation"], sketchFeatureId?:string,splitResult?:Artifact[]) => void;
     onSelectionSession: (session?: FeatureSelectionSession) => void;
     onInputArtifact: (artifact?: Artifact | Artifact[]) => void;
@@ -67,7 +68,6 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const [thinReplacement,setThinReplacement]=useState<string>();
     const hole=feature.type==="HOLE",sweep=feature.type==="SWEEP";
     const loft = feature.type === "LOFT", modifier = ["FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE","SPLIT_BODY"].includes(feature.type);
-    const [suppressionOpen,setSuppressionOpen]=useState(false);
     const splitBody = feature.type === "SPLIT_BODY";
     const planeModifier = feature.type === "DRAFT" || feature.type === "SPLIT_FACE" || feature.type === "REPLACE_FACE" || splitBody;
     const angular = feature.type === "REVOLVE" || feature.type === "DRAFT";
@@ -113,7 +113,8 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const [startMagnitude,setStartMagnitude]=useState(initial("loft:startMagnitude",feature.loftStart?.magnitude??1)),[endMagnitude,setEndMagnitude]=useState(initial("loft:endMagnitude",feature.loftEnd?.magnitude??1));
     const [tipAngle,setTipAngle]=useState(initial("drillTipAngle",feature.drillTipAngle??118)),[threadDiameter,setThreadDiameter]=useState(initial("thread:majorDiameter",feature.thread?.majorDiameter??6)),[threadPitch,setThreadPitch]=useState(initial("thread:pitch",feature.thread?.pitch??1)),[threadDepth,setThreadDepth]=useState(initial("thread:depth",feature.thread?.depth??5));
     const [diameter,setDiameter]=useState(initial("diameter",feature.diameter??5)),[depth,setDepth]=useState(initial("depth",feature.depth??10));
-    const [length, setLength] = useState(initial("length", feature.length ?? 10)), [second, setSecond] = useState(initial("length2", feature.length2 ?? 10)), [angle, setAngle] = useState(initial("angle", feature.angle ?? 360));
+    const defaultsOwner=useCommandDefaultsOwner();
+    const [length, setLength] = useState(()=>initial("length", (!feature.id && isPad(feature) ? lastPadLength(defaultsOwner) : undefined) ?? feature.length ?? 10)), [second, setSecond] = useState(initial("length2", feature.length2 ?? 10)), [angle, setAngle] = useState(initial("angle", feature.angle ?? 360));
     const [startOffset,setStartOffset]=useState(initial("startOffset",feature.startOffset??0)),[endOffset,setEndOffset]=useState(initial("endOffset",feature.endOffset??0));
     const [thinThickness,setThinThickness]=useState(initial("thin:thickness",feature.thinWall?.thickness??1)),[thinSecond,setThinSecond]=useState(initial("thin:thickness2",feature.thinWall?.thickness2??1));
     const frozen=useRef(commandForView(view,{})),scopeKey=useRef(viewContextKey(view));
@@ -462,19 +463,20 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
         parameterError = fieldErrorText(cause);
     }
     const planeGeometryKeys=feature.id||insertion?[...new Set([...planeInputs.map(a=>a.geometryKey),...(inputContext?[inputContext.artifact.geometryKey]:[])])]:view.part!.bodies.filter(b=>b.geometryKey).map(b=>b.geometryKey!);
-    const preview = useFeaturePreview(view.document.id, view.document.versionId, suppressionOpen?undefined:input, draft.operation, (artifact,operation,sibling)=>onPreview(artifact,operation,undefined,sibling));
+    const preview = useFeaturePreview(view.document.id, view.document.versionId, input, draft.operation, (artifact,operation,sibling)=>onPreview(artifact,operation,undefined,sibling));
     const referenceProblem=!loadingInput&&(unresolved.length||missingRegions.length||holeRefs.length&&!holeReady||terminationResolution&&terminationResolution.status!=='RESOLVED'||neutralResolution&&neutralResolution.status!=='RESOLVED')?'输入引用已失效，请重新选择':undefined;
-    const feedback=useFeatureDialogFeedback(error??inputError??terminationLoadError??profileAnalysisError??preview.failure??(!validRevision&&!committing?'模型已改变，请重新打开命令':planeErrors.length?`参考阶段加载失败：${planeErrors.join('、')}`:referenceProblem),solidFeatureNames[feature.type]??'实体特征',parameterError,preview.repairRequired,inputError||terminationLoadError?()=>setInputAttempt(n=>n+1):planeErrors.length?()=>setPlaneLoadAttempt(n=>n+1):preview.failure?preview.retry:undefined);
+    const feedback=useFeatureDialogFeedback(error??inputError??terminationLoadError??profileAnalysisError??preview.notificationFailure??(!validRevision&&!committing?'模型已改变，请重新打开命令':planeErrors.length?`参考阶段加载失败：${planeErrors.join('、')}`:referenceProblem),solidFeatureNames[feature.type]??'实体特征',parameterError,preview.repairRequired,inputError||terminationLoadError?()=>setInputAttempt(n=>n+1):planeErrors.length?()=>setPlaneLoadAttempt(n=>n+1):preview.notificationFailure?preview.retry:undefined);
     const candidateQuantities=preview.parameterCandidates?.filter(p=>feature.id?p.ownerFeatureId===feature.id:!view.part?.parameters?.some(old=>old.parameterId===p.parameterId));
     const bore=candidateQuantities?.find(p=>p.propertySlot==='diameter'),recess=candidateQuantities?.find(p=>p.propertySlot==='recessDiameter'),cone=candidateQuantities?.find(p=>p.propertySlot==='countersinkAngle');
     const coneDepth=bore?.evaluatedValue&&recess?.evaluatedValue&&cone?.evaluatedValue?parameterDisplayValue({...bore,displayUnit:unit,evaluatedValue:{...bore.evaluatedValue,siValue:(recess.evaluatedValue.siValue-bore.evaluatedValue.siValue)/(2*Math.tan(cone.evaluatedValue.siValue/2))}}):'—';
     acceptedSections.current=preview.loftSections;
     useEffect(() => {
-        callbacks.current.onSelectionSession(!suppressionOpen&&role?{ seedEnabled:!feature.id&&!insertion&&!resume,seedSlot:role,seedMultiple:modifier||loft||!!draft.holePoints||role==='profile-region'||role==='geometry',...occurrenceContext,role,topologyPick:(loft&&role==='point'||hole&&role==='point')?'VERTEX':(role==='axis'||hole&&role==='direction'||sweep&&role==='geometry')?'EDGE':undefined,accept:(role==='axis'||hole&&(role==='direction'||role==='point')||loft&&role==='point')?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&acceptsGeometryReference(view,s,role==='axis'?'axis':role==='direction'?'direction':'point',upstream):sweep&&role==='geometry'?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&(s.kind==='edge'||s.kind==='visual'&&s.visualType==='CURVE'&&upstream.some(f=>f.id===s.featureId&&f.sketch)||upstream.some(f=>f.id===(s.result?.featureId??s.entityId??s.id)&&f.result?.domain==='WIRE_SET')):undefined,project:surface?s=>s.kind==='plane'?null:s:undefined,sketchPoints:hole?upstream.filter(f=>sketchIds.includes(f.id)).flatMap(f=>f.sketch?.entities.filter(e=>!e.sourceEntityId&&!e.suppressed).map(e=>({sketchId:f.id,entityId:e.id}))??[]):undefined,planeGeometryKeys:terminating||planeModifier?planeGeometryKeys:undefined, profileRegions:explicitRegions?regionCandidates:undefined, connectionLines:showConnections?preview.loftConnections:undefined, documentId: view.document.id, versionId: version.current, occurrencePath, bodyId: modifier ? draft.bodyId : undefined, geometryKey:modifier && (feature.id || insertion) ? inputContext?.artifact.geometryKey : undefined, sketchIds, contextSelections: contextSelections.map(s => ({ ...occurrenceContext, ...s })), selections: selections.map(s => ({ ...occurrenceContext, ...s })), onPick: s => pickRef.current(s) }:undefined);
-    }, [suppressionOpen,role, highlightsToken, sketchIdsToken, draft.bodyId,inputContext?.artifact.geometryKey,showConnections,JSON.stringify(preview.loftConnections),explicitRegions,draft.profile,terminating,surface,JSON.stringify(planeGeometryKeys)]);
+        callbacks.current.onSelectionSession(role?{ seedEnabled:!feature.id&&!insertion&&!resume,seedSlot:role,seedMultiple:modifier||loft||!!draft.holePoints||role==='profile-region'||role==='geometry',...occurrenceContext,role,topologyPick:(loft&&role==='point'||hole&&role==='point')?'VERTEX':(role==='axis'||hole&&role==='direction'||sweep&&role==='geometry')?'EDGE':undefined,accept:(role==='axis'||hole&&(role==='direction'||role==='point')||loft&&role==='point')?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&acceptsGeometryReference(view,s,role==='axis'?'axis':role==='direction'?'direction':'point',upstream):sweep&&role==='geometry'?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&(s.kind==='edge'||s.kind==='visual'&&s.visualType==='CURVE'&&upstream.some(f=>f.id===s.featureId&&f.sketch)||upstream.some(f=>f.id===(s.result?.featureId??s.entityId??s.id)&&f.result?.domain==='WIRE_SET')):undefined,project:surface?s=>s.kind==='plane'?null:s:undefined,sketchPoints:hole?upstream.filter(f=>sketchIds.includes(f.id)).flatMap(f=>f.sketch?.entities.filter(e=>!e.sourceEntityId&&!e.suppressed).map(e=>({sketchId:f.id,entityId:e.id}))??[]):undefined,planeGeometryKeys:terminating||planeModifier?planeGeometryKeys:undefined, profileRegions:explicitRegions?regionCandidates:undefined, connectionLines:showConnections?preview.loftConnections:undefined, documentId: view.document.id, versionId: version.current, occurrencePath, bodyId: modifier ? draft.bodyId : undefined, geometryKey:modifier && (feature.id || insertion) ? inputContext?.artifact.geometryKey : undefined, sketchIds, contextSelections: contextSelections.map(s => ({ ...occurrenceContext, ...s })), selections: selections.map(s => ({ ...occurrenceContext, ...s })), onPick: s => pickRef.current(s) }:undefined);
+    }, [role, highlightsToken, sketchIdsToken, draft.bodyId,inputContext?.artifact.geometryKey,showConnections,JSON.stringify(preview.loftConnections),explicitRegions,draft.profile,terminating,surface,JSON.stringify(planeGeometryKeys)]);
     const apply = async () => { if (!input || !preview.ready || committing)
         {feedback.reportValidation();return;} setCommitting(true); try {
-        await onApply({ ...input, previewId: (await preview.ensure()).previewId });
+        const updated = await onApply({ ...input, previewId: (await preview.ensure()).previewId });
+        if (isPad(draft) && updated?.part) rememberCommittedPad(defaultsOwner,view,updated,feature.id);
         onClose();
     }
     catch (cause) {
@@ -487,7 +489,17 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
      const entity=upstream.find(f=>f.id===draft.profile&&!f.suppressed)?.sketch?.entities.find(e=>e.id===id&&!e.suppressed);
      return {key:id,actionLabel:`线链曲线 ${i+1}`,value:entity?.name??`曲线 ${i+1}`,error:!entity,state:entity?'RESOLVED':'MISSING',active:role==='geometry'&&thinReplacement===id,selections:highlights.filter(s=>s.kind==='visual'&&s.entityId===id),onActivate:()=>{setThinReplacement(id);setRole('geometry')},onClear:()=>editThin({entityIds:draft.thinWall!.entityIds!.filter(value=>value!==id),directions:draft.thinWall!.directions?.filter(value=>value.entityId!==id)})};
     })}/>;
-    if(suppressionOpen&&digest)return <FeatureSuppressionDialog fromEditor view={view} feature={feature} digest={digest} onClose={()=>setSuppressionOpen(false)} onApply={async request=>{const result=await onApply(request);onClose();return result}}/>;
+    async function toggleSuppression() {
+        if (!feature || !digest || committing || version.current !== view.document.versionId) return;
+        setCommitting(true);
+        try {
+            await onApply(featureSuppressionCommand(feature, digest, version.current));
+            onClose();
+        } catch (cause) {
+            setError(cause);
+            setCommitting(false);
+        }
+    }
     return <CommandDialog setPreviewField={preview.setPreviewField} id="solid-feature-editor" open title={`${feature.id ? "编辑" : "创建"} ${rib?"加强筋":solidFeatureNames[feature.type] ?? feature.type}`} size="S" confirmText={feature.id?"保存":"创建"} onClose={onClose} onCancelPick={cancelPick} commandStatus={<CommandStatus pending={!!binding||loadingInput||preview.pending}/>} onConfirm={apply} confirmLoading={committing} confirmDisabled={!input || !preview.ready || committing}>
   <fieldset disabled={committing} onBlurCapture={feedback.onBlurCapture} className="instance-pattern-fields feature-input-fields">
    {rib&&chainField}
@@ -614,7 +626,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     {thinChains&&(!rib||draft.thinWall.mode!=="SYMMETRIC")&&<CommandField label="线链方向" width="content"><Button size="small" onClick={()=>editThin({directions:undefined})}>重设线链方向</Button></CommandField>}
    </>}
    </details>}
-   {feature.id && <CommandField  label={<>抑制</>} width="option"><Switch aria-label="抑制" checked={!!feature.suppressed} disabled={committing||!digest} onChange={()=>setSuppressionOpen(true)}/></CommandField>}
+   {feature.id && <CommandField  label={<>抑制</>} width="option"><Switch aria-label="抑制" checked={!!feature.suppressed} disabled={committing||!digest} onChange={toggleSuppression}/></CommandField>}
   </fieldset>
  </CommandDialog>;
 }

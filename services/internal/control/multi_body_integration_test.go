@@ -5,6 +5,7 @@ package control
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"reflect"
@@ -104,14 +105,26 @@ func TestMultiBodyIndependentGeometryAndHistory(t *testing.T) {
 			reader.Close()
 		}
 	}
-	selections := map[string]modelcore.PersistentSelection{}
-	for _, b := range part.Part.Bodies {
-		sel, e := service.BindPersistentSelection(t.Context(), part.Document.ID, workspace.BindPersistentSelectionRequest{BodyID: b.ID, SourceVersionID: part.Document.VersionID, GeometryKey: b.GeometryKey, Kind: "FACE", LocalID: 1})
-		if e != nil || sel.SourceBodyID != b.ID {
-			t.Fatalf("bind %s: %v %+v", b.ID, e, sel)
+	// Pick the outside walls by their measured position in the fixture. Persist
+	// the returned semantic selection, never the traversal index.
+	wall := func(bodyID, geometryKey string, x float64) modelcore.PersistentSelection {
+		t.Helper()
+		count := p6TopologyCount(t, part.Artifacts[geometryKey].Topology, "faces")
+		for i := uint64(1); i <= count; i++ {
+			p, err := service.GetTopologyElementPropertiesAtVersion(t.Context(), part.Document.ID, baseline.Document.VersionID, geometryKey, "FACE", i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if math.Abs(queriedTopologyCenter(t, p)[0]-x) < 1e-7 && p.PersistentSelection != nil && p.PersistentSelection.SourceBodyID == bodyID {
+				return *p.PersistentSelection
+			}
 		}
-		selections[b.ID] = sel
+		t.Fatalf("missing stock wall at x=%v", x)
+		return modelcore.PersistentSelection{}
 	}
+	baselineFirstKey := part.Part.Bodies[0].GeometryKey
+	selections := map[string]modelcore.PersistentSelection{first: wall(first, baselineFirstKey, 0), second: wall(second, secondKey, 30)}
+	splitWall := wall(first, baselineFirstKey, 10)
 	if _, e := service.BindPersistentSelection(t.Context(), part.Document.ID, workspace.BindPersistentSelectionRequest{BodyID: first, SourceVersionID: part.Document.VersionID, GeometryKey: secondKey, Kind: "FACE", LocalID: 1}); e == nil {
 		t.Fatal("cross Body locator accepted")
 	}
@@ -141,6 +154,25 @@ func TestMultiBodyIndependentGeometryAndHistory(t *testing.T) {
 		t.Fatal("preview commit changed sibling Body")
 	}
 	beforeDelete := part
+	resolve := func(sel modelcore.PersistentSelection, v workspace.DocumentView) modelcore.SelectionResolution {
+		t.Helper()
+		r, err := service.ResolvePersistentSelection(t.Context(), part.Document.ID, workspace.ResolvePersistentSelectionRequest{Selection: sel, SourceVersionID: baseline.Document.VersionID, TargetVersionID: v.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	originalFaces := map[string]modelcore.SelectionResolution{}
+	for id, sel := range selections {
+		r := resolve(sel, beforeDelete)
+		if r.Status != modelcore.SelectionResolved || len(r.Candidates) != 1 {
+			t.Fatal("stock wall not unique before delete", id, r.Status)
+		}
+		originalFaces[id] = r
+	}
+	if r := resolve(splitWall, beforeDelete); r.Status != modelcore.SelectionAmbiguous || len(r.Candidates) != 2 {
+		t.Fatal("split wall must require reselection", r.Status, len(r.Candidates))
+	}
 	apply(workspace.CommandRequest{Type: "DELETE_BODY", BodyID: first})
 	if len(part.Part.Bodies) != 1 {
 		t.Fatal("delete")
@@ -159,17 +191,13 @@ func TestMultiBodyIndependentGeometryAndHistory(t *testing.T) {
 		original := beforeDelete.Artifacts[prior.GeometryKey]
 		// GeometryKey also identifies the frozen computation prefix. Compare the
 		// actual BREP/Naming and the same source selection in both revisions.
-		if restored.GeometryID != original.GeometryID || restored.Representations["NAMING"].Digest != original.Representations["NAMING"].Digest {
+		if original.Representations["BREP"].Digest == "" || restored.Representations["BREP"].Digest != original.Representations["BREP"].Digest || restored.GeometryID != original.GeometryID || restored.Representations["NAMING"].Digest != original.Representations["NAMING"].Digest {
 			t.Fatal("undo changed Body contents", prior.ID)
 		}
-		get := func(v workspace.DocumentView) modelcore.SelectionResolution {
-			r, err := service.ResolvePersistentSelection(t.Context(), part.Document.ID, workspace.ResolvePersistentSelectionRequest{Selection: selections[prior.ID], SourceVersionID: baseline.Document.VersionID, TargetVersionID: v.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
-			if err != nil || r.Status != modelcore.SelectionResolved || len(r.Candidates) != 1 {
-				t.Fatal("original Body face unavailable", err, r.Status)
-			}
-			return r
+		old, now := originalFaces[prior.ID], resolve(selections[prior.ID], part)
+		if now.Status != modelcore.SelectionResolved || len(now.Candidates) != 1 {
+			t.Fatal("restored wall is not unique", prior.ID, now.Status)
 		}
-		old, now := get(beforeDelete), get(part)
 		if old.Candidates[0].Evidence.EvidenceDigest != now.Candidates[0].Evidence.EvidenceDigest || !reflect.DeepEqual(old.Candidates[0].SemanticRef, now.Candidates[0].SemanticRef) {
 			t.Fatal("undo changed face identity", prior.ID)
 		}

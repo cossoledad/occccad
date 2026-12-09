@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -254,5 +255,72 @@ func TestNistSTEPImportCorpus(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAP242ImportedBoundaryFillThroughRouter(t *testing.T) {
+	f := newExchangeFixture(t)
+	file, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "test.data", "issue-4-fill.step"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := f.importFile(t, "issue-4-fill.step", file)
+	if err != nil || job.DocumentID == nil {
+		t.Fatal("STEP import", err)
+	}
+	view, err := f.h.workspace.GetDocument(t.Context(), *job.DocumentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := []workspace.GeometricInput{}
+	for _, feat := range view.Part.Features {
+		if feat.Result != nil && feat.Result.Domain == "WIRE_SET" {
+			inputs = append(inputs, workspace.GeometricInput{Kind: "RESULT", FeatureID: feat.ID, ResultID: "result"})
+		}
+	}
+	if len(inputs) != 4 || len(view.Part.GeometricalSets) != 1 {
+		t.Fatalf("boundary inputs=%d geometry sets=%d", len(inputs), len(view.Part.GeometricalSets))
+	}
+	type identity struct{ feature, seed, set, brep, naming string }
+	snapshot := func(v workspace.DocumentView) []identity {
+		t.Helper()
+		var got []identity
+		for _, f := range v.Part.Features {
+			if f.Result == nil || f.Result.Domain != "WIRE_SET" {
+				t.Fatal("missing imported member", f.ID)
+			}
+			a := v.Artifacts[f.Result.GeometryKey]
+			got = append(got, identity{f.ID, f.ImportDefinitionID, f.GeometricalSetID, a.Representations["BREP"].Digest, a.Representations["NAMING"].Digest})
+		}
+		return got
+	}
+	before := snapshot(view)
+	applyHistory := func(kind string) {
+		view, err = f.h.workspace.ApplyCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: kind})
+		if err != nil {
+			t.Fatal(kind, err)
+		}
+	}
+	applyHistory("UNDO")
+	if len(view.Part.Features) != 0 {
+		t.Fatal("partial import after undo")
+	}
+	applyHistory("REDO")
+	if !slices.Equal(before, snapshot(view)) {
+		t.Fatal("import identities or artifacts changed after redo")
+	}
+	req := workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "SURFACE_FILL", Inputs: inputs}}}
+	preview, err := f.h.workspace.PreviewCommand(t.Context(), view.Document.ID, req)
+	if err != nil {
+		t.Fatal("fill preview", err)
+	}
+	req.PreviewID = preview.PreviewID
+	view, err = f.h.workspace.ApplyCommand(t.Context(), view.Document.ID, req)
+	if err != nil {
+		t.Fatal("fill commit", err)
+	}
+	result := view.Part.Features[len(view.Part.Features)-1].Result
+	if result == nil || result.Domain != "SHEET_SET" || view.Artifacts[result.GeometryKey].Representations["BREP"].Digest == "" {
+		t.Fatal("missing committed sheet BREP", result)
 	}
 }

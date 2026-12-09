@@ -20,6 +20,7 @@
 #include <occccad/geometry/sketch/external_geometry_projector.h>
 #include <occccad/geometry/sketch/sketch_solver.h>
 #include <occccad/worker/v1/geometry_worker.grpc.pb.h>
+#include <cstdio>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
@@ -66,8 +67,6 @@ std::uintmax_t maximum_exchange_bytes() {
 }
 // Same bounded transport budget as services/internal/geometryrpc/limits.go.
 constexpr int kGeometryRpcMaxMessageBytes = 128 * 1024 * 1024;
-constexpr std::size_t kLogFileBytes = 10ULL * 1024ULL * 1024ULL;
-constexpr std::size_t kLogFileCount = 5U;
 
 spdlog::level::level_enum configured_log_level() {
     const char* configured = std::getenv("OCCCCAD_LOG_LEVEL");
@@ -89,25 +88,37 @@ std::filesystem::path configure_logging(const std::string& address) {
     const char* configured_directory = std::getenv("OCCCCAD_LOG_DIR");
     const auto directory = std::filesystem::absolute(
         configured_directory != nullptr ? configured_directory : "./logs");
-    std::filesystem::create_directories(directory);
+
     std::string worker_name = address;
     for (char& character : worker_name) {
         if (!std::isalnum(static_cast<unsigned char>(character)))
             character = '-';
     }
     const auto log_file = directory / ("occccad-geometry-" + worker_name + ".log");
-    auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-    auto rotating_file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-        log_file.string(), kLogFileBytes, kLogFileCount);
-    std::vector<spdlog::sink_ptr> sinks{console, rotating_file};
-    auto logger =
-        std::make_shared<spdlog::logger>("occccad-geometry-worker", sinks.begin(), sinks.end());
+    const char* configured = std::getenv("OCCCCAD_LOG_OUTPUT");
+    const std::string mode = configured && *configured ? configured : "console";
+    spdlog::sink_ptr sink;
+    if (mode == "file") {
+        std::filesystem::create_directories(directory);
+        sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+            log_file.string(), 10ULL * 1024 * 1024, 5);
+        // OCCT and other native libraries can also write directly to stdio.
+        const auto native = directory / ("occccad-geometry-" + worker_name + "-native.log");
+        if (!std::freopen(native.c_str(), "a", stdout) || !std::freopen(native.c_str(), "a", stderr))
+            throw std::runtime_error("cannot open Worker native log file");
+    } else if (mode == "console") {
+        sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+    } else {
+        throw std::invalid_argument("unknown OCCCCAD_LOG_OUTPUT");
+    }
+    auto logger = std::make_shared<spdlog::logger>("occccad-geometry-worker", sink);
     logger->set_level(configured_log_level());
     logger->set_pattern("%Y-%m-%dT%H:%M:%S.%e%z level=%l service=geometry-worker %v");
-    logger->flush_on(spdlog::level::warn);
+    // Managed Workers may exit before the periodic flush on SIGTERM.
+    logger->flush_on(mode == "file" ? spdlog::level::info : spdlog::level::warn);
     spdlog::set_default_logger(logger);
     spdlog::flush_every(std::chrono::seconds(3));
-    return log_file;
+    return mode == "file" ? log_file : std::filesystem::path{"console"};
 }
 
 std::filesystem::path artifact_root() {
@@ -1583,6 +1594,7 @@ public:
         result.feature_id = input.feature_id();
         result.result_id = input.result_id();
         result.operation = input.operation();
+        result.automatic_tolerance = input.automatic_tolerance();
         result.construction_tolerance =
             input.construction_tolerance() > 0 ? input.construction_tolerance() : 1e-7;
         for(const auto& v:input.inputs())result.inputs.push_back(read_geometry_input(v,read,&sources));
@@ -2270,6 +2282,60 @@ public:
                         warning("EXCHANGE_EMPTY_PART", "No supported geometry; an empty Part will be created", def.id);
                         continue;
                     }
+                    if (format == "STEP") {
+                        const auto elements = preparation.importElements(def);
+                        if (!elements.empty()) {
+                            item->clear_appearance();
+                            for (const auto& element : elements) {
+                                if (context->IsCancelled())
+                                    return {grpc::StatusCode::CANCELLED,
+                                            "exchange preparation cancelled"};
+                                occccad::kernel::GeometryId repaired;
+                                try {
+                                    repaired =
+                                        preparation.repairImportedGeometry(element.geometry_id);
+                                } catch (const std::invalid_argument& error) {
+                                    if (std::string(error.what()).find("IMPORT_") != 0)
+                                        throw;
+                                    warning("EXCHANGE_UNSUPPORTED_GEOMETRY",
+                                            element.name + ": " + error.what(), def.id);
+                                    continue;
+                                }
+                                auto* output_element = item->add_prepared_elements();
+                                output_element->set_name(element.name);
+                                output_element->set_visible(element.visible);
+                                auto* style = output_element->mutable_appearance();
+                                style->set_color(element.appearance.color);
+                                if (element.appearance.opacity)
+                                    style->set_opacity(*element.appearance.opacity);
+                                if (repaired == element.geometry_id) {
+                                    for (const auto& color : element.appearance.faces) {
+                                        auto* face = style->add_faces();
+                                        face->set_local_id(color.local_id);
+                                        face->set_color(color.color);
+                                        if (color.opacity)
+                                            face->set_opacity(*color.opacity);
+                                    }
+                                } else if (!element.appearance.faces.empty()) {
+                                    warning("EXCHANGE_FACE_APPEARANCE_SKIPPED_AFTER_REPAIR",
+                                            "Face appearance was skipped after topology repair",
+                                            def.id, element.appearance.faces.size());
+                                }
+                                write_artifact(request->component_output_prefix() + "/" +
+                                                   std::to_string(++ordinal) + ".brep",
+                                               preparation.serializeBrepr(repaired),
+                                               "application/vnd.opencascade.brep",
+                                               output_element->mutable_brep());
+                            }
+                            if (item->prepared_elements_size() == 0) {
+                                item->set_empty(true);
+                                warning("EXCHANGE_EMPTY_PART",
+                                        "No supported geometry; an empty Part will be created",
+                                        def.id);
+                            }
+                            continue;
+                        }
+                    }
                     const auto summary = preparation.getTopologySummary(def.geometry_id);
                     if (summary.face_count + summary.edge_count + summary.vertex_count == 0) {
                         item->set_empty(true);
@@ -2901,7 +2967,7 @@ int main() {
             spdlog::critical("geometry worker failed to listen address={}", address);
             return EXIT_FAILURE;
         }
-        spdlog::info("geometry worker ready address={} occt_version={} recipe_revision=" OCCCCAD_OCCT_RECIPE_REVISION " log_file={}", address,
+        spdlog::info("geometry worker ready address={} occt_version={} recipe_revision=" OCCCCAD_OCCT_RECIPE_REVISION " log_destination={}", address,
                      OCC_VERSION_COMPLETE, log_file.string());
         server->Wait();
         spdlog::info("geometry worker stopped address={}", address);

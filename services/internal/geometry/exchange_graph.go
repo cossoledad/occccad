@@ -44,6 +44,19 @@ func ValidateExchangeGraph(graph *ExchangeGraph) error {
 				return err
 			}
 		}
+		if len(def.PreparedElements) > 0 {
+			if def.Empty || def.Kind != "PART" || def.Brep != nil || len(def.Bodies)+len(def.Geometries) > 0 || len(def.PreparedElements) > 16384 {
+				return fmt.Errorf("invalid prepared exchange definition")
+			}
+			for _, item := range def.PreparedElements {
+				if item == nil || item.Result != nil || item.GetBrep().GetObjectKey() == "" || item.GetBrep().GetSha256() == "" || item.GetBrep().GetSizeBytes() == 0 {
+					return fmt.Errorf("invalid prepared exchange element")
+				}
+				if err := validateExchangeAppearance(item.Appearance); err != nil {
+					return err
+				}
+			}
+		}
 		seenResults := map[string]bool{}
 		for _, result := range def.Geometries {
 			if result == nil || result.Brep == nil || result.Result == nil || result.Result.FeatureId == "" || result.Result.ResultId == "" || def.Kind != "PART" {

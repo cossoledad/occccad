@@ -22,7 +22,7 @@ try {
  const {InputResult}=await server.ssrLoadModule('/src/cad/input/input-types.ts');
  const surface=new Surface(),camera=new THREE.OrthographicCamera(-50,50,50,-50,.1,1000);camera.position.set(0,0,100);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
  // Renderer alone is replaced: production viewport, handle hit tests, drag math and input transitions run unchanged.
- const engine=Object.create(CadViewportEngine.prototype);Object.assign(engine,{camera,scene:new THREE.Scene(),shaders:new CadShaderLibrary(),sketchPlane:'XY',renderer:{domElement:surface,getPixelRatio:()=>1},invalidate:()=>{}});
+ const engine=Object.create(CadViewportEngine.prototype);Object.assign(engine,{sceneSettings:(await server.ssrLoadModule('/src/cad/rendering/scene-settings.ts')).DEFAULT_SCENE_SETTINGS,camera,scene:new THREE.Scene(),shaders:new CadShaderLibrary(),sketchPlane:'XY',renderer:{domElement:surface,getPixelRatio:()=>1},invalidate:()=>{}});
  const actual=engine.toolViewportPort(),scope={documentId:'part',sketchId:'sketch',versionId:'v1',instancePath:[]};
  const line={id:'line',kind:'LINE',start:{x:0,y:0},end:{x:10,y:0}},selected=[{kind:'visual',id:'visual:line',visualType:'CURVE',featureId:'sketch',entityId:'line',ownerDocumentId:'part'}];
  const states=[],requests=[],ghosts=[],previews=[];let delayPreview=false,previewResolve;let resolve,reject,picks=0;
@@ -38,7 +38,8 @@ try {
  const screen=p=>{const n=p.clone().project(camera);return [(n.x+1)*400,(1-n.y)*300];};
  const handlePoint=predicate=>{const m=engine.sketchManipulator;m.updateScale(camera,{cssWidth:800,cssHeight:600,devicePixelRatio:1});m.root.updateMatrixWorld(true);const h=m.handles.find(predicate);return screen(h.pick.getWorldPosition(new THREE.Vector3()));};
  const settle=()=>new Promise(r=>setImmediate(r));
- manager.activate('sketch.edit.move');assert.equal(states.at(-1).phase,'definition');assert.equal(states.at(-1).fields.length,0);
+ selected.push({...selected[0],id:'alias-for-the-same-line'});
+ manager.activate('sketch.edit.move');assert.equal(states.at(-1).phase,'definition');assert.equal(states.at(-1).fields.length,0);assert.deepEqual(states.at(-1).selectedIds,['line']);assert.equal(states.at(-1).error,undefined);
  let [x,y]=handlePoint(h=>h.plane?.join('')==='XY');pointer('pointerdown',x,y,1);assert(surface.captures.has(1),'actual handle raycast captures the gesture');
  const dragStateCount=states.length;pointer('pointermove',x+80,y-30,1);pointer('pointermove',x-16,y+12,1);pointer('pointermove',x+24,y-12,1);
  assert.equal(states.length,dragStateCount,'pointer trajectory only updates viewport feedback, not React command state');await settle();assert.equal(requests.length,0);assert(Math.abs(ghosts.at(-1)[0].start.x-3)<1e-9);assert(Math.abs(ghosts.at(-1)[0].start.y-2)<1e-9);assert.deepEqual(line.start,{x:0,y:0});

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <set>
 #include <sstream>
 
@@ -170,6 +171,29 @@ TEST(SurfaceFeature, G0FillConnectsUnorderedAndReversedEdgesWithHistory) {
     s.inputs.push_back(source_input(k, k.evaluateGeometryFeature(rectangle("second", 20))));
     EXPECT_THROW(k.evaluateGeometryFeature(s), std::invalid_argument);
 }
+TEST(SurfaceFeature, FillsImportedAP242BoundaryFromIssue4) {
+    OcctKernel kernel;
+    const auto path = std::filesystem::path(OCCCCAD_MODEL_FIXTURE_DIR) / "issue-4-fill.step";
+    const auto geometry = kernel.loadStep(path.string());
+    const auto topology = kernel.getTopologySummary(geometry);
+    ASSERT_EQ(topology.edge_count, 4U);
+    ASSERT_EQ(topology.face_count, 0U);
+    GeometryFeatureInput boundary;
+    auto source = std::make_shared<BodyToolInput>();
+    source->feature_id = "import";
+    source->result_id = "wire";
+    source->geometry_id = geometry;
+    source->brep = kernel.serializeBrepr(geometry);
+    for (uint32_t i = 1; i <= topology.edge_count; ++i)
+        source->topology.push_back({"import", "edge/" + std::to_string(i), {}, TopologyType::EDGE, i});
+    for (uint32_t i = 1; i <= topology.vertex_count; ++i)
+        source->topology.push_back({"import", "vertex/" + std::to_string(i), {}, TopologyType::VERTEX, i});
+    boundary.source = source;
+    const auto result = kernel.evaluateGeometryFeature(surface_spec("fill", "SURFACE_FILL", {boundary}));
+    EXPECT_EQ(kernel.getTopologySummary(result.geometry_id).face_count, 1U);
+    EXPECT_GT(surface_area(kernel, result.geometry_id), 0);
+    names(result);
+}
 TEST(SurfaceFeature, FillsNonplanarSegmentedStripWithinRequestedDeviation) {
     OcctKernel k;
     const auto line = [&](const char* id, Vec3 a, Vec3 b) {
@@ -200,6 +224,51 @@ TEST(SurfaceFeature, FillsNonplanarSegmentedStripWithinRequestedDeviation) {
         input.reversed = true;
     OcctKernel cold;
     EXPECT_EQ(names(cold.evaluateGeometryFeature(s)), topology);
+}
+
+TEST(SurfaceFeature, AutomaticAccuracyMeasuredCandidate) {
+    OcctKernel k;
+    auto edge = [&](const char* id, Vec3 a, Vec3 b) {
+        return source_input(k, k.evaluateGeometryFeature(source_line(id, a, b)));
+    };
+    auto bend = [&](const char* id, Vec3 a, Vec3 b, Vec3 c) {
+        GeometryFeatureSpec s;
+        s.feature_id = id;
+        s.operation = "SPLINE";
+        s.curve.degree = 2;
+        s.curve.knots = {0, 1};
+        s.curve.multiplicities = {3, 3};
+        s.curve.points = {{"a", a, {}}, {"b", b, {}}, {"c", c, {}}};
+        return source_input(k, k.evaluateGeometryFeature(s));
+    };
+    const auto loop = [&](double z) {
+        return surface_spec(
+            "fill", "SURFACE_FILL",
+            {edge("lower", {0, 0, 0}, {8, 0, 0}), edge("upper", {0, .6, 0}, {8, .6, 0}),
+             edge("end", {0, .6, 0}, {-.2, -.03, z}),
+             bend("bend", {0, 0, 0}, {-.1, 0, z * .75}, {-.2, -.03, z}),
+             bend("bow", {8, 0, 0}, {8, .3, z}, {8, .6, 0})});
+    };
+    auto s = loop(.0001);
+    s.surface.tolerance = 1e-5;
+    EXPECT_THROW(k.evaluateGeometryFeature(s), std::invalid_argument);
+    s.automatic_tolerance = true;
+    auto fitted = k.evaluateGeometryFeature(s);
+    EXPECT_EQ(k.getTopologySummary(fitted.geometry_id).face_count, 1U);
+    EXPECT_NEAR(surface_area(k, fitted.geometry_id), 4.85975, .002);
+    const auto first_names = names(fitted);
+    OcctKernel cold;
+    EXPECT_EQ(names(cold.evaluateGeometryFeature(s)), first_names);
+
+    s = loop(.0004);
+    s.automatic_tolerance = true;
+    try {
+        k.evaluateGeometryFeature(s);
+        FAIL() << "unverified accuracy passed";
+    } catch (const std::invalid_argument& error) {
+        EXPECT_NE(std::string(error.what()).find("SURFACE_FILL_INPUT_ACCURACY_LIMIT"),
+                  std::string::npos);
+    }
 }
 
 TEST(SurfaceFeature, TrimUsesRetainedDesignPointAndRejectsBoundaryAmbiguity) {

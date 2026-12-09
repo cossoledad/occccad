@@ -6,7 +6,7 @@
 
 ## 导入合同
 
-HTTP 完整保存输入 Artifact 后入队 EXCHANGE_IMPORT。`InspectExchange` 用 STEPCAF/XDE 一次解析源图，每个唯一 Part 输出本地坐标的规范 BREP；Jobs 有界并行求值并创建 Part，再按依赖顺序用正式实例命令创建 Product。Definition-local BREP 不混入 occurrence placement。纯实体进入 IMPORT_BODY；点、线、面和混合几何进入独立 GEOMETRY/IMPORTED 结果，不制造材料 Body。
+HTTP 完整保存输入 Artifact 后入队 EXCHANGE_IMPORT。`InspectExchange` 用 STEPCAF/XDE 一次解析源图，每个唯一 Part 输出本地坐标的规范 BREP 快照；Jobs 有界并行求值并创建 Part，再按依赖顺序用正式实例命令创建 Product。Definition-local BREP 不混入 occurrence placement。STEP 复合形状中的材料进入 IMPORT_BODY；独立点、曲线和曲面各自进入同一几何图形集的 GEOMETRY/IMPORTED 结果。一个 Part 的成员在同一导入修订注册，每个成员单独分配持久拓扑身份。原生 BREP 保留源复合形状。
 
 同一源 Definition 的多个 occurrence 引用同一文档。相同 BREP 的不同源 Definition 仍是不同文档与独立 Naming 根。临时 XDE label 只在该文件的准备图中标识 Definition；持久引用使用分配的 stable ID、PINNED Revision、InstancePath 和冻结 import identity。多 Solid 的一个源 Definition 保持一个 Part，不按 Solid 数虚构装配。名称、平移、单位四元数、嵌套层级、整体/分面 RGB 和透明度进入已有领域模型。同级源名冲突时分配确定性后缀并保留 importedName；用户未重命名时导出恢复源名。
 

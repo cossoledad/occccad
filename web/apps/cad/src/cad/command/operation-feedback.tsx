@@ -3,22 +3,36 @@ import {App,Button} from "antd";
 import {recordDeveloperEvidence} from "./developer-evidence";
 import {useCallback,useEffect,useRef} from "react";
 
-import {normalizeOperationFailure} from "./operation-failure";
+import {CommandInputError,normalizeOperationFailure,PreviewFailure,type OperationFailure} from "./operation-failure";
 export {normalizeOperationFailure,engineeringProblem} from "./operation-failure";
 export type {OperationFailure} from "./operation-failure";
 export type OperationRecovery={retry?:()=>void;retryLabel?:string;cancel?:()=>void};
+// Some local tools have no transport request ID. Distinct rejected operations
+// can still have identical diagnostics. Inline input validation is render-derived.
+const failureIds = new WeakMap<object,number>();
+let failureSequence = 0;
+function failureIdentity(error: unknown, failure: OperationFailure): string {
+  if (error instanceof PreviewFailure) return "preview/"+error.candidateId;
+  if (failure.requestId) return "request/"+failure.requestId;
+  if (error && typeof error==="object" && !(error instanceof CommandInputError)) {
+    let id=failureIds.get(error);
+    if (id===undefined) {id=++failureSequence;failureIds.set(error,id);}
+    return "failure/"+id;
+  }
+  return JSON.stringify([failure.code,failure.details]);
+}
 export class OperationFailureGate {
   private seen=new Map<string,number>();private objects=new WeakSet<object>();
   accept(error:unknown,scope:string,now=Date.now()):boolean {
     if(error&&typeof error==="object"){if(this.objects.has(error))return false;this.objects.add(error);}
-    const failure=normalizeOperationFailure(error),key=`${scope}:${failure.requestId??failure.code+failure.details}`;
+    const failure=normalizeOperationFailure(error),key=`${scope}:${failureIdentity(error,failure)}`;
     if(now-(this.seen.get(key)??-Infinity)<5000)return false;
     this.seen.set(key,now);if(this.seen.size>128)this.seen.delete(this.seen.keys().next().value!);return true;
   }
   retry(error:unknown,scope:string):void{
     if(error&&typeof error==='object')this.objects.delete(error);
     const failure=normalizeOperationFailure(error);
-    this.seen.delete(`${scope}:${failure.requestId??failure.code+failure.details}`);
+    this.seen.delete(`${scope}:${failureIdentity(error,failure)}`);
   }
 }
 const gate=new OperationFailureGate();
@@ -49,7 +63,7 @@ export function useOperationFailureNotification(error:unknown,scope:string,actio
   const recovery=useRef(actions);recovery.current=actions;
   useEffect(()=>{
     if(!error){dismiss.current?.();dismiss.current=undefined;last.current=undefined;return;}
-    const failure=normalizeOperationFailure(error),key=JSON.stringify([scope,failure.code,failure.details,failure.requestId]);
+    const failure=normalizeOperationFailure(error),key=JSON.stringify([scope,failureIdentity(error,failure)]);
     if(last.current===key)return;
     last.current=key;dismiss.current?.();dismiss.current=feedback(error,scope,recovery.current?{retry:recovery.current.retry?()=>recovery.current?.retry?.():undefined,retryLabel:recovery.current.retryLabel,cancel:recovery.current.cancel?()=>recovery.current?.cancel?.():undefined}:undefined);
   },[error,scope,feedback]);

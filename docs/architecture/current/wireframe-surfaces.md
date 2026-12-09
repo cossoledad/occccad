@@ -7,7 +7,7 @@
 ## 所有权、输入与结果
 
 - `GEOMETRY` Feature 和“线框与曲面”标签新建的 Sketch 归 `geometricalSetId`；实体特征归 `bodyId`，两者互斥。普通几何图形集只组织和控制显隐，全 Part DAG 决定依赖，集合顺序不构成材料前驱。首次创建可原子建立默认集合；既有草图不隐式搬移。
-- `features[].result = {id, domain, geometryKey}` 是派生引用，正式输出角色为 `result`；`POINT_SET / WIRE_SET / SHEET_SET` 独立于 Body；导入混合内容保留为 `MIXED_SET`。`THICKEN / CLOSE_SURFACE` 是原 Body 管线中的实体生成器，仍接纳非空有效 Solid 集，支持新 Body、添加、切除及交集的领域操作。
+- `features[].result = {id, domain, geometryKey}` 是派生引用，正式输出角色为 `result`；`POINT_SET / WIRE_SET / SHEET_SET` 独立于 Body；混合 BREP 可保留为 `MIXED_SET`。`THICKEN / CLOSE_SURFACE` 是原 Body 管线中的实体生成器，仍接纳非空有效 Solid 集，支持新 Body、添加、切除及交集的领域操作。
 - 输入分别为固定 Sketch entity ID 集、整个动态 `FeatureId + ResultId` 结果、固定拓扑 `PersistentSelection` 或显式 DatumPlane。`sourceBodyId` 与 `sourceResult` 恰有一个，拓扑绑定记录来源 Revision/Feature 和证据；不能保存 localId、数组位置、显示名或屏幕坐标作为身份。
 - 构造点可引用参考点、草图的稳定点/端点/圆心或正式点结果/顶点；方向可引用参考轴、坐标系轴、草图直线、精确直线边或平面法向。旋转轴另带来源原点，镜像及圆/圆弧支撑引用平面。所有引用进入原 DAG、删除影响及上游顺序检查。
 - 控制点拥有稳定 ID；插点不挪用其他点的权重槽，替换来源保留本地点 ID。UI 只编辑半径、长度、角度、弧长比例及权重等量值/表达式，不创建独立坐标或向量参数。领域 API 仍可显式定义坐标曲线和数值框架；引用方式不为已关联方向额外建立 XYZ 槽。二维 PlaneGCS 不承担三维约束求解。
@@ -90,9 +90,11 @@ Worker 只接收冻结精确 BREP/Naming、规范曲线或显式平面；来源�
 
 ## 工程容差、旋转与裁剪
 
-新建样条、拉伸曲面及带 `surface` 定义的工程操作默认采用自动容差。CATIA V5《Creating Fill Surfaces》（`sdgug_C2/sdgugbt0206.htm` 的 Deviation）给出的 Automatic 偏差为建模分辨率的 100 倍。项目将此规则用于上述操作，当前线性建模分辨率为 1e-7 mm，自动值为 **0.00001 mm**。填充的该值约束面与边界的拟合偏差，G0 边界连接仍使用原始 B-Rep 顶点容差。其他操作按各自的接纳合同消费工程容差。
+样条、螺旋、圆柱包覆、拉伸曲面及带 `surface` 定义的操作支持自动容差。Worker 从输入边的最小包围盒对角线、样条相邻定义点间距取局部尺度 L，并读取源边与顶点的建模容差。自动拟合目标取 L × 1e-5 与输入容差中的较大值，限制在内核分辨率 1e-7 mm 和工程上界之间。上界为 L × 1e-3，最小 1e-7 mm、最大 0.01 mm。填充优先求更紧的拟合，经逐边检验、BREP 有效性检查后可接纳上界内实测偏差较小的候选。扫掠检查实际曲面偏差。精确构造、端点连接的唯一性和拓扑命名仍有各自的判定条件。
 
-创建和编辑命令将模式与有效毫米值一同保存。预览、提交和重建向 Worker 传递有效值。自动模式没有可写容差参数槽，手动模式使用 `geometry:tolerance` 并支持表达式，范围为 1e-7 至 0.01 mm。已有显式数值按手动处理。网格细分、命名和退化判断使用各自的精度策略。
+对于两条多项式边界曲线和两个直线端边围成的带状面，精确直纹候选按控制网判断动线是否会交叉。控制多边形转折过大时，内核通过有限次插结收紧导数的凸包，再检查同一曲面。候选仍须通过 BREP 检查和逐边 G0 偏差校验。AP242 回归样件包含两条不同结点分布的三次样条。
+
+定义保存模式，预览、提交和重建向 Worker 传递同一模式及冻结输入。自动模式没有可写容差参数槽，手动模式使用 `geometry:tolerance` 并支持表达式，范围为 1e-7 至 0.01 mm。已有显式数值按手动处理。网格细分、命名和退化判断使用各自的精度策略。
 
 `SURFACE_REVOLVE` 以曲线/线框和关联直线/轴生成旋转面，角度为非零且绝对值不超过 360°，正负决定方向；轴的原点和方向由上游重新解析。完整/部分旋转都走真实构造历史、有效形状及 Naming 门禁，不形成材料 Body。
 
@@ -104,7 +106,7 @@ STEP/BREP 导出冻结同一 Revision 的有效 Body 与可见独立 FeatureResu
 
 导入在精确规范快照上分配首次注册的稳定 Face/Edge/Vertex 身份，绑定 BREP SHA、OCCT 版本和命名策略；重新导入是新身份根。纯 Solid 继续进入 `IMPORT_BODY`。开放或混合内容进入几何图形集中的只读 `GEOMETRY / IMPORTED` 定义，其命名种子以 `resultId` 为所有者，不能通过普通创建/编辑命令伪造。后续可通过正式拓扑选择消费；原导入根不可修改，仍可隐藏或删除。
 
-混合输入完整保存在一个 `MIXED_SET` 中，当前不自动分拆为可编辑材料 Body；需要材料历史时使用独立实体来源，或提取面并缝合/封闭。开放输入不隐式修补、缝合或封闭；不能进入有效 BREP/Naming 的可读取 Definition 创建空 Part 并警告。Body 与独立结果均承接导入整体/分面 RGB 和透明度；参数历史不随 STEP/BREP 传递。`MIXED_SET` 的体积存储值同样不作为材料体积。
+STEP 中独立的点、曲线和曲面按成员进入同一几何图形集，各有冻结的 BREP 和 Naming，并在同一 Revision 注册。显式 Wire、Shell 保留连接结构。混合 STEP 的材料归原 Part 的 Body；原生 BREP 文件仍可保存聚合的 `MIXED_SET`。开放输入不隐式修补、缝合或封闭；不能进入有效 BREP/Naming 的可读取 Definition 创建空 Part 并警告。Body 与独立结果均承接导入整体/分面 RGB 和透明度；参数历史不随 STEP/BREP 传递。`MIXED_SET` 的体积存储值同样不作为材料体积。
 
 ## 验证入口与未交付边界
 

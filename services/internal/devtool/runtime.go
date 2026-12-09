@@ -136,7 +136,9 @@ func (a *App) Dev(o Options) error {
 	env := append(os.Environ(), "OCCCCAD_RUNTIME_ID="+id, "OCCCCAD_DEV_PROFILE="+o.Profile, "OCCCCAD_DEV_WEB="+fmt.Sprint(!o.NoWeb), "OCCCCAD_SERVER_BIN="+filepath.Join(dir, "occccad-server"), "OCCCCAD_JOBS_BIN="+filepath.Join(dir, "occccad-jobs"), "OCCCCAD_GEOMETRY_WORKER_BIN="+filepath.Join(dir, "occccad_geometry_worker"))
 	// Only the long-running Control phase treats requested SIGINT/SIGTERM as a
 	// normal stop. Cancellation during dependency preparation/build is a failure.
-	e = a.rawEnv(a.services(), env, filepath.Join(dir, "occccad-control"))
+	binary := filepath.Join(dir, "occccad-control")
+	a.recordNative(a.services(), []string{binary})
+	e = a.execute(a.services(), env, a.Out, a.Err, binary)
 	if a.Context.Err() != nil {
 		return nil
 	}

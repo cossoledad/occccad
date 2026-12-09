@@ -87,6 +87,7 @@ func TestFeatureInputRepairThroughRouter(t *testing.T) {
 			apply(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &modifier})
 			feature := view.Part.Features[len(view.Part.Features)-1]
 			downstream := pad(-2, -2, 4, 4, 25)
+			previousTip := activeBodyArtifact(t, view).GeometryKey
 			suppressed := true
 			apply(workspace.CommandRequest{Type: "SET_FEATURE_SUPPRESSION", TargetID: stem.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, view.StructureTree, stem.ID), Suppressed: &suppressed})
 			if neutralSource != nil {
@@ -135,17 +136,14 @@ func TestFeatureInputRepairThroughRouter(t *testing.T) {
 			if _, e = service.ApplyCommand(t.Context(), view.Document.ID, request); e == nil {
 				t.Fatal("unresolved required input committed a failed definition as a repair")
 			}
-			// Current fallback/downstream geometry is never legal replacement evidence.
-			fallbackKey := ""
+			// The visible material is the current valid prefix. The old complete
+			// tip and a foreign artifact are both inadmissible for replacement.
 			for _, body := range view.Part.Bodies {
-				if body.ID == base.BodyID && body.DisplayFallback != nil {
-					fallbackKey = body.DisplayFallback.GeometryKey
+				if body.ID == base.BodyID && (body.GeometryKey == "" || body.GeometryKey == previousTip || body.DisplayFallback != nil) {
+					t.Fatal("current material did not replace the stale display", body)
 				}
 			}
-			if fallbackKey == "" {
-				t.Fatal("failure did not retain display fallback")
-			}
-			for _, key := range []string{"foreign", fallbackKey} {
+			for _, key := range []string{"foreign", previousTip} {
 				if _, e = service.GetFeatureInput(t.Context(), view.Document.ID, workspace.FeatureInputRequest{VersionID: failedHead, FeatureID: feature.ID, GeometryKey: key, Kind: kind, LocalID: 1}); e == nil {
 					t.Fatal("accepted geometry outside the legal prefix")
 				}

@@ -94,7 +94,7 @@ Rail make_rail(const Loop& edges, double tolerance) {
 // All longitudinal derivative controls must cross every ruling control with the
 // same sign in projection. Then even an integral of tangents between two stations
 // cannot be parallel to the ruling joining two points at the second station.
-bool regular_strip(const Handle(Geom_BSplineSurface) & s, const std::function<void()>& check) {
+bool regular_control_net(const Handle(Geom_BSplineSurface) & s, const std::function<void()>& check) {
     if (s.IsNull() || s->IsURational() || s->IsVRational() || s->NbVPoles() != 2 ||
         s->NbUPoles() > 256)
         return false;
@@ -117,6 +117,29 @@ bool regular_strip(const Handle(Geom_BSplineSurface) & s, const std::function<vo
         }
     }
     return true;
+}
+
+// Knot insertion leaves the surface unchanged and tightens the convex hulls
+// of its derivative controls. Bound both refinement work and certificate size.
+bool regular_strip(const Handle(Geom_BSplineSurface)& surface, const std::function<void()>& check) {
+    if (regular_control_net(surface, check))
+        return true;
+    if (surface.IsNull() || surface->IsURational() || surface->IsVRational() ||
+        surface->NbVPoles() != 2)
+        return false;
+    auto refined = Handle(Geom_BSplineSurface)::DownCast(surface->Copy());
+    for (int pass = 0; pass < 5; ++pass) {
+        const auto knots = refined->UKnots();
+        if (refined->NbUPoles() + knots.Length() - 1 > 256)
+            break;
+        for (int i = 1; i < knots.Length(); ++i) {
+            check();
+            refined->InsertUKnot((knots(i) + knots(i+1)) / 2, 1, Precision::PConfusion());
+        }
+        if (regular_control_net(refined, check))
+            return true;
+    }
+    return false;
 }
 
 // Imported and generated straight edges can be encoded as polynomial splines.

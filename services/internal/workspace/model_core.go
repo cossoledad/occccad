@@ -111,7 +111,7 @@ func mustWorkspaceRegistry() *modelcore.Registry {
 		commandHandler{typeCreateDatumPlane, "PART", applyCreateDatumPlane},
 		commandHandler{typeCreateDatumAxis, "PART", applyCreateDatumAxis},
 		commandHandler{typeEditDatum, "PART", applyEditDatum},
-		commandHandler{typeImportExchange, "PART", applyCreateFeature},
+		commandHandler{typeImportExchange, "PART", applyImportFeatures},
 		commandHandler{typeSetBodyColor, "PART", applyBodyColor},
 		commandHandler{typeSetProperties, "PART", applyPartProperties},
 		commandHandler{typeSetProductProperties, "PRODUCT", applyProductProperties},
@@ -1234,6 +1234,7 @@ func constraintReferencesCompatible(constraint SketchConstraint, entityKinds map
 }
 
 type createFeaturePayload struct {
+	ImportedElements     []Feature                        `json:"importedElements,omitempty"`
 	OwnerKind            string                           `json:"ownerKind,omitempty"`
 	AfterFeatureID       string                           `json:"afterFeatureId,omitempty"`
 	InsertionVersionID   string                           `json:"insertionVersionId,omitempty"`
@@ -2515,38 +2516,72 @@ func (service *Service) prepareDomainMutation(ctx context.Context, documentID st
 	}
 	if command == typeImportExchange || command == typeRepairImportNaming {
 		input := payload.(createFeaturePayload)
-		if command == typeImportExchange {
-			a, loadErr := service.loadArtifact(ctx, input.Feature.GeometryKey)
-			if loadErr != nil {
-				return prepared, loadErr
+		prepareImport := func(input createFeaturePayload, source *ImportSource) (createFeaturePayload, error) {
+			if command == typeImportExchange {
+				a, loadErr := service.loadArtifact(ctx, input.Feature.GeometryKey)
+				if loadErr != nil {
+					return input, loadErr
+				}
+				if a.GeometryDomain != "SOLID_SET" {
+					input.Feature.Type = "GEOMETRY"
+					input.Feature.BodyID = ""
+					input.Feature.Geometry = &GeometricFeatureDefinition{Kind: "IMPORTED"}
+				}
 			}
-			if a.GeometryDomain != "SOLID_SET" {
-				input.Feature.Type = "GEOMETRY"
-				input.Feature.BodyID = ""
-				input.Feature.Geometry = &GeometricFeatureDefinition{Kind: "IMPORTED"}
+			if input.Feature.BodyID == "" && input.Feature.Type != "GEOMETRY" {
+				var m PartModel
+				_ = json.Unmarshal(prepared.modelJSON, &m)
+				normalizePartModel(&m)
+				input.Feature.BodyID = m.ActiveBodyID
 			}
-		}
-		if input.Feature.BodyID == "" && input.Feature.Type != "GEOMETRY" {
-			var m PartModel
-			_ = json.Unmarshal(prepared.modelJSON, &m)
-			normalizePartModel(&m)
-			input.Feature.BodyID = m.ActiveBodyID
-		}
-		input.Feature.ImportDefinitionID, err = service.allocateImportDefinition(ctx, documentID, input.Feature, request.ImportSource)
-		if err != nil {
-			return prepared, err
-		}
-		if input.Feature.Type == "IMPORT_BODY" {
-			input.BodyAppearance, err = service.importedAppearance(ctx, input.Feature, request.ImportSource)
-			if request.ImportSource != nil {
-				input.BodyVisible = request.ImportSource.Visible
+			input.Feature.ImportDefinitionID, err = service.allocateImportDefinition(ctx, documentID, input.Feature, source)
+			if err != nil {
+				return input, err
 			}
-		} else if request.ImportSource != nil {
-			input.Feature.Visible = request.ImportSource.Visible
-			input.Feature.ImportedAppearance, err = service.importedAppearance(ctx, input.Feature, request.ImportSource)
+			if input.Feature.Type == "IMPORT_BODY" {
+				input.BodyAppearance, err = service.importedAppearance(ctx, input.Feature, source)
+				if source != nil {
+					input.BodyVisible = source.Visible
+				}
+			} else if source != nil {
+				input.Feature.Visible = source.Visible
+				input.Feature.ImportedAppearance, err = service.importedAppearance(ctx, input.Feature, source)
+			}
+			if err != nil {
+				return input, err
+			}
+			return input, nil
 		}
-		if err != nil {
-			return prepared, err
+		source := request.ImportSource
+		if source != nil && len(source.Elements) > 0 {
+			var rest []Feature
+			for i, element := range source.Elements {
+				member := input
+				member.Feature.Name = element.Name
+				member.Feature.GeometryKey = element.GeometryKey
+				if i > 0 {
+					member.Feature.ID = newID("import-feature")
+				}
+				member, err = prepareImport(member, element.Source)
+				if err != nil {
+					return prepared, err
+				}
+				if i == 0 {
+					payload = member
+				} else {
+					if member.Feature.Type != "GEOMETRY" {
+						return prepared, fmt.Errorf("%w: expected independent geometry element", ErrValidation)
+					}
+					rest = append(rest, member.Feature)
+				}
+			}
+			input = payload.(createFeaturePayload)
+			input.ImportedElements = rest
+		} else {
+			input, err = prepareImport(input, source)
+			if err != nil {
+				return prepared, err
+			}
 		}
 		payload = input
 	}

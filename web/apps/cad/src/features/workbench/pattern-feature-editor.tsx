@@ -218,7 +218,7 @@ export function PatternFeatureEditor({ view, feature, digest, insertion, unit, o
     }
   } catch(cause){parameterError=fieldErrorText(cause);}
   const preview=useFeaturePreview(view.document.id,view.document.versionId,input,draft.operation,(artifact,operation,outputs)=>onPreview(artifact,operation,internal?feature.profile:draft.type==="SKETCH_PATTERN"?feature.id:undefined,outputs));
-  const feedback=useFeatureDialogFeedback(error??preview.failure,"阵列",parameterError,preview.repairRequired,preview.failure?preview.retry:undefined);
+  const feedback=useFeatureDialogFeedback(error??preview.notificationFailure,"阵列",parameterError,preview.repairRequired,preview.notificationFailure?preview.retry:undefined);
   const apply=async()=>{if(!input||!preview.ready||busy){feedback.reportValidation();return;}setBusy(true);try{await onApply({...input,previewId:(await preview.ensure()).previewId});onClose();}catch(cause){setError(cause);setBusy(false);}};
   const removePattern=async(type:"DELETE_PATTERN"|"DETACH_PATTERN")=>{if(busy||!editingPattern)return;setBusy(true);try{await onApply({type:"EDIT_SKETCH",requestId:randomUUID(),sketchId:feature.profile,operations:[{type,patternId:editingPattern}]});onClose();}catch(cause){setError(cause);setBusy(false);}};
 

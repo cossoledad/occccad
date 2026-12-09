@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/occccad/occccad/internal/observability"
 	"log/slog"
 	"net"
 	"net/http"
@@ -72,6 +73,9 @@ func run() error {
 	servicesDirectory := filepath.Join(root, "services")
 	dataDirectory := resolveDataDirectory(servicesDirectory, value("OCCCCAD_DATA_DIR", "./data"))
 	logDirectory := resolveDataDirectory(servicesDirectory, value("OCCCCAD_LOG_DIR", "./logs"))
+	if err := observability.ConfigureLogging("occccad-control", logDirectory); err != nil {
+		return err
+	}
 	app := &application{
 		ctx: ctx, root: root, servicesDirectory: servicesDirectory, dataDirectory: dataDirectory, logDirectory: logDirectory,
 		serverBinary:     value("OCCCCAD_SERVER_BIN", filepath.Join(root, "build", "services", value("OCCCCAD_DEV_PROFILE", "release"), "occccad-server")),
@@ -211,7 +215,7 @@ func (app *application) startAPI() error {
 	if err := available(app.managedAPITarget); err != nil {
 		return err
 	}
-	api, err := control.StartManagedProcess(app.ctx, "api", app.serverBinary, app.servicesDirectory, nil,
+	api, err := control.StartManagedProcessPassthrough(app.ctx, "api", app.serverBinary, app.servicesDirectory, nil,
 		withEnvironment("OCCCCAD_SERVER_LISTEN", app.managedAPITarget,
 			"OCCCCAD_GEOMETRY_WORKER_ADDRESS", app.routerAddress,
 			"OCCCCAD_DATA_DIR", app.dataDirectory,
@@ -228,7 +232,7 @@ func (app *application) startAPI() error {
 }
 
 func (app *application) startJobs() error {
-	jobs, err := control.StartManagedProcess(app.ctx, "jobs", app.jobsBinary, app.servicesDirectory, nil,
+	jobs, err := control.StartManagedProcessPassthrough(app.ctx, "jobs", app.jobsBinary, app.servicesDirectory, nil,
 		withEnvironment("OCCCCAD_GEOMETRY_WORKER_ADDRESS", app.routerAddress,
 			"OCCCCAD_DATA_DIR", app.dataDirectory))
 	if err != nil {

@@ -161,6 +161,72 @@ void write_colors(const TopoDS_Shape& shape, const TDF_Label& label, const Excha
     }
 }
 }  // namespace
+std::vector<ExchangeBody> OcctKernel::importElements(const ExchangeDefinition& definition) {
+    const auto& root = analysis_shape(definition.geometry_id);
+    if (root.ShapeType() != TopAbs_COMPOUND)
+        return {};
+    std::vector<TopoDS_Shape> geometry, solids;
+    // A compound is a container. Descending through a face would also import
+    // its trimming edges and vertices as independent design geometry.
+    std::function<void(const TopoDS_Shape&, unsigned)> collect = [&](const TopoDS_Shape& shape,
+                                                                     unsigned depth) {
+        if (depth > 128 || geometry.size() + solids.size() > 16384)
+            throw std::invalid_argument("EXCHANGE_ELEMENT_BUDGET");
+        if (shape.ShapeType() == TopAbs_COMPOUND) {
+            for (TopoDS_Iterator it(shape); it.More(); it.Next())
+                collect(it.Value(), depth + 1);
+        } else if (shape.ShapeType() == TopAbs_SOLID || shape.ShapeType() == TopAbs_COMPSOLID)
+            solids.push_back(shape);
+        else
+            geometry.push_back(shape);
+    };
+    collect(root, 0);
+    if (geometry.empty() || (geometry.size() == 1 && solids.empty()))
+        return {};
+    if (!solids.empty()) {
+        BRep_Builder builder;
+        TopoDS_Compound material;
+        builder.MakeCompound(material);
+        for (const auto& solid : solids)
+            builder.Add(material, solid);
+        geometry.insert(geometry.begin(), material);
+    }
+    TopTools_IndexedMapOfShape all_faces;
+    TopExp::MapShapes(root, TopAbs_FACE, all_faces);
+    std::map<uint64_t, ExchangeFaceColor> colors;
+    for (const auto& item : definition.appearance.faces)
+        colors.emplace(item.local_id, item);
+    std::vector<ExchangeBody> result;
+    unsigned curve = 0, sheet = 0, point = 0;
+    for (const auto& shape : geometry) {
+        ExchangeBody element;
+        element.geometry_id = store_exchange_shape(shape);
+        element.visible = definition.visible;
+        element.appearance.color = definition.appearance.color;
+        element.appearance.opacity = definition.appearance.opacity;
+        if (shape.ShapeType() == TopAbs_VERTEX)
+            element.name = "Point." + std::to_string(++point);
+        else if (shape.ShapeType() == TopAbs_EDGE || shape.ShapeType() == TopAbs_WIRE)
+            element.name = "Curve." + std::to_string(++curve);
+        else if (shape.ShapeType() == TopAbs_FACE || shape.ShapeType() == TopAbs_SHELL)
+            element.name = "Surface." + std::to_string(++sheet);
+        else
+            element.name = definition.name;
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            const auto color = colors.find(all_faces.FindIndex(faces(i)));
+            if (color == colors.end())
+                continue;
+            auto item = color->second;
+            item.local_id = i;
+            element.appearance.faces.push_back(item);
+        }
+        result.push_back(std::move(element));
+    }
+    return result;
+}
+
 ExchangeGraph OcctKernel::readStepGraph(const std::string& path) {
     Handle(TDocStd_Document) doc = new TDocStd_Document("BinXCAF");
     XCAFDoc_DocumentTool::SetLengthUnit(doc, 1.0, UnitsMethods_LengthUnit_Millimeter);

@@ -182,6 +182,8 @@ func (h handler) executeImport(ctx context.Context, job jobs.Job, fileName, fold
 		return err
 	}
 	type imported struct {
+		warnings   []exchange.Warning
+		elements   []workspace.ImportElement
 		key        string
 		evaluation *workerv1.EvaluatePartResponse
 		skipped    string
@@ -199,43 +201,70 @@ func (h handler) executeImport(ctx context.Context, job jobs.Job, fileName, fold
 				if component.Empty {
 					return evaluated()
 				}
-				if component.GetBrep().GetObjectKey() == "" {
-					return errors.New("worker did not prepare definition-local import snapshots")
-				}
-				snapshot, err := h.artifacts.Adopt(groupContext, artifact.KindBREP, "application/vnd.opencascade.brep", component.GetBrep().GetObjectKey())
-				if err != nil {
-					return err
-				}
-				if snapshot.SHA256 != component.GetBrep().GetSha256() || snapshot.Size != int64(component.GetBrep().GetSizeBytes()) {
-					return errors.New("prepared component integrity mismatch")
-				}
-				input := geometry.ArtifactReference{Backend: snapshot.Backend, ObjectKey: snapshot.Key, SHA256: snapshot.SHA256, Size: snapshot.Size, ContentType: snapshot.ContentType}
-				digest := sha256.Sum256([]byte("exchange-xde-local-v4-trimmed-face-refinement\x00" + inspection.KernelVersion + "\x00" + source.SHA256 + "/" + component.Id + "/" + snapshot.SHA256))
-				key := "sha256:" + hex.EncodeToString(digest[:])
-				available, err := h.workspace.ReusableImportGeometry(groupContext, key, snapshot.SHA256)
-				if err != nil {
-					return err
-				}
-				if available {
-					results[index] = imported{key: key}
-					return evaluated()
-				}
-				prefix := fmt.Sprintf("%s/component-%d", job.ID, index+1)
-				evaluation, err := h.geometry.ImportExchange(groupContext, requestID+fmt.Sprintf("/component/%d", index+1), key, "BREP", input, "", artifact.StagingKey(prefix, "shape.brep"), artifact.StagingKey(prefix, "mesh.glb"))
-				if err != nil {
-					if detail := unsupportedImportDisplay(err); detail != "" {
-						if recovery != nil {
-							return fmt.Errorf("%w: 零件仍未通过显示检查：%s", workspace.ErrValidation, detail)
-						}
-						results[index].skipped = detail
-						return evaluated()
+				evaluateMember := func(snapshotRef *workerv1.ArtifactReference, member int) (imported, error) {
+					if snapshotRef.GetObjectKey() == "" {
+						return imported{}, errors.New("worker did not prepare definition-local import snapshots")
 					}
-					return fmt.Errorf("component %d (%s): %w", index+1, component.Name, err)
+					snapshot, err := h.artifacts.Adopt(groupContext, artifact.KindBREP, "application/vnd.opencascade.brep", snapshotRef.GetObjectKey())
+					if err != nil {
+						return imported{}, err
+					}
+					if snapshot.SHA256 != snapshotRef.GetSha256() || snapshot.Size != int64(snapshotRef.GetSizeBytes()) {
+						return imported{}, errors.New("prepared component integrity mismatch")
+					}
+					input := geometry.ArtifactReference{Backend: snapshot.Backend, ObjectKey: snapshot.Key, SHA256: snapshot.SHA256, Size: snapshot.Size, ContentType: snapshot.ContentType}
+					digest := sha256.Sum256([]byte("exchange-xde-local-v4-trimmed-face-refinement\x00" + inspection.KernelVersion + "\x00" + source.SHA256 + "/" + component.Id + "/" + snapshot.SHA256))
+					key := "sha256:" + hex.EncodeToString(digest[:])
+					available, err := h.workspace.ReusableImportGeometry(groupContext, key, snapshot.SHA256)
+					if err != nil {
+						return imported{}, err
+					}
+					if available {
+						return imported{key: key}, nil
+					}
+					prefix := fmt.Sprintf("%s/component-%d/member-%d", job.ID, index+1, member)
+					evaluation, err := h.geometry.ImportExchange(groupContext, requestID+fmt.Sprintf("/component/%d/member/%d", index+1, member), key, "BREP", input, "", artifact.StagingKey(prefix, "shape.brep"), artifact.StagingKey(prefix, "mesh.glb"))
+					if err != nil {
+						if detail := unsupportedImportDisplay(err); detail != "" {
+							if recovery != nil {
+								return imported{}, fmt.Errorf("%w: 零件仍未通过显示检查：%s", workspace.ErrValidation, detail)
+							}
+							return imported{skipped: detail}, nil
+						}
+						return imported{}, fmt.Errorf("component %d (%s): %w", index+1, component.Name, err)
+					}
+					if evaluation.GetTopology().GetFaceCount()+evaluation.GetTopology().GetEdgeCount()+evaluation.GetTopology().GetVertexCount() == 0 {
+						return imported{}, fmt.Errorf("%w: prepared definition has no geometry", workspace.ErrValidation)
+					}
+					return imported{key: key, evaluation: evaluation}, nil
 				}
-				if evaluation.GetTopology().GetFaceCount()+evaluation.GetTopology().GetEdgeCount()+evaluation.GetTopology().GetVertexCount() == 0 {
-					return fmt.Errorf("%w: prepared definition has no geometry", workspace.ErrValidation)
+				if len(component.PreparedElements) == 0 {
+					result, err := evaluateMember(component.Brep, 0)
+					if err != nil {
+						return err
+					}
+					results[index] = result
+				} else {
+					for i, member := range component.PreparedElements {
+						item, err := evaluateMember(member.Brep, i)
+						if err != nil {
+							return err
+						}
+						if item.skipped != "" {
+							results[index].warnings = append(results[index].warnings, exchange.Warning{Code: "EXCHANGE_UNSUPPORTED_GEOMETRY", Message: exchange.WarningMessage("EXCHANGE_UNSUPPORTED_GEOMETRY", ""), DefinitionID: component.Id, Detail: member.Name + ": " + item.skipped, Count: 1})
+							continue
+						}
+						if len(results[index].elements) == 0 {
+							results[index].key = item.key
+							results[index].evaluation = item.evaluation
+						}
+						itemSource := &workspace.ImportSource{Visible: member.Visible, ObjectID: source.ID, SHA256: source.SHA256, Format: format, DefinitionID: component.Id, Appearance: member.Appearance, AppearanceBRepSHA256: member.GetBrep().GetSha256()}
+						results[index].elements = append(results[index].elements, workspace.ImportElement{Name: member.Name, GeometryKey: item.key, Evaluation: item.evaluation, Source: itemSource})
+					}
+					if len(results[index].elements) == 0 {
+						results[index].skipped = "No independently displayable elements"
+					}
 				}
-				results[index] = imported{key: key, evaluation: evaluation}
 				return evaluated()
 			})
 		})
@@ -251,6 +280,7 @@ func (h handler) executeImport(ctx context.Context, job jobs.Job, fileName, fold
 		return err
 	}
 	for i, result := range results {
+		report.Warnings = append(report.Warnings, result.warnings...)
 		if result.skipped != "" {
 			report.EmptyParts++
 			report.Warnings = append(report.Warnings, exchange.Warning{
@@ -276,7 +306,7 @@ func (h handler) executeImport(ctx context.Context, job jobs.Job, fileName, fold
 				}
 				var view workspace.DocumentView
 				var err error
-				sourceDefinition := &workspace.ImportSource{Visible: components[index].Visible, ObjectID: source.ID, SHA256: source.SHA256, Format: format, DefinitionID: components[index].Id, Appearance: components[index].Appearance, AppearanceBRepSHA256: components[index].GetBrep().GetSha256()}
+				sourceDefinition := &workspace.ImportSource{Elements: result.elements, Visible: components[index].Visible, ObjectID: source.ID, SHA256: source.SHA256, Format: format, DefinitionID: components[index].Id, Appearance: components[index].Appearance, AppearanceBRepSHA256: components[index].GetBrep().GetSha256()}
 				if recovery != nil {
 					view, err = h.workspace.RecoverImportedPart(groupContext, job.RequestedBy, *job.DocumentID, requestID, fileName, format, result.key, result.evaluation, sourceDefinition, recovery)
 				} else if components[index].Empty || result.skipped != "" {

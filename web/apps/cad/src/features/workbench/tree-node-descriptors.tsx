@@ -81,7 +81,7 @@ const geometryKinds=new Set('LINE CIRCLE ARC SPLINE POINT_ON_CURVE EXTRACT BOUND
 const geometryKind=(type:string)=>geometryKinds.has(type)?'geometry.'+type.toLowerCase().replaceAll('_','-'):undefined;
 const glyphs:Record<string,string>={GROUND:'ground',REVOLUTE:'joint-revolute',PRISMATIC:'joint-prismatic',CYLINDRICAL:'joint-cylindrical',PLANAR:'joint-planar',RIGID:'joint-rigid',SPHERICAL:'joint-spherical',ELLIPSE:'ellipse',ELLIPTICAL_ARC:'elliptical-arc',CONCENTRIC:'concentric',COLLINEAR:'parallel',MIDPOINT:'midpoint',POINT_ON_OBJECT:'point-on-object',MAJOR_RADIUS:'radius',MINOR_RADIUS:'radius',POINT:'point',SKETCH:'sketch',SOLID_PATTERN:'pattern',SKETCH_PATTERN:'pattern',COINCIDENT:'coincident',PARALLEL:'parallel',PERPENDICULAR:'perpendicular',TANGENT:'tangent',FIXED:'fixed',EQUAL:'equal',HORIZONTAL:'horizontal',VERTICAL:'vertical',ANGLE:'angle',RADIUS:'radius',DIAMETER:'diameter',DISTANCE:'distance',LENGTH:'length',SYMMETRY:'symmetry',IMPORT_BODY:'import',IMPORTED:'import'};
 
-export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'diagnostic'|'evaluationStatus'|'operation'|'entityType'|'suppressed'|'connectionStatus'|'currencyStatus'>,hint?:string,feature?:Pick<Feature,'geometry'>):ReactNode {
+export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'diagnostic'|'evaluationStatus'|'operation'|'entityType'|'suppressed'|'connectionStatus'|'currencyStatus'>,hint?:string,feature?:Pick<Feature,'geometry'|'sketch'>):ReactNode {
  const type=feature?.geometry?.kind??node.entityType??node.kind;
  const command=featureCommands[type]??geometryKind(type);
  const glyph=(command?commandIcons.get(command):undefined)??glyphs[type]??objectIcons[node.kind]??'reference';
@@ -90,7 +90,8 @@ export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'di
  const name=node.kind==='SPATIAL_ANALYSIS'?(type==='SECTION'?'section':type==='STATIC_INTERFERENCE'?'interference':'measurement'):assembly?assemblyGlyph:['PAD','LINEAR_EXTRUDE'].includes(type)&&node.operation==='REMOVE'?'pocket':glyph;
  const typeIcon=<CadIcon name={name}/>;
  let label='',color='',badge:ReactNode;
- if(node.health && node.health.severity !== 'NORMAL'){
+ if(!node.suppressed && feature?.sketch?.support.status==="FAILED_SUPPORT"){label="草图支撑丢失";color='var(--color-danger)';badge=<ExclamationCircleOutlined/>;}
+ else if(node.health && node.health.severity !== 'NORMAL'){
   const error = node.health.severity === 'ERROR';
   label = [error ? '错误' : '警告', node.health.message].filter(Boolean).join(' · ');
   color = error ? 'var(--color-danger)' : 'var(--color-warning)';

@@ -37,7 +37,7 @@ UnloadGeometry 幂等释放指定驻留 Shape 及拓扑属性。检查点和其�
 
 ## 日志
 
-Worker 使用 spdlog 1.15.3 同时输出控制台与滚动文件。托管启动时 stdout/stderr 直接透传到终端，不再被 Go control 包装成 `service output message="..."`；Worker 生命周期日志仍由 control 记录。`OCCCCAD_LOG_LEVEL` 控制两类 sink 的级别；`OCCCCAD_LOG_DIR` 控制文件目录，`occccad-control` 默认把相对路径解析为 `services/logs/`。每个监听地址使用独立 `occccad-geometry-<address>.log`，单文件达到 10 MiB 后轮转并保留 5 个，避免多个 Worker 争写同一文件。每个 Worker 的共享内核仍串行调度，OCCT 内部至多 4 路并行。求值及可视化缓存各采用 64 MiB 字节预算与 LRU；阶段、Shape、Naming 与输入制品预算见上文增量 Part 求值；命中复用完整字节/映射，超限结果不缓存。`visual_snapshot` 记录剖分、面/边提取、法线、编码时间和数据量；曲面抽壳的 wall_offsets/wall_partition/wall_assembly 阶段计时输出到 stderr。日志包含启动、RPC、拓扑缓存命中、耗时和错误上下文，但不记录模型内容、凭据或制品 URL。
+Worker 使用 spdlog。`OCCCCAD_LOG_OUTPUT=console`（默认）将 Worker、API、Jobs 和 Control 的记录直接送往开发控制台。设置为 `file` 时，各进程写入 `OCCCCAD_LOG_DIR`。Worker 的 RPC 日志保留请求 ID 和 traceparent，每个分片 10 MiB，最多保留五个备份。原生库直接写 stdout/stderr 的内容保存在同目录的 `*-native.log`。`OCCCCAD_LOG_LEVEL` 控制 Worker 的结构化日志级别。
 
 ## 构建与运行
 

@@ -1236,6 +1236,7 @@ export class CadViewportEngine {
     Object.assign(this.visualTheme,{selected:this.sketchColors.selected,hover:this.sketchColors.hover,constraint:this.sketchColors.solved,engineeringCurve:sceneBackgroundIsLight(s)?CATIA_VISUAL_THEME.engineeringCurveLight:CATIA_VISUAL_THEME.engineeringCurve});
     for(const binding of this.solidBindings.values())if(binding.group.userData.cadEngineeringCurve)applyEdgeAppearance(binding.group,binding.appearance,this.visualTheme.engineeringCurve,m=>this.materials.sectionLine(m));
     this.refreshInteractionHighlights();
+    this.sketchManipulator?.setPlanarContrast(sceneBackgroundIsLight(s));
     this.background.setColors(s.background==="THEME"?undefined:s.backgroundTop,s.background==="SOLID"?s.backgroundTop:s.background==="GRADIENT"?s.backgroundBottom:undefined);
     this.refreshSceneGround();this.invalidate();
   }
@@ -4328,6 +4329,7 @@ export class CadViewportEngine {
         snapPivot:(x,y)=>{const point=this.sketchPoint(x,y,true);return point&&this.sketchPlane?{position:localToWorld(this.sketchPlane,point)}:undefined;},
         pivotChanged:anchor=>{if(this.sketchPlane)this.sketchManipulatorOrigin=worldToLocal(this.sketchPlane,anchor.position);},
       },true);
+      this.sketchManipulator.setPlanarContrast(sceneBackgroundIsLight(this.sceneSettings));
       this.attachSketchPreview(this.sketchManipulator.root);
     }
     this.sketchManipulatorOrigin=[...origin];this.sketchManipulatorLastValue=undefined;this.sketchManipulatorChanged=changed;
@@ -4354,6 +4356,7 @@ export class CadViewportEngine {
       sketchManipulatorPointerDown:(id,x,y)=>{this.sketchManipulator?.updateScale(this.camera,viewportMetrics(this.renderer));return this.sketchManipulator?.pointerDown(id,x,y,this.camera,this.renderer.domElement)??false;},
       sketchManipulatorPointerMove:(id,x,y)=>this.sketchManipulator?.pointerMove(id,x,y,this.camera,this.renderer.domElement)??false,
       sketchManipulatorPointerUp:(id,commit)=>this.sketchManipulator?.pointerUp(id,commit)??false,
+      reportPreviewFailure:error=>this.callbacks.operationFailed?.(error),
       reportSketchFailure:(message,unknown)=>{if(this.sketchCommandState)this.setSketchCommandState({...this.sketchCommandState,error:message,phase:unknown?"unknown":"failed"});},
       sketchPoint: (x, y) => this.sketchPoint(x, y),
       setSketchDraftPoints: points => { this.sketchDraftPoints = [...points]; },
@@ -4477,12 +4480,12 @@ export class CadViewportEngine {
         this.preview=group;this.attachSketchPreview(group);this.invalidate();
       },
       currentSelections: () => [...this.selected],
-      retainSelections: (selections) => this.selectMany(selections.map(selection=>{
+      retainSelections: (selections,source="command") => this.selectMany(selections.map(selection=>{
         const scope=this.sketchView()?.document;
         if(selection.kind!=="visual"||selection.featureId!==this.activeSketchID||(selection.ownerDocumentId??selection.documentId??scope?.id)!==scope?.id||(selection.occurrencePath??"")!==(this.editContext?.occurrencePath??""))return selection;
         const entity=this.visibleSketchReferenceEntities().find(entity=>entity.id===selection.entityId);
         return entity?this.sketchEntitySelection(entity):selection;
-      }),true,"command"),
+      }),true,source),
       currentSelectionSource:()=>this.selectionSource,
       consumeActivationSelection:()=>{this.selectionSource="command";},
       currentLengthUnit:()=>this.sketchLengthUnit,

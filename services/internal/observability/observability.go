@@ -3,10 +3,8 @@ package observability
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -19,13 +17,9 @@ import (
 )
 
 func Initialize(ctx context.Context, serviceName string) (func(context.Context) error, error) {
-	level := slog.LevelInfo
-	if strings.EqualFold(os.Getenv("OCCCCAD_LOG_LEVEL"), "debug") {
-		level = slog.LevelDebug
+	if err := ConfigureLogging(serviceName, os.Getenv("OCCCCAD_LOG_DIR")); err != nil {
+		return nil, err
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: level, AddSource: level == slog.LevelDebug,
-	})))
 
 	options := []sdktrace.TracerProviderOption{
 		sdktrace.WithResource(resource.NewSchemaless(

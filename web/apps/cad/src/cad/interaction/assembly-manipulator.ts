@@ -80,6 +80,15 @@ export class AssemblyManipulator {
       : { position: this.object.position.clone(), rotation: this.object.quaternion.clone() };
   }
   detach(): void { this.drag = undefined; this.setHovered(undefined); this.visible = false; this.root.visible = false; }
+  setPlanarContrast(light: boolean): void {
+    if (!this.planar) return;
+    for (const handle of this.handles) {
+      const axis = handle.radialAxis ?? (handle.plane ? "Z" : undefined);
+      const color = axis ? (light ? {X:0xa52323,Y:0x14632d,Z:0x164e9c}[axis] : COLORS[axis])
+                         : light ? 0x192736 : ARROW_COLOR;
+      for (const material of handle.materials) material.uniforms.uColor.value.setHex(color);
+    }
+  }
   setPlanarMode(mode:"translate"|"rotate"|"both"):void {
     if(!this.planar)return;
     for(const handle of this.handles)for(const material of handle.materials)

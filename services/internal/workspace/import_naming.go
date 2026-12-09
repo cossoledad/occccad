@@ -18,7 +18,16 @@ const importPolicy = "occccad.import.frozen-brep.v1"
 const typeRepairImportNaming = "occccad://part/exchange/repair-naming"
 
 // Source describes the original exchange object, not a display artifact.
+type ImportElement struct {
+	Name        string
+	GeometryKey string
+	Source      *ImportSource
+	Evaluation  *workerv1.EvaluatePartResponse
+}
+
 type ImportSource struct {
+	Elements []ImportElement `json:"-"`
+
 	Visible              *bool                        `json:"-"`
 	AppearanceBRepSHA256 string                       `json:"-"`
 	Appearance           *workerv1.ExchangeAppearance `json:"-"`
@@ -182,4 +191,44 @@ func applyRepairImportNaming(modelJSON, payloadJSON json.RawMessage) (json.RawMe
 		return raw, modelcore.ChangeSet{Changes: []modelcore.ModelChange{change}, ImpactSeeds: []modelcore.DependencyKey{"feature:" + modelcore.DependencyKey(before.ID)}}, err
 	}
 	return nil, modelcore.ChangeSet{}, ErrNotFound
+}
+
+// Register all independent outputs of a definition in one revision. The first
+// member uses the ordinary import path, including material and visibility.
+func applyImportFeatures(raw, payload json.RawMessage) (json.RawMessage, modelcore.ChangeSet, error) {
+	data, changes, err := applyCreateFeature(raw, payload)
+	if err != nil {
+		return nil, modelcore.ChangeSet{}, err
+	}
+	var input createFeaturePayload
+	if err = json.Unmarshal(payload, &input); err != nil {
+		return nil, modelcore.ChangeSet{}, err
+	}
+	if len(input.ImportedElements) == 0 {
+		return data, changes, nil
+	}
+	var model PartModel
+	if err = json.Unmarshal(data, &model); err != nil {
+		return nil, modelcore.ChangeSet{}, err
+	}
+	for _, f := range input.ImportedElements {
+		if f.Type != "GEOMETRY" || f.Geometry == nil || f.Geometry.Kind != "IMPORTED" || f.ImportDefinitionID == "" || f.BodyID != "" {
+			return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: invalid imported element", ErrValidation)
+		}
+		containers, e := referenceContainer(&model, &f.GeometricalSetID, f.ID)
+		if e != nil {
+			return nil, modelcore.ChangeSet{}, e
+		}
+		changes.Changes = append(changes.Changes, containers...)
+		f.Order = len(model.Features) + 1
+		model.Features = append(model.Features, f)
+		change, e := modelcore.NewChange(modelcore.ChangeCreate, modelcore.PropertyAddress{EntityID: f.ID, SlotID: "entity"}, nil, featureHistoryDefinition(f))
+		if e != nil {
+			return nil, modelcore.ChangeSet{}, e
+		}
+		changes.Changes = append(changes.Changes, change)
+		changes.ImpactSeeds = append(changes.ImpactSeeds, modelcore.DependencyKey("feature:"+f.ID))
+	}
+	data, err = json.Marshal(model)
+	return data, changes, err
 }

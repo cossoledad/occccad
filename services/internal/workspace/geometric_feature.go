@@ -125,8 +125,8 @@ func isEngineeringSurface(kind string) bool {
 	return strings.HasPrefix(kind, "SURFACE_") && kind != "SURFACE_EXTRUDE" || kind == "SECTION_SOLID" || kind == "CLOSE_SURFACE"
 }
 
-// CATIA Fill's automatic deviation is 100 modelling resolutions. The
-// wireframe/surface evaluator works in mm (geometry_feature_support.hpp).
+// Starting accuracy in mm. AUTO passes a separate policy flag so the kernel
+// can bound fitting against the actual input shapes.
 const geometricResolutionMM = 1e-7
 const automaticGeometryToleranceMM = 100 * geometricResolutionMM
 
@@ -140,7 +140,7 @@ func setGeometryTolerancePolicy(d *GeometricFeatureDefinition) error {
 			d.Surface = &GeometrySurfaceDefinition{}
 		}
 		value = &d.Surface.Tolerance
-	} else if d.Kind == "SPLINE" || d.Kind == "SURFACE_EXTRUDE" {
+	} else if d.Kind == "SPLINE" || d.Kind == "SURFACE_EXTRUDE" || d.Kind == "HELIX" || d.Kind == "CYLINDRICAL_WRAP" {
 		value = &d.ConstructionTolerance
 	}
 	if value == nil {
@@ -149,22 +149,16 @@ func setGeometryTolerancePolicy(d *GeometricFeatureDefinition) error {
 		}
 		return nil
 	}
-	switch d.ToleranceMode {
-	case "":
-		// Preserve an explicit tolerance supplied by numeric-only callers.
-		if *value != 0 {
-			return nil
-		}
-		d.ToleranceMode = "AUTO"
-	case "AUTO":
-	case "MANUAL":
+	if d.ToleranceMode == "MANUAL" || d.ToleranceMode == "" && *value != 0 {
 		if !finite(*value) || *value < geometricResolutionMM || *value > .01 {
 			return fmt.Errorf("%w: GEOMETRY_TOLERANCE_OUT_OF_RANGE", ErrValidation)
 		}
 		return nil
-	default:
+	}
+	if d.ToleranceMode != "" && d.ToleranceMode != "AUTO" {
 		return fmt.Errorf("%w: GEOMETRY_TOLERANCE_MODE_INVALID", ErrValidation)
 	}
+	d.ToleranceMode = "AUTO"
 	*value = automaticGeometryToleranceMM
 	return nil
 }
@@ -651,6 +645,7 @@ func (s *Service) geometryFeatureSpec(ctx context.Context, requestID string, mod
 		return nil, fmt.Errorf("%w: GEOMETRY_DEFINITION_REQUIRED", ErrValidation)
 	}
 	spec := &compiledGeometryFeature{GeometryFeatureSpec: &workerv1.GeometryFeatureSpec{FeatureId: f.ID, ResultId: "result", Operation: d.Kind, Parameters: &workerv1.GeometryOperationDefinition{Direction: geometryVec(d.Parameters.Direction), Origin: geometryVec(d.Parameters.Origin), Distance: d.Parameters.Distance, Angle: d.Parameters.Angle * math.Pi / 180, Start: d.Parameters.Start, End: d.Parameters.End, Side: d.Parameters.Side, Tension: d.Parameters.Tension}}}
+	spec.AutomaticTolerance = d.ToleranceMode == "AUTO"
 	spec.ConstructionTolerance = d.ConstructionTolerance
 	if spec.ConstructionTolerance == 0 {
 		spec.ConstructionTolerance = 1e-7

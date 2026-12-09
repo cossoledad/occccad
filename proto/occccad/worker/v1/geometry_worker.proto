@@ -512,6 +512,7 @@ message GeometryFeatureSpec {
     GeometrySurfaceDefinition surface = 8;
     ImportTopologySeed import_seed = 9; // IMPORTED: frozen first-registration identities
     ArtifactReference import_brep = 10;
+    bool automatic_tolerance = 12; // derive approximation accuracy from this frozen input geometry
     double construction_tolerance = 11; // mm, explicit fitting/connection policy; zero uses kernel precision
 }
 
@@ -1238,6 +1239,7 @@ message ExchangeDefinition {
     ArtifactReference brep = 4; // PART only, definition-local
     repeated ExchangeOccurrence children = 5;
     repeated ExchangeBody bodies = 6; // Export-only Part-local bodies.
+    repeated ExchangeGeometry prepared_elements = 11; // Import-only snapshots, before domain identities are allocated.
     repeated ExchangeGeometry geometries = 8; // Independent feature results, never fake Bodies.
     ExchangeAppearance appearance = 7; // Import snapshot, scoped to brep SHA-256.
     bool empty = 9; // Readable source definition with no supported geometry. Create an empty Part.

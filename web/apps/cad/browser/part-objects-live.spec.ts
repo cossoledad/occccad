@@ -93,3 +93,42 @@ test.describe('Compact engineering forms at DPR 2',()=>{
   await page.screenshot({path:info.outputPath('loft-details-dpr2.png')});await loft.getByRole('button',{name:/取\s*消/}).click();expect((await current(page,s.id)).document.versionId).toBe(s.revision);
  });
 });
+
+test('coordinate point remembers only committed physical coordinates',async({page})=>{
+ await login(page);
+ const id=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');return (await api.createDocument('PART','坐标点默认值')).document.id;
+ });
+ await page.goto('/documents/'+id);
+ const dialog=page.getByRole('dialog',{name:'创建参考点',exact:true});
+ await tool(page,'参考点');
+ for(const [axis,value] of [['X','12'],['Y','-3'],['Z','7']]){
+  const field=dialog.getByRole('combobox',{name:axis,exact:true});await field.fill(value);await field.blur();
+ }
+ await save(dialog);
+ expect((await current(page,id)).part.datumPoints.at(-1).position).toEqual([12,-3,7]);
+ await tool(page,'参考点');
+ const x=dialog.getByRole('combobox',{name:'X',exact:true});
+ await expect(x).toHaveValue('12');await x.fill('99');
+ await dialog.getByRole('button',{name:/取\s*消/}).click();
+ await page.evaluate(async id=>{
+  const {useUIPreferences}=await import('/src/state/ui-preferences.ts');useUIPreferences.getState().setDocumentLengthUnit(id,'cm');
+ },id);
+ await tool(page,'参考点');await expect(x).toHaveValue('1.2');
+ await expect(dialog.getByRole('combobox',{name:'Y',exact:true})).toHaveValue('-0.3');
+ await expect(dialog.getByRole('combobox',{name:'Z',exact:true})).toHaveValue('0.7');
+ await x.fill('8');await x.blur();
+ await page.evaluate(async()=>{
+  const {realtime}=await import('/src/api/realtime-client.ts');
+  const original=realtime.executeCommand.bind(realtime);
+  realtime.executeCommand=async(...args)=>{
+   if(args[1].type==='CREATE_REFERENCE_POINT'){realtime.executeCommand=original;throw new Error('simulated commit failure')}
+   return original(...args);
+  };
+ });
+ await dialog.getByRole('button',{name:confirmCommandName}).click();
+ await expect(page.locator('.cad-operation-notification')).toBeVisible();
+ await dialog.getByRole('button',{name:/取\s*消/}).click();
+ await tool(page,'参考点');await expect(x).toHaveValue('1.2');
+ expect((await current(page,id)).part.datumPoints).toHaveLength(1);
+});

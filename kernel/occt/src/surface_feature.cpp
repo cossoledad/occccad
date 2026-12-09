@@ -398,6 +398,13 @@ GeometryFeatureBuild closing_section(const GeometryFeatureSpec& s,
     return out;
 }
 
+void check_approximation(const GeometryFeatureSpec& s, double error) {
+    const double limit = s.automatic_tolerance ? s.construction_tolerance : s.surface.tolerance;
+    if (!std::isfinite(error) || error > limit)
+        throw std::invalid_argument(s.automatic_tolerance
+                                        ? "SURFACE_INPUT_ACCURACY_LIMIT"
+                                        : "SURFACE_APPROXIMATION_TOLERANCE_EXCEEDED");
+}
 GeometryFeatureBuild controlled_pipe(const GeometryFeatureSpec& s,
                                      const std::vector<GeometryFeatureBuild>& inputs,
                                      const std::function<void()>& check) {
@@ -531,8 +538,7 @@ GeometryFeatureBuild controlled_pipe(const GeometryFeatureSpec& s,
     check();
     if (!pipe.IsDone() || pipe.Shape().IsNull())
         throw std::invalid_argument("SURFACE_CONTROLLED_SWEEP_FAILED");
-    if (!std::isfinite(pipe.ErrorOnSurface()) || pipe.ErrorOnSurface() > s.surface.tolerance)
-        throw std::invalid_argument("SURFACE_APPROXIMATION_TOLERANCE_EXCEEDED");
+    check_approximation(s,pipe.ErrorOnSurface());
     GeometryFeatureBuild out;
     out.shape = pipe.Shape();
     std::vector<GeometryFeatureBuild> all = sections;
@@ -590,8 +596,7 @@ GeometryFeatureBuild sweep(const GeometryFeatureSpec& s,
     check();
     if (!pipe.IsDone())
         throw std::invalid_argument("SURFACE_SWEEP_FAILED");
-    if (pipe.ErrorOnSurface() > s.surface.tolerance)
-        throw std::invalid_argument("SURFACE_APPROXIMATION_TOLERANCE_EXCEEDED");
+    check_approximation(s,pipe.ErrorOnSurface());
     GeometryFeatureBuild out;
     out.shape = pipe.Shape();
     for (const auto& rail : edges) {
@@ -738,7 +743,10 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
     const char* failure = "SURFACE_FILL_FAILED";
     double best = std::numeric_limits<double>::infinity();
     std::optional<gp_Pnt> worst_point;
-    for (const double target : {limit, refined}) {
+    std::optional<GeometryFeatureBuild> acceptable;
+    double accepted_error = std::numeric_limits<double>::infinity();
+    const double initial = s.automatic_tolerance ? std::min(limit, 1e-5) : limit;
+    for (const double target : {initial, refined}) {
         check();
         try {
             BRepOffsetAPI_MakeFilling op(3, 15, 3, Standard_False, 1e-8, target, 1e-3, 1e-3, 8, 16);
@@ -774,6 +782,12 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
                 error = std::max(error, boundary_error);
                 if (verified && error <= limit && BRepAlgoAPI_Check(face, false, true).IsValid())
                     return finish(face, op);
+                if (s.automatic_tolerance && verified && error > limit &&
+                    error <= s.construction_tolerance && error < accepted_error &&
+                    BRepAlgoAPI_Check(face, false, true).IsValid()) {
+                    acceptable = finish(face, op);
+                    accepted_error = error;
+                }
                 if (verified && error > limit && error < best) {
                     best = error;
                     worst_point = boundary_error > limit ? point : std::nullopt;
@@ -785,15 +799,17 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
         } catch (const Standard_Failure&) {
             // A failed OCCT approximation can still have a verified direct construction.
         }
-        if (target == limit &&
+        if (target == initial &&
             build_fill_boundary_face(boundary, limit, FillSupport::ruled, check, direct))
             return finish(direct.face, direct.history);
         if (target == refined)
             break;
     }
+    if (acceptable) return std::move(*acceptable);
     if (std::isfinite(best)) {
         std::ostringstream message;
-        message << std::setprecision(12) << "SURFACE_FILL_G0_TOLERANCE_EXCEEDED limit_mm=" << limit
+        message << std::setprecision(12) << (s.automatic_tolerance ? "SURFACE_FILL_INPUT_ACCURACY_LIMIT" : "SURFACE_FILL_G0_TOLERANCE_EXCEEDED")
+                << " limit_mm=" << (s.automatic_tolerance ? s.construction_tolerance : limit)
                 << " best_mm=" << best;
         if (worst_point)
             message << " point_mm=" << worst_point->X() << "," << worst_point->Y() << ","
@@ -1083,8 +1099,7 @@ GeometryFeatureBuild build_surface_feature(const GeometryFeatureSpec& s,
     if ((!multi && inputs.size() != count) || (multi && (inputs.empty() || inputs.size() > 128)) ||
         (s.operation == "SURFACE_LOFT" && (inputs.size() < 2 || inputs.size() > 32)))
         throw std::invalid_argument("GEOMETRY_INPUT_COUNT_INVALID");
-    if (!std::isfinite(s.surface.tolerance) || s.surface.tolerance < 1e-7 ||
-        s.surface.tolerance > 1e-2)
+    if (!valid_construction_tolerance(s.surface.tolerance))
         throw std::invalid_argument("SURFACE_TOLERANCE_OUT_OF_RANGE");
     GeometryFeatureBuild out;
     if (s.surface.frame_mode == "GUIDE_BORDER")

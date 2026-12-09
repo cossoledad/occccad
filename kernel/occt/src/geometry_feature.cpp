@@ -520,6 +520,50 @@ void complete_geometry_naming(GeometryFeatureBuild& b, const std::string& id) {
             throw std::invalid_argument("GEOMETRY_HISTORY_DUPLICATE_IDENTITY:" + n.ref.output_slot);
 }
 
+// Bound approximation by the smallest participating input extent and by the
+// existing absolute engineering ceiling. Source vertex/edge uncertainty is
+// useful evidence for STEP curves whose reported accuracy exceeds roundoff.
+struct ApproximationBudget {
+    double target, ceiling;
+};
+ApproximationBudget automatic_accuracy(const std::vector<GeometryFeatureBuild>& inputs,
+                                       const GeometryCurveDefinition& curve,
+                                       const std::function<void()>& check) {
+    double scale = std::numeric_limits<double>::infinity();
+    double uncertainty = tolerance;
+    auto extent = [&](const Bnd_Box& box) {
+        if (box.IsVoid() || box.IsOpen())
+            return;
+        const double diagonal = box.CornerMin().Distance(box.CornerMax());
+        if (diagonal > tolerance)
+            scale = std::min(scale, diagonal);
+    };
+    for (const auto& input : inputs) {
+        check();
+        if (input.shape.IsNull())
+            continue;
+        for (const auto& edge : members(input.shape, TopAbs_EDGE)) {
+            check();
+            Bnd_Box box;
+            BRepBndLib::Add(edge, box, false);
+            extent(box);
+            uncertainty = std::max(uncertainty, BRep_Tool::Tolerance(TopoDS::Edge(edge)));
+        }
+        for (const auto& vertex : members(input.shape, TopAbs_VERTEX))
+            uncertainty = std::max(uncertainty, BRep_Tool::Tolerance(TopoDS::Vertex(vertex)));
+    }
+    for (size_t i = 1; i < curve.points.size(); ++i) {
+        const double spacing =
+            point(curve.points[i - 1].position).Distance(point(curve.points[i].position));
+        if (spacing > tolerance)
+            scale = std::min(scale, spacing);
+    }
+    if (!std::isfinite(scale))
+        return {tolerance, tolerance};
+    const double ceiling = std::clamp(scale * 1e-3, tolerance, 0.01);
+    return {std::clamp(std::max(scale * 1e-5, uncertainty), tolerance, ceiling), ceiling};
+}
+
 GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
                                             const std::function<bool()>& cancelled, const std::string& body_operation) try {
     if (s.feature_id.empty() || (s.result_id != "result" && s.result_id != "wire") ||
@@ -560,9 +604,8 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
         return out;
     }
     const auto& p = s.parameters;
-    const double construction_tolerance = s.construction_tolerance;
-    if (!std::isfinite(construction_tolerance) || construction_tolerance < 1e-7 ||
-        construction_tolerance > 1e-2)
+    double construction_tolerance = s.construction_tolerance;
+    if (!valid_construction_tolerance(construction_tolerance))
         throw std::invalid_argument("GEOMETRY_TOLERANCE_OUT_OF_RANGE");
     for (double v : {p.distance, p.angle, p.start, p.end, p.tension})
         if (!std::isfinite(v))
@@ -597,8 +640,20 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
         if (inputs.size() != n)
             throw std::invalid_argument("GEOMETRY_INPUT_COUNT_INVALID");
     };
+    ApproximationBudget budget{construction_tolerance,construction_tolerance};
+    if (s.automatic_tolerance) {
+        budget = automatic_accuracy(inputs, s.curve, check);
+        construction_tolerance = budget.target;
+    }
     if (is_surface_feature(s.operation)) {
-        out = build_surface_feature(s, inputs, cancelled);
+        if (s.automatic_tolerance) {
+            auto fitted = s;
+            fitted.surface.tolerance = construction_tolerance;
+            fitted.construction_tolerance = budget.ceiling;
+            out = build_surface_feature(fitted, inputs, cancelled);
+        } else {
+            out = build_surface_feature(s, inputs, cancelled);
+        }
     } else if (s.operation == "LINE" || s.operation == "CIRCLE" || s.operation == "ARC" ||
                s.operation == "SPLINE") {
         require(0);

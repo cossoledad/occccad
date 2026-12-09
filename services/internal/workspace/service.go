@@ -32,7 +32,7 @@ import (
 
 const geometryValidationPolicy = "occccad.geometry.brep-valid.v1"
 
-const evaluatorVersion = "part-solid-generators-v96-occt-fb4a17b508257b7fd375ead67d019146"
+const evaluatorVersion = "part-solid-generators-v97-occt-fb4a17b508257b7fd375ead67d019146"
 
 // Representation changes qualify newly evaluated artifacts independently of
 // the semantic Naming policy, exact shape identity and dependency manifest.
@@ -907,7 +907,12 @@ func (service *Service) ReusableImportGeometry(ctx context.Context, key, brepSHA
 
 func (service *Service) CommitImportedPart(ctx context.Context, actor, folderID, reqID, name,
 	fileName, format, geometryKey string, evaluation *workerv1.EvaluatePartResponse, sources ...*ImportSource) (DocumentView, error) {
-	if err := service.storeImportEvaluation(ctx, geometryKey, evaluation); err != nil {
+	var source *ImportSource
+	if len(sources) > 0 {
+		source = sources[0]
+	}
+	digest, err := service.storeImportElements(ctx, geometryKey, evaluation, source)
+	if err != nil {
 		return DocumentView{}, err
 	}
 	var folder *string
@@ -919,13 +924,29 @@ func (service *Service) CommitImportedPart(ctx context.Context, actor, folderID,
 	if err != nil {
 		return DocumentView{}, err
 	}
-	var source *ImportSource
-	if len(sources) > 0 {
-		source = sources[0]
-	}
 	return service.ApplyCommand(ctx, view.Document.ID, CommandRequest{RequestID: reqID + "/import",
-		Type: "IMPORT_EXCHANGE", GeometryKey: geometryKey, FileName: strings.TrimSpace(fileName),
+		Type: "IMPORT_EXCHANGE", GeometryKey: geometryKey, ImportGraphDigest: digest, FileName: strings.TrimSpace(fileName),
 		SourceFormat: strings.ToUpper(format), ActorID: actor, ImportSource: source})
+}
+
+func (service *Service) storeImportElements(ctx context.Context, key string, evaluation *workerv1.EvaluatePartResponse, source *ImportSource) (string, error) {
+	if source == nil || len(source.Elements) == 0 {
+		return "", service.storeImportEvaluation(ctx, key, evaluation)
+	}
+	type member struct {
+		Name, Key  string
+		Visible    *bool
+		Appearance *workerv1.ExchangeAppearance
+	}
+	members := make([]member, 0, len(source.Elements))
+	for _, item := range source.Elements {
+		if err := service.storeImportEvaluation(ctx, item.GeometryKey, item.Evaluation); err != nil {
+			return "", err
+		}
+		members = append(members, member{item.Name, item.GeometryKey, item.Source.Visible, item.Source.Appearance})
+	}
+	raw, err := json.Marshal(members)
+	return modelcore.ValueDigest(raw), err
 }
 
 func (service *Service) storeImportEvaluation(ctx context.Context, geometryKey string, evaluation *workerv1.EvaluatePartResponse) error {
@@ -946,10 +967,11 @@ func (service *Service) RecoverImportedPart(ctx context.Context, actor, document
 	if baseline == nil {
 		return DocumentView{}, ErrValidation
 	}
-	if err := service.storeImportEvaluation(ctx, key, evaluation); err != nil {
+	digest, err := service.storeImportElements(ctx, key, evaluation, source)
+	if err != nil {
 		return DocumentView{}, err
 	}
-	return service.ApplyCommand(ctx, documentID, CommandRequest{ActorID: actor, RequestID: requestID + "/import", Type: "IMPORT_EXCHANGE", GeometryKey: key, FileName: fileName, SourceFormat: format, ImportSource: source, ExpectedHead: baseline})
+	return service.ApplyCommand(ctx, documentID, CommandRequest{ActorID: actor, RequestID: requestID + "/import", Type: "IMPORT_EXCHANGE", ImportGraphDigest: digest, GeometryKey: key, FileName: fileName, SourceFormat: format, ImportSource: source, ExpectedHead: baseline})
 }
 
 // CommitImportedProduct uses the same typed instance command, CAS and history

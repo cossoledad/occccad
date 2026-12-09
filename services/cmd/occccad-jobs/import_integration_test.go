@@ -596,6 +596,31 @@ func verifyEngineeringOpenImportJobs(t *testing.T, h handler, actor, folderID, r
 				if err != nil {
 					t.Fatal(err)
 				}
+				if format == "STEP" {
+					domains := map[string]int{}
+					for _, f := range opened.Part.Features {
+						if f.Type == "IMPORT_BODY" {
+							domains["SOLID_SET"]++
+							continue
+						}
+						if f.Type != "GEOMETRY" || f.Result == nil || f.GeometricalSetID == "" || f.BodyID != "" {
+							t.Fatal("invalid independent import", f)
+						}
+						a := opened.Artifacts[f.Result.GeometryKey]
+						domains[a.GeometryDomain]++
+						kind := map[string]string{"SHEET_SET": "FACE", "WIRE_SET": "EDGE", "POINT_SET": "VERTEX"}[a.GeometryDomain]
+						if kind == "" || !a.Naming.CanBind {
+							t.Fatal("invalid element domain/naming", a.GeometryDomain)
+						}
+						if _, err := h.workspace.BindPersistentSelection(ctx, opened.Document.ID, workspace.BindPersistentSelectionRequest{SourceVersionID: opened.Document.VersionID, GeometryKey: a.GeometryKey, Kind: kind, LocalID: 1}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if len(opened.Part.GeometricalSets) != 1 || domains["SHEET_SET"] != 1 || domains["WIRE_SET"] != 1 || domains["POINT_SET"] != 1 || (domains["SOLID_SET"] == 1) != mixed {
+						t.Fatalf("imported domains %+v", domains)
+					}
+					return
+				}
 				if opened.Part == nil || len(opened.Part.Features) != 1 {
 					t.Fatal("independent import did not create one Part definition")
 				}

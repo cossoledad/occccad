@@ -78,6 +78,7 @@ public:
     // ICadKernel
     GeometryId loadBrepr(const std::vector<uint8_t>& data) override;
     GeometryId loadStep(const std::string& path) override;
+    std::vector<ExchangeBody> importElements(const ExchangeDefinition& definition);
     ExchangeGraph readStepGraph(const std::string& path);
     std::vector<uint8_t> writeStepGraph(const ExchangeGraph& graph);
     uint32_t inspectStepRootCount(const std::string& path) override;

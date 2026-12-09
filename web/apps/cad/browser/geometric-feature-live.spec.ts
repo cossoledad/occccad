@@ -380,6 +380,14 @@ test('Fill reports free ends in the viewport and feature quantity previews wait 
   const name=free===0?'curve-closed':free===4?'curve-warning':'curve-endpoint';
   await expect.poll(()=>sceneCurveIcons(page)).toEqual({name,count:free||1});
   release();
+  const notice=page.locator('.cad-operation-notification');
+  if(free){
+   await fill.getByRole('button',{name:confirmCommandName}).click();
+   // Each failed boundary is a new attempt, even when its diagnostic is unchanged.
+   await expect(notice.filter({hasText:'填充未完成'}).last()).toBeVisible();
+   await expect.poll(()=>notice.evaluateAll(ns=>ns.filter(n=>!(n as HTMLElement).dataset.previousBoundary).length)).toBe(1);
+   await notice.evaluateAll(ns=>ns.forEach(n=>(n as HTMLElement).dataset.previousBoundary='true'));
+  }else await expect(notice).toHaveCount(0);
   if(point[1]===-6 || !free){
    await page.screenshot({path:info.outputPath(free?'fill-open.png':'fill-closed.png')});
   }
@@ -430,7 +438,8 @@ test('Boundary and composite show selection diagnostics and retain the selected 
  await options.getByRole('button',{name:'关闭',exact:true}).click();
  await command(page,'边界','geometry.surface-boundary');
  const d=page.getByRole('dialog');
- await expect(d).toContainText('0.00001 mm');
+ await expect(d.getByRole('radio',{name:'自动',exact:true})).toBeChecked();
+ await expect(d).not.toContainText('0.00001 mm');
  await pick(0);await pick(2);
  await expect.poll(icons).toEqual({name:'curve-warning',count:2});
  await expect(page.locator('.cad-curve-feedback,.workbench-view-dock')).toHaveCount(0);
@@ -618,8 +627,8 @@ test('profile template exports a pad and places an editable copy in another Part
  };
  let dialog=await open(seed.id);
  await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();
- await dialog.getByRole('combobox',{name:'模板来源'}).click();
- await page.locator('.ant-select-item-option').getByText(seed.sourceName,{exact:true}).click();
+ await treeNavigator(page)(seed.sourceName);
+ await page.getByRole('treeitem').filter({hasText:seed.sourceName}).first().click();
  const downloading=page.waitForEvent('download');
  await dialog.getByRole('button',{name:'导出模板'}).click();
  const path=info.outputPath('spacer.occcad-feature.json');

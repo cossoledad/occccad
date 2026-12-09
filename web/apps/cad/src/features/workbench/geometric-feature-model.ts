@@ -8,9 +8,9 @@ export const geometryCommands=(Object.keys(geometryNames) as GeometryKind[]).fil
 export const directFaceKind=(kind:GeometryKind)=>kind==='MOVE_PLANAR_FACE'||kind==='RESIZE_BORE';
 export const geometryBodyKind=(kind:GeometryKind)=>directFaceKind(kind)||kind==='CYLINDRICAL_WRAP'||kind==='THICKEN'||kind==='SECTION_SOLID'||kind==='CLOSE_SURFACE';
 export const geometryMultipleKind=(kind:GeometryKind)=>['COMPOSITE','SECTION_SOLID','SURFACE_LOFT','SURFACE_FILL','SURFACE_JOIN','SURFACE_SEW'].includes(kind);
-// Display the mm value resolved by the service (100 modelling resolutions).
+// Seed for numeric editing. The Worker derives AUTO accuracy from the frozen geometry.
 export const automaticGeometryToleranceMM=1e-5;
-export function hasGeometryTolerance(d:GeometricFeatureDefinition){return !!d.surface||d.kind==="SPLINE"||d.kind==="SURFACE_EXTRUDE"}
+export function hasGeometryTolerance(d:GeometricFeatureDefinition){return !!d.surface||["SPLINE","HELIX","CYLINDRICAL_WRAP","SURFACE_EXTRUDE"].includes(d.kind)}
 export function defaultGeometricFeature(kind:GeometryKind):Feature{
  const geometry:GeometricFeatureDefinition={kind,inputs:[],parameters:{direction:[0,0,0],origin:[0,0,0],distance:kind==='HELIX'?5:kind==='CYLINDRICAL_WRAP'?1:kind==='MOVE_PLANAR_FACE'?1:kind==='RESIZE_BORE'?10:['THICKEN','SURFACE_OFFSET'].includes(kind)?2:20,angle:kind==='HELIX'||kind==='SURFACE_REVOLVE'?360:45,start:kind==='TRIM'?.2:.5,end:.8,side:'END',tension:1}};
  if(['LINE','CIRCLE','ARC','SPLINE'].includes(kind))geometry.curve={points:Array.from({length:kind==='LINE'?2:kind==='SPLINE'?0:1},()=>({id:randomUUID(),position:[0,0,0]})),normal:[0,0,0],xDirection:[0,0,0],radius:10,startAngle:0,endAngle:90};
@@ -123,7 +123,7 @@ export function geometryFields(d:GeometricFeatureDefinition):GeometryField[]{
  if(['ROTATE','SURFACE_REVOLVE'].includes(d.kind))add('angle','角度','deg',d.parameters.angle,n=>d.parameters.angle=n);
  if(['POINT_ON_CURVE','SPLIT','TRIM'].includes(d.kind))add('start',d.kind==='TRIM'?'起始比例':'弧长比例','',d.parameters.start,n=>d.parameters.start=n);
  if(d.kind==='TRIM')add('end','终止比例','',d.parameters.end,n=>d.parameters.end=n);
- if(d.toleranceMode!=="AUTO"&&!d.surface&&['SPLINE','SURFACE_EXTRUDE'].includes(d.kind))add('tolerance','容差','mm',d.constructionTolerance??automaticGeometryToleranceMM,n=>d.constructionTolerance=n);
+ if(d.toleranceMode!=="AUTO"&&!d.surface&&hasGeometryTolerance(d))add('tolerance','容差','mm',d.constructionTolerance??automaticGeometryToleranceMM,n=>d.constructionTolerance=n);
  if(d.surface){if(d.toleranceMode!=='AUTO')add('tolerance','容差','mm',d.surface.tolerance,n=>d.surface!.tolerance=n);d.surface.boundaries?.forEach(c=>{if(c.continuity!=='G0')add(`tension:${c.id}`,'张力','',c.tension,n=>c.tension=n)})}
  if(d.kind==='G1_CONNECT')add('tension','切线系数','',d.parameters.tension,n=>d.parameters.tension=n);
  return fields;
