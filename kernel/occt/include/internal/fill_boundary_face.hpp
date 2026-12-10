@@ -12,11 +12,11 @@ struct FillEdgeDeviation {
     double distance;
     gp_Pnt point;
 };
-std::optional<FillEdgeDeviation> measure_fill_edge(const TopoDS_Edge& source,
-                                                   const TopoDS_Edge& result,
-                                                   const TopoDS_Face& face);
+std::optional<FillEdgeDeviation> measure_curve_on_face(const TopoDS_Edge& source,
+                                                       const TopoDS_Edge& result,
+                                                       const TopoDS_Face& face);
 
-enum class FillSupport { plane, ruled };
+enum class FillSupport { plane, ruled, four_sided };
 struct FillBoundaryFace {
     TopoDS_Face face;
     BRepTools_History history;

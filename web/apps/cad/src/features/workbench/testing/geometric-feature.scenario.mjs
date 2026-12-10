@@ -19,17 +19,20 @@ try{
   assert.equal(inspectFillEndpoints([[a,a]]).kind,'closed');
   const member=(...edges)=>({edges,oriented:true});
   const sides=[[a,b],[b,c],[c,q],[q,a]].map(e=>member(e));
-  const check=(kind,slots,tolerance=1e-5)=>inspectCurveInputs(kind,slots,tolerance);
+  const check=(kind,slots)=>inspectCurveInputs(kind,slots);
   assert.deepEqual(check('SURFACE_BOUNDARY',sides),{kind:'closed',markers:[a],pause:false});
   assert.deepEqual(check('SURFACE_BOUNDARY',[null,sides[1]]).markers,[b,c]);
   assert.deepEqual(check('SURFACE_BOUNDARY',[sides[0],member([c,b])]).markers,[b,c]);
-  assert.equal(check('SURFACE_BOUNDARY',[member([a,b]),member([[1.0005,0,0],c])],.001).kind,'endpoint');
-  assert.deepEqual(inspectCurveInputs('SURFACE_BOUNDARY',sides).markers,[]);
+  assert.equal(check('SURFACE_BOUNDARY',[member([a,b]),member([[1.0005,0,0],c])]).kind,'warning');
+  assert.deepEqual(inspectCurveInputs('SURFACE_BOUNDARY',sides).markers,[a]);
   assert.equal(check('SUPPORTED_FILL',[...sides,sides[0]]).kind,'warning');
   assert.equal(check('COMPOSITE',sides.slice(0,2)).kind,'endpoint');
   assert.deepEqual(check('COMPOSITE',[sides[0],sides[2],sides[1]]).markers,[c,q]);
   assert.equal(check('SURFACE_FILL',[sides[0],sides[2]]).pause,true);
   assert.equal(check('SURFACE_FILL',[undefined]).pause,false);
+  const large=sides.map(s=>member(...s.edges.map(e=>e.map(p=>[1e8+p[0],p[1],p[2]]))));
+  assert.equal(check('SURFACE_FILL',large).pause,false);
+  assert.equal(check('SURFACE_FILL',[sides[0],member([[1.0005,0,0],c]),sides[2],sides[3]]).pause,false);
   assert.equal(check('SURFACE_LOFT',[sides[0],member([c,q],[q,a])]).kind,'warning');
   assert.equal(check('SURFACE_BLEND',[member([a,a]),sides[0]]).kind,'warning');
   assert.deepEqual(check('G1_CONNECT',[sides[0],sides[2]]).markers,[b,c]);
@@ -37,15 +40,15 @@ try{
   for(const k of ['SURFACE_EXTRUDE','SURFACE_REVOLVE'])assert.equal(check(k,[member(...loop)]).kind,'closed');
   const picked=id=>({kind:'visual',documentId:'part',versionId:'v',featureId:'sketch',entityId:id});
   const view={document:{id:'part',versionId:'v'},sketchVisualization:{primitives:[{featureId:'sketch',id:'ab',semantic:'SKETCH_CURVE',positions:[a,b]},{featureId:'sketch',id:'cb',semantic:'SKETCH_CURVE',positions:[c,b]}]}};
-  const session={kind:'SURFACE_BOUNDARY',members:[{selections:[picked('ab')]},{selections:[picked('cb')],reversed:true}],tolerance:.00001};
+  const session={kind:'SURFACE_BOUNDARY',members:[{selections:[picked('ab')]},{selections:[picked('cb')],reversed:true}]};
   assert.equal(displayCurveInputs(view,session).kind,'endpoint');
   session.members[1].selections[0].versionId='older';
   assert.deepEqual(displayCurveInputs(view,session).markers,[]);
   for(const k of ['SPLINE','SURFACE_EXTRUDE','SURFACE_FILL','SURFACE_BOUNDARY','SURFACE_SEW']){
    const d=defaultGeometricFeature(k).geometry;
-   assert.equal(d.toleranceMode,'AUTO');assert.equal(d.surface?.tolerance??d.constructionTolerance,1e-5);
+   assert.equal(d.toleranceMode,undefined);assert.equal(d.surface?.tolerance??d.constructionTolerance,undefined);
    assert(!geometryFields(d).some(f=>f.slot==='geometry:tolerance'));
-   d.toleranceMode='MANUAL';assert(geometryFields(d).some(f=>f.slot==='geometry:tolerance'));
+   d.toleranceMode='MANUAL';assert(!geometryFields(d).some(f=>f.slot==='geometry:tolerance'));
   }
  }
  const facts={isMock:false,hostType:'PART',targetType:'PART',sketchActive:false,canEdit:true,rootCanEdit:true,busy:false,selectionKind:'',selectionCount:0,hasWorkingBody:false,moveReceiptPending:false};

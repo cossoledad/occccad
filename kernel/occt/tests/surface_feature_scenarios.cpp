@@ -171,6 +171,29 @@ TEST(SurfaceFeature, G0FillConnectsUnorderedAndReversedEdgesWithHistory) {
     s.inputs.push_back(source_input(k, k.evaluateGeometryFeature(rectangle("second", 20))));
     EXPECT_THROW(k.evaluateGeometryFeature(s), std::invalid_argument);
 }
+TEST(SurfaceFeature, ManagedFillPreservesNarrowSlotAndRejectsNearbyLoops) {
+    OcctKernel k;
+    auto contour=[&](const char* id,const std::vector<Vec3>& points) {
+        GeometryFeatureSpec s;
+        s.operation="SURFACE_FILL"; s.feature_id=id; s.automatic_tolerance=true;
+        for(size_t i=0;i<points.size();++i)
+            s.inputs.push_back(source_input(k,k.evaluateGeometryFeature(
+                source_line(std::string(id)+std::to_string(i),points[i],points[(i+1)%points.size()]))));
+        return s;
+    };
+    auto s=contour("slot",{{0,0,0},{20,0,0},{20,10,0},{10.0002,10,0},{10.0002,2,0},
+                            {10,2,0},{10,10,0},{0,10,0}});
+    const auto result=k.evaluateGeometryFeature(s);
+    EXPECT_EQ(k.getTopologySummary(result.geometry_id).edge_count,8u);
+    EXPECT_NEAR(surface_area(k,result.geometry_id),200-.0002*8,1e-7);
+    auto left=contour("left",{{0,0,0},{10,0,0},{10,10,0},{0,10,0}});
+    auto right=contour("right",{{10.0002,0,0},{20,0,0},{20,10,0},{10.0002,10,0}});
+    left.inputs.insert(left.inputs.end(),right.inputs.begin(),right.inputs.end());
+    EXPECT_THROW(k.evaluateGeometryFeature(left),std::invalid_argument);
+    auto open=contour("open",{{0,0,0},{10,0,0},{10,10,0},{0,10,0}});
+    open.inputs.back()=source_input(k,k.evaluateGeometryFeature(source_line("gap",{0,10,0},{0,.0002,0})));
+    EXPECT_THROW(k.evaluateGeometryFeature(open),std::invalid_argument);
+}
 TEST(SurfaceFeature, FillsImportedAP242BoundaryFromIssue4) {
     OcctKernel kernel;
     const auto path = std::filesystem::path(OCCCCAD_MODEL_FIXTURE_DIR) / "issue-4-fill.step";

@@ -15,7 +15,7 @@ import {parseParameterSource,parameterSourceText} from './parameter-editor';
 import {useFeaturePreview} from './use-feature-preview';
 import {useFeatureDialogFeedback} from './use-feature-dialog-feedback';
 import {acceptsGeometryReference,bindGeometryReference,bindGeometricInput,wholeSurfaceResultSelection} from './geometric-input-selection';
-import {directFaceKind,hasGeometryTolerance,automaticGeometryToleranceMM,editGeometryPoint,geometryFields,geometryInputIdentity,geometryInputAvailable,geometryInputName,geometryInputSelections,geometryInputRoles,geometryNames,geometryReady,geometryBodyKind,geometryMultipleKind,pointInput,sketchGeometryInput,splineControlMode,syncSurfaceControls,type GeometryReferenceRole,type PointEdit} from './geometric-feature-model';
+import {directFaceKind,editGeometryPoint,geometryFields,geometryInputIdentity,geometryInputAvailable,geometryInputName,geometryInputSelections,geometryInputRoles,geometryNames,geometryReady,geometryBodyKind,geometryMultipleKind,pointInput,sketchGeometryInput,splineControlMode,syncSurfaceControls,type GeometryReferenceRole,type PointEdit} from './geometric-feature-model';
 
 type Props={onCurveInputs:(session?:CurveInputSession)=>void;view:DocumentView;feature:Feature;digest?:string;unit:DisplayLengthUnit;onClose:()=>void;onApply:(input:Record<string,unknown>)=>Promise<unknown>;onPreview:(artifact?:Artifact,operation?:Feature['operation'])=>void;onSelectionSession:(session?:FeatureSelectionSession)=>void};
 import {SurfaceControlFields,surfaceReferenceFields,setGeometryReference,type GeometryReferenceField as ReferenceField} from './surface-control-fields';
@@ -128,14 +128,7 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
    else curveMembers[index]=member;
   }
  }
- let checkTolerance=draft.geometry!.surface?.tolerance;
- if((kind==='SURFACE_BOUNDARY'||supportedFill) && draft.geometry!.toleranceMode!=='AUTO' && committed['geometry:tolerance']){
-  try{
-   const source=parseParameterSource(committed['geometry:tolerance'],unit);
-   checkTolerance=source.kind==='LITERAL'&&['mm','cm','m','in'].includes(source.unit)?displayLengthToMillimeters(source.value,source.unit as DisplayLengthUnit):undefined;
-  }catch{checkTolerance=undefined}
- }
- const boundaryToken=JSON.stringify([curveKind,curveMembers,checkTolerance]);
+ const boundaryToken=JSON.stringify([curveKind,curveMembers]);
  const [pausedBoundary,setPausedBoundary]=useState<string>();
  const selectionToken=JSON.stringify(selections);
  useEffect(()=>{
@@ -162,7 +155,7 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
  const deviationPoint=kind==='SURFACE_FILL' && !pending ? fillDeviation(failure??preview.failure)?.point : undefined;
  useEffect(()=>{
   if(!curveKind||!validRevision)return;
-  onCurveInputs({kind:curveKind,members:curveMembers,deviationPoint,tolerance:checkTolerance,documentId:view.document.id,versionId:base,
+  onCurveInputs({kind:curveKind,members:curveMembers,deviationPoint,documentId:view.document.id,versionId:base,
    report:pause=>setPausedBoundary(pause?boundaryToken:undefined)});
   return ()=>onCurveInputs();
  },[curveKind,boundaryToken,onCurveInputs,base,validRevision,deviationPoint?.join(",")]);
@@ -184,10 +177,6 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
    <SurfaceControlFields onSelectInput={input=>form.select?.(inputVisuals(input))} activeField={picking} view={view} feature={draft} change={change} renderPick={referenceField} renderTension={id=>{const field=fields.find(f=>f.slot===`geometry:tension:${id}`);return field?fieldInput(field):null}}/>
    {kind==='SURFACE_SWEEP'&&!draft.geometry!.surface?.guide&&<CommandField label="截面姿态"><Segmented<'CORRECTED_FRENET'|'FRENET'> value={draft.geometry!.surface!.frameMode==='FRENET'?'FRENET':'CORRECTED_FRENET'} options={[{label:'修正标架',value:'CORRECTED_FRENET'},{label:'曲率标架',value:'FRENET'}]} onChange={frameMode=>change(f=>{f.geometry!.surface!.frameMode=frameMode})}/></CommandField>}
    {(kind==='SURFACE_LOFT'||kind==='SECTION_SOLID')&&<CommandField label="直纹"><Switch aria-label="直纹曲面" disabled={!!(draft.geometry!.surface!.spine||draft.geometry!.surface!.guide)} checked={draft.geometry!.surface!.ruled} onChange={ruled=>change(f=>{f.geometry!.surface!.ruled=ruled})}/></CommandField>}
-   {hasGeometryTolerance(draft.geometry!)&&<CommandField label="容差模式" width="content"><Segmented aria-label="容差模式" value={draft.geometry!.toleranceMode??'MANUAL'} options={[{label:'自动',value:'AUTO'},{label:'手动',value:'MANUAL'}]} onChange={mode=>change(f=>{
-    const d=f.geometry!;d.toleranceMode=mode as 'AUTO'|'MANUAL';
-    if(mode==='AUTO'){if(d.surface)d.surface.tolerance=automaticGeometryToleranceMM;else d.constructionTolerance=automaticGeometryToleranceMM}
-   })}/></CommandField>}
    {mainFields.length===1?fieldInput(mainFields[0]):mainFields.length>1&&<CommandGroup label="参数">{mainFields.map(fieldInput)}</CommandGroup>}
    {kind==='EXTEND'&&<CommandField label="延伸端"><Segmented<'START'|'END'|'BOTH'> value={draft.geometry!.parameters.side} options={[{label:'起点',value:'START'},{label:'终点',value:'END'},{label:'两端',value:'BOTH'}]} onChange={side=>change(f=>{f.geometry!.parameters.side=side})}/></CommandField>}
    {geometryBodyKind(kind)&&<><CommandField label="实体操作"><Segmented value={draft.operation} options={directFaceKind(kind)?[{label:kind==='RESIZE_BORE'?'缩小':'向外',value:'ADD'},{label:kind==='RESIZE_BORE'?'扩大':'向内',value:'REMOVE'}]:[...(!feature.id?[{label:'新实体',value:'NEW_BODY'}]:[]),{label:'添加',value:'ADD'},{label:'切除',value:'REMOVE'},{label:'交集',value:'INTERSECT'}]} onChange={operation=>{change(f=>{f.operation=operation as Feature['operation']});if(operation!=='NEW_BODY'&&!directFaceKind(kind)&&!draft.bodyId)setPicking('body')}}/></CommandField>{draft.operation!=='NEW_BODY'&&!directFaceKind(kind)&&<FeaturePickField compact label="目标实体" value={view.part?.bodies.find(b=>b.id===draft.bodyId)?.name??'未选择'} active={picking==='body'} disabled={!!feature.id} selected={!!draft.bodyId} onActivate={()=>setPicking('body')} onClear={!feature.id&&draft.bodyId?()=>change(f=>{delete f.bodyId}):undefined}/>}</>}

@@ -60,6 +60,7 @@ struct GeometrySurfaceDefinition {
     bool ruled{}, has_keep_point{}, has_second_keep_point{};
     std::string frame_mode;
     double tolerance{};
+    double repair_limit{}; // Worker-local distance limit computed from frozen inputs.
     Vec3 keep_point;
     Vec3 second_keep_point;
     std::optional<GeometryFeatureInput> spine, guide;

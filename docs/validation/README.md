@@ -6,6 +6,7 @@
 | 实体能力与改参 | [工程零件验收](solid-modeling-workflows.md) | 材料、持久引用、编辑和冷重建 |
 | 零件持续建模 | [工程场景与复测方法](part-feature-performance.md) | 精确结果、引用、历史和用户操作耗时 |
 | 装配与机构 | [求解器](../../kernel/assembly/README.md)、[合同](../../tests/assembly-contract/README.md)、[重放](../../tests/assembly-corpus/README.md) | 约束残差、分支、自由度、预算与失败分类 |
+| 几何容差与曲面填充 | [双样件对照](fill-accuracy.md) | 端点、构造、逼近、最终逐边偏差、曲率变化及冷重建 |
 | 几何交换 | [交换语料](../../tests/exchange-corpus/README.md) | 单位、结构、表示类型、颜色、可恢复的警告 |
 | 浏览器操作与显示 | [Web 测试](../../web/apps/cad/README.md)、[工作台](../guides/workbench.md) | 树与视区选择、预览取消、真实绘制及提交回执 |
 

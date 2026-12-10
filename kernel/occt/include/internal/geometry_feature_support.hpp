@@ -18,6 +18,12 @@ inline constexpr double tolerance = 1e-7;
 // Both curve construction and surface fitting use an absolute distance in mm.
 // A difficult fit may refine the candidate, never widen this acceptance budget.
 inline bool valid_construction_tolerance(double mm) { return mm >= tolerance && mm <= 0.01; }
+struct ModelingAccuracy {
+    double repair, target, acceptance;
+};
+ModelingAccuracy modeling_accuracy(const GeometryFeatureSpec& spec,
+                                   const std::vector<GeometryFeatureBuild>& inputs,
+                                   const std::function<void()>& check);
 gp_Pnt point(const Vec3&);
 gp_Dir direction(const Vec3&);
 std::string key(const SemanticTopologyRef&);

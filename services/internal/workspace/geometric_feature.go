@@ -68,7 +68,7 @@ type GeometryOperationParameters struct {
 type GeometrySurfaceDefinition struct {
 	Ruled      bool                      `json:"ruled"`
 	FrameMode  string                    `json:"frameMode,omitempty"`
-	Tolerance  float64                   `json:"tolerance"` // mm, explicit construction/connection policy
+	Tolerance  float64                   `json:"tolerance,omitempty"` // Explicit accuracy of a historical definition, in mm.
 	Spine      *GeometricInput           `json:"spine,omitempty"`
 	Guide      *GeometricInput           `json:"guide,omitempty"`
 	Sections   []GeometrySectionControl  `json:"sections,omitempty"`
@@ -125,42 +125,31 @@ func isEngineeringSurface(kind string) bool {
 	return strings.HasPrefix(kind, "SURFACE_") && kind != "SURFACE_EXTRUDE" || kind == "SECTION_SOLID" || kind == "CLOSE_SURFACE"
 }
 
-// Starting accuracy in mm. AUTO passes a separate policy flag so the kernel
-// can bound fitting against the actual input shapes.
-const geometricResolutionMM = 1e-7
-const automaticGeometryToleranceMM = 100 * geometricResolutionMM
-
-func setGeometryTolerancePolicy(d *GeometricFeatureDefinition) error {
+// Only new commands are canonicalized here. Reading an immutable revision
+// keeps the recorded numeric parameter and its expressions available.
+func setGeometryTolerancePolicy(d *GeometricFeatureDefinition) {
 	if d == nil {
-		return nil
+		return
 	}
-	var value *float64
-	if isEngineeringSurface(d.Kind) {
-		if d.Surface == nil {
-			d.Surface = &GeometrySurfaceDefinition{}
-		}
-		value = &d.Surface.Tolerance
-	} else if d.Kind == "SPLINE" || d.Kind == "SURFACE_EXTRUDE" || d.Kind == "HELIX" || d.Kind == "CYLINDRICAL_WRAP" {
-		value = &d.ConstructionTolerance
+	if d.Surface == nil && isEngineeringSurface(d.Kind) {
+		d.Surface = &GeometrySurfaceDefinition{}
 	}
-	if value == nil {
-		if d.ToleranceMode != "" {
-			return fmt.Errorf("%w: GEOMETRY_TOLERANCE_MODE_INVALID", ErrValidation)
-		}
-		return nil
+	d.ToleranceMode = ""
+	d.ConstructionTolerance = 0
+	if d.Surface != nil {
+		d.Surface.Tolerance = 0
 	}
-	if d.ToleranceMode == "MANUAL" || d.ToleranceMode == "" && *value != 0 {
-		if !finite(*value) || *value < geometricResolutionMM || *value > .01 {
-			return fmt.Errorf("%w: GEOMETRY_TOLERANCE_OUT_OF_RANGE", ErrValidation)
-		}
-		return nil
+}
+
+func managedGeometryAccuracy(d *GeometricFeatureDefinition) bool {
+	if d.ToleranceMode == "AUTO" {
+		return true
 	}
-	if d.ToleranceMode != "" && d.ToleranceMode != "AUTO" {
-		return fmt.Errorf("%w: GEOMETRY_TOLERANCE_MODE_INVALID", ErrValidation)
+	if d.ConstructionTolerance != 0 || d.Surface != nil && d.Surface.Tolerance != 0 {
+		return false
 	}
-	d.ToleranceMode = "AUTO"
-	*value = automaticGeometryToleranceMM
-	return nil
+	return isEngineeringSurface(d.Kind) || d.Kind == "SPLINE" || d.Kind == "SURFACE_EXTRUDE" ||
+		d.Kind == "HELIX" || d.Kind == "CYLINDRICAL_WRAP" || d.Kind == "INTERSECTION"
 }
 
 func isGeometryBodyFeature(kind string) bool { return slices.Contains(geometryBodyKinds, kind) }
@@ -220,7 +209,7 @@ func validateGeometricFeature(f Feature, earlier map[string]Feature, model PartM
 		return fmt.Errorf("%w: IMPORT_DEFINITION_REQUIRED", ErrValidation)
 	}
 	if isEngineeringSurface(d.Kind) {
-		if d.Surface == nil || (math.IsNaN(d.Surface.Tolerance) || math.IsInf(d.Surface.Tolerance, 0)) || d.Surface.Tolerance < 1e-7 || d.Surface.Tolerance > 1e-2 {
+		if d.Surface == nil || (math.IsNaN(d.Surface.Tolerance) || math.IsInf(d.Surface.Tolerance, 0)) || d.Surface.Tolerance != 0 && d.Surface.Tolerance < 1e-7 || d.Surface.Tolerance > 1e-2 {
 			return fmt.Errorf("%w: SURFACE_TOLERANCE_OUT_OF_RANGE", ErrValidation)
 		}
 		if (d.Kind == "SURFACE_LOFT" || d.Kind == "SECTION_SOLID") && (len(d.Inputs) < 2 || len(d.Inputs) > 32) {
@@ -389,7 +378,7 @@ func geometryParameters(d *GeometricFeatureDefinition) []geometricParameter {
 		}
 	}
 	if d.Surface != nil {
-		if d.ToleranceMode != "AUTO" {
+		if d.ToleranceMode != "AUTO" && d.Surface.Tolerance != 0 {
 			add("tolerance", "Tolerance", "mm", &d.Surface.Tolerance)
 		}
 		for i := range d.Surface.Boundaries {
@@ -645,13 +634,12 @@ func (s *Service) geometryFeatureSpec(ctx context.Context, requestID string, mod
 		return nil, fmt.Errorf("%w: GEOMETRY_DEFINITION_REQUIRED", ErrValidation)
 	}
 	spec := &compiledGeometryFeature{GeometryFeatureSpec: &workerv1.GeometryFeatureSpec{FeatureId: f.ID, ResultId: "result", Operation: d.Kind, Parameters: &workerv1.GeometryOperationDefinition{Direction: geometryVec(d.Parameters.Direction), Origin: geometryVec(d.Parameters.Origin), Distance: d.Parameters.Distance, Angle: d.Parameters.Angle * math.Pi / 180, Start: d.Parameters.Start, End: d.Parameters.End, Side: d.Parameters.Side, Tension: d.Parameters.Tension}}}
-	spec.AutomaticTolerance = d.ToleranceMode == "AUTO"
-	spec.ConstructionTolerance = d.ConstructionTolerance
-	if spec.ConstructionTolerance == 0 {
-		spec.ConstructionTolerance = 1e-7
-	}
-	if d.Surface != nil {
-		spec.ConstructionTolerance = d.Surface.Tolerance
+	spec.AutomaticTolerance = managedGeometryAccuracy(d)
+	if !spec.AutomaticTolerance {
+		spec.ConstructionTolerance = d.ConstructionTolerance
+		if d.Surface != nil {
+			spec.ConstructionTolerance = d.Surface.Tolerance
+		}
 	}
 	if d.Kind == "IMPORTED" {
 		seed, err := s.importSeed(ctx, f)
@@ -674,7 +662,7 @@ func (s *Service) geometryFeatureSpec(ctx context.Context, requestID string, mod
 		return frame, err
 	}
 	if d.Surface != nil {
-		spec.Surface = &workerv1.GeometrySurfaceDefinition{Ruled: d.Surface.Ruled, FrameMode: d.Surface.FrameMode, Tolerance: d.Surface.Tolerance}
+		spec.Surface = &workerv1.GeometrySurfaceDefinition{Ruled: d.Surface.Ruled, FrameMode: d.Surface.FrameMode, Tolerance: spec.ConstructionTolerance}
 		if d.SecondKeepPoint != nil {
 			frame, err := resolve(*d.SecondKeepPoint)
 			if err != nil {

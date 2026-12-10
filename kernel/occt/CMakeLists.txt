@@ -15,6 +15,7 @@ add_library(occccad_occt_kernel STATIC
     src/shell_corner.cpp
     src/exchange_graph.cpp
     src/sketch_curve.cpp
+    src/geometry_accuracy.cpp
     src/geometry_feature.cpp
     src/surface_feature.cpp
     src/fill_boundary_face.cpp

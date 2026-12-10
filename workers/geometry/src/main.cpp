@@ -1595,8 +1595,10 @@ public:
         result.result_id = input.result_id();
         result.operation = input.operation();
         result.automatic_tolerance = input.automatic_tolerance();
-        result.construction_tolerance =
-            input.construction_tolerance() > 0 ? input.construction_tolerance() : 1e-7;
+        // Current commands send intent and frozen geometry. Numeric budgets are
+        // consumed only when replaying a definition with explicit accuracy.
+        if (!result.automatic_tolerance && input.construction_tolerance() != 0)
+            result.construction_tolerance = input.construction_tolerance();
         for(const auto& v:input.inputs())result.inputs.push_back(read_geometry_input(v,read,&sources));
         const auto& c=input.curve();for(const auto& v:c.points()){occccad::kernel::GeometryControlPoint point{v.id(),vec(v.position()),{}};for(const auto& r:v.sources())point.sources.push_back({r.feature_id(),r.output_slot(),{r.source_ids().begin(),r.source_ids().end()}});result.curve.points.push_back(std::move(point));}
         result.curve.normal=vec(c.normal());result.curve.x_direction=vec(c.x_direction());result.curve.radius=c.radius();result.curve.start_angle=c.start_angle();result.curve.end_angle=c.end_angle();result.curve.degree=c.degree();
@@ -1606,7 +1608,7 @@ public:
         const auto& surface = input.surface();
         result.surface.ruled = surface.ruled();
         result.surface.frame_mode = surface.frame_mode();
-        result.surface.tolerance = surface.tolerance();
+        result.surface.tolerance = result.automatic_tolerance ? 0 : surface.tolerance();
         result.surface.has_keep_point = surface.has_keep_point();
         result.surface.has_second_keep_point = surface.has_second_keep_point();
         if (surface.has_second_keep_point())

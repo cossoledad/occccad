@@ -2,6 +2,7 @@
 
 | 输入 | 用途 |
 |---|---|
+| `issue-4-fill.step`、`fill-four-splines.step` | [曲面填充精度对照](../../docs/validation/fill-accuracy.md)，分别选取 Curve.1–4 和 Curve.3–6 |
 | 根目录的五份 STEP | 零件建模及交换回归，配套参考图在 `analysis-assets/` |
 | `*.3dreplay` | 装配求解器的冻结输入、约束和原始状态，可离线重放 |
 | `sketch/` | 草图求解回归输入 |

@@ -211,7 +211,7 @@ func TestSurfaceShapeControlBorderGuideAssociation(t *testing.T) {
 	}
 }
 
-func TestBoundaryAutomaticAndManualDeviation(t *testing.T) {
+func TestBoundaryGapCannotBeBridgedByClientTolerance(t *testing.T) {
 	f := newSketchWorkflowFixture(t)
 	_, bottom := controlLine(t, f, [3]float64{}, [3]float64{10, 0, 0})
 	_, right := controlLine(t, f, [3]float64{10, 0.0005, 0}, [3]float64{10, 8, 0})
@@ -229,8 +229,8 @@ func TestBoundaryAutomaticAndManualDeviation(t *testing.T) {
 		t.Fatal("failed preview advanced the document", err)
 	}
 	d.ToleranceMode = "MANUAL"
-	_, feature := surfaceCreate(t, f, d)
-	if feature.Geometry.Surface.Tolerance != .002 || feature.Geometry.ToleranceMode != "MANUAL" {
-		t.Fatal("accepted patch lost its manual deviation")
+	req.RequestID = uuid.NewString()
+	if _, err := f.service.PreviewCommand(f.ctx, f.documentID, req); err == nil || !strings.Contains(err.Error(), "SURFACE_BOUNDARY_ORDERED_LOOP_REQUIRED") {
+		t.Fatal("client tolerance changed topology", err)
 	}
 }

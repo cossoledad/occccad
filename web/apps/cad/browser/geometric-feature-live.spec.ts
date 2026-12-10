@@ -412,7 +412,7 @@ test('Fill reports free ends in the viewport and feature quantity previews wait 
  expect((await document(page,seed.id)).part.features.at(-1).length).toBe(8);
 });
 
-test('Boundary and composite show selection diagnostics and retain the selected tolerance mode',async({page},info)=>{
+test('Boundary and composite show selection diagnostics with system-managed accuracy',async({page},info)=>{
  await login(page);
  const seed=await page.evaluate(async()=>{
   const {restApi:api}=await import('/src/api.ts');
@@ -438,7 +438,7 @@ test('Boundary and composite show selection diagnostics and retain the selected 
  await options.getByRole('button',{name:'关闭',exact:true}).click();
  await command(page,'边界','geometry.surface-boundary');
  const d=page.getByRole('dialog');
- await expect(d.getByRole('radio',{name:'自动',exact:true})).toBeChecked();
+ await expect(d.getByRole('radio',{name:'自动',exact:true})).toHaveCount(0);
  await expect(d).not.toContainText('0.00001 mm');
  await pick(0);await pick(2);
  await expect.poll(icons).toEqual({name:'curve-warning',count:2});
@@ -450,21 +450,46 @@ test('Boundary and composite show selection diagnostics and retain the selected 
  await expect.poll(icons).toEqual({name:'curve-closed',count:1});
  await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
  let v=await document(page,seed.id);
- const boundary=v.part.features.at(-1);expect(boundary.geometry.toleranceMode).toBe('AUTO');expect(boundary.geometry.surface.tolerance).toBe(1e-5);
+ const boundary=v.part.features.at(-1);expect(boundary.geometry.surface.tolerance).toBeUndefined();
  const reopen=async()=>{
   await treeNavigator(page)(boundary.name,`/feature:${boundary.id}`);
   await page.locator(`[role=treeitem][data-tree-key$="/feature:${boundary.id}"]`).getByText(boundary.name,{exact:true}).dblclick();
   await expect.poll(icons).toEqual({name:'curve-closed',count:1});
  };
- for(const mode of ['手动','自动']){
-  await reopen();await d.getByText(mode,{exact:true}).click();
-  if(mode==='手动'){const field=d.getByRole('combobox',{name:/^容差/});await field.fill('0.002');await field.blur()}
-  await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
-  v=await document(page,seed.id);const f=v.part.features.find((f:{id:string})=>f.id===boundary.id);
-  expect(f.geometry.toleranceMode).toBe(mode==='自动'?'AUTO':'MANUAL');expect(f.geometry.surface.tolerance).toBe(mode==='自动'?1e-5:.002);
-  expect(v.part.parameters.filter((p:{ownerFeatureId:string;propertySlot:string})=>p.ownerFeatureId===f.id&&p.propertySlot==='geometry:tolerance')).toHaveLength(mode==='自动'?0:1);
- }
+ await reopen();
+ await expect(d.getByRole('combobox',{name:/^容差/})).toHaveCount(0);
+ expect(v.part.parameters.filter((p:{propertySlot:string})=>p.propertySlot==='geometry:tolerance')).toHaveLength(0);
+ await d.getByRole('button',{name:/取\s*消/}).click();
 });
+
+for (const [filename, count] of [['issue-4-fill.step',4], ['fill-four-splines.step',6]] as const) {
+ test(`STEP fill with managed accuracy: ${filename}`, async ({page})=>{
+  await login(page);
+  const content=fs.readFileSync(`../../../tests/test.data/${filename}`,'utf8');
+  const job=await page.evaluate(async ({filename,content})=>{
+   const {restApi}=await import('/src/api.ts');
+   return restApi.importDocument(new File([content],filename));
+  },{filename,content});
+  const imported=()=>page.evaluate(async id=>(await import('/src/api.ts')).restApi.getJob(id),job.id);
+  await expect.poll(async()=>(await imported()).state,{timeout:60_000}).toBe('SUCCEEDED');
+  const id=(await imported()).documentId!;
+  try {
+   const v=await document(page,id);
+   const curves=v.part.features.filter((f:any)=>f.result?.domain==='WIRE_SET');
+   expect(curves).toHaveLength(count);
+   await page.goto(`/documents/${id}`);await geometryTab(page);await command(page,'填充');
+   const d=page.getByRole('dialog',{name:'填充',exact:true});
+   for(const curve of curves.slice(-4)) await selectTree(page,curve.id,curve.name);
+   await expect(d).not.toContainText('容差模式');
+   await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();
+   await expect(d).toHaveCount(0);
+   const committed=await document(page,id), feature=committed.part.features.at(-1);
+   expect(committed.artifacts[feature.result.geometryKey].topology).toMatchObject({faces:1,edges:4});
+  } finally {
+   await page.evaluate(async id=>(await import('/src/api.ts')).restApi.deleteDocument(id),id);
+  }
+ });
+}
 
 test('Fill locates a measured deviation and accepts a corrected five-edge loop at automatic tolerance',async({page},info)=>{
  await login(page);
@@ -507,7 +532,7 @@ test('Fill locates a measured deviation and accepts a corrected five-edge loop a
  await page.screenshot({path:info.outputPath('fill-corrected.png')});
  await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
  const v=await document(page,seed.id),f=v.part.features.at(-1);
- expect(f.geometry.toleranceMode).toBe('AUTO');expect(f.geometry.surface.tolerance).toBe(1e-5);
+ expect(f.geometry.toleranceMode).toBeUndefined();expect(f.geometry.surface.tolerance).toBeUndefined();
  expect(v.artifacts[f.result.geometryKey].topology).toMatchObject({faces:1,edges:5,vertices:5});
  await expect.poll(markers).toEqual([]);
 });

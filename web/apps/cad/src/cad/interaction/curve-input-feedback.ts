@@ -59,7 +59,7 @@ export type CurveInputMember = {
 };
 export type CurveInputSession = {
     kind: CurveInputKind; documentId: string; versionId: string; members: (CurveInputMember|null)[];
-    tolerance?: number; deviationPoint?: Vec3; report: (pause: boolean) => void;
+    deviationPoint?: Vec3; report: (pause: boolean) => void;
 };
 export type CurveMarkerKind = 'endpoint' | 'closed' | 'warning';
 type CurveFeedback = { kind: CurveMarkerKind; markers: Vec3[]; pause: boolean };
@@ -101,7 +101,7 @@ function displayMember(view: DisplayDocumentView, member: CurveInputMember): Mem
 }
 
 export function inspectCurveInputs(
-    kind: CurveInputKind, slots: (Member|null|undefined)[], tolerance?: number): CurveFeedback {
+    kind: CurveInputKind, slots: (Member|null|undefined)[]): CurveFeedback {
     const members = slots.filter((m): m is Member => !!m);
     if (!members.length || slots.includes(undefined)) return feedback('endpoint');
     const edges = members.flatMap(m => m.edges);
@@ -119,11 +119,10 @@ export function inspectCurveInputs(
             const pairs: EdgeEnds[] = m.oriented && n.oriented ? [[a[1], b[0]]] :
                 a.flatMap(x => b.map(y => [x, y] as EdgeEnds));
             const pair = pairs.reduce((p, q) => distance(...p) <= distance(...q) ? p : q);
-            if (tolerance !== undefined && !touching(...pair, tolerance)) return feedback('warning', pair);
+            if (!touching(...pair, 1e-7)) return feedback('warning', pair);
         }
         if (members.length < 4) return feedback('endpoint', members.at(-1)!.edges[0]);
-        if (tolerance === undefined) return feedback('endpoint');
-        const loop = inspectFillEndpoints(edges, tolerance);
+        const loop = inspectFillEndpoints(edges);
         return loop.kind === 'closed' ? feedback('closed', [anchors[0]]) :
             feedback('warning', loop.markers.length ? loop.markers : anchors);
     }
@@ -138,10 +137,15 @@ export function inspectCurveInputs(
             }
         }
         if (check.kind === 'closed') return feedback('closed', [anchors[0]]);
-        if (check.kind === 'open') return feedback('endpoint', check.markers, kind === 'SURFACE_FILL');
+        if (check.kind === 'open') {
+            const definiteGap = check.markers.some((p, i, free) =>
+                free.every((q, j) => i === j || distance(p, q) > 0.01));
+            return feedback('endpoint', check.markers, kind === 'SURFACE_FILL' && definiteGap);
+        }
         if (check.kind === 'branch' || check.kind === 'multiple') {
             if (kind === 'SURFACE_EXTRUDE' || kind === 'SURFACE_REVOLVE') return feedback('endpoint', check.markers);
-            return feedback('warning', check.markers.length ? check.markers : anchors, kind === 'SURFACE_FILL');
+            const coarse = edges.flat().some(p => p.some(x => Math.abs(x) * 2 ** -23 >= 0.01));
+            return feedback('warning', check.markers.length ? check.markers : anchors, kind === 'SURFACE_FILL' && !coarse);
         }
         return feedback('endpoint');
     }
@@ -170,6 +174,5 @@ export function inspectCurveInputs(
 
 export function displayCurveInputs(view: DisplayDocumentView, session: CurveInputSession): CurveFeedback {
     return inspectCurveInputs(
-        session.kind, Array.from(session.members, m => m ? displayMember(view, m) : null),
-        session.tolerance);
+        session.kind, Array.from(session.members, m => m ? displayMember(view, m) : null));
 }

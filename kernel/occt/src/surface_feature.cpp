@@ -159,8 +159,10 @@ void named_boundary(GeometryFeatureBuild& out, const TopoDS_Shape& boundary, con
 GeometryFeatureBuild sewn(const std::vector<GeometryFeatureBuild>& inputs,
                           const GeometryFeatureSpec& s, const std::function<void()>& check,
                           bool join) {
-    BRepBuilderAPI_Sewing sew(s.surface.tolerance, Standard_True, Standard_True, Standard_True,
+    const double repair = s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance;
+    BRepBuilderAPI_Sewing sew(repair, Standard_True, Standard_True, Standard_True,
                               Standard_False);
+    sew.SetMaxTolerance(repair);
     std::vector<TopoDS_Shape> shapes;
     for (const auto& in : inputs) {
         check();
@@ -671,7 +673,7 @@ GeometryFeatureBuild loft(const GeometryFeatureSpec& s,
 }
 // Follow the unique mate of each endpoint. Preserve the original edge TShapes
 // for MakeFilling history, including when a traversal orientation is reversed.
-std::vector<TopoDS_Edge> fill_loop(const std::vector<TopoDS_Shape>& edges) {
+std::vector<TopoDS_Edge> fill_loop(const std::vector<TopoDS_Shape>& edges, double repair) {
     std::vector<TopoDS_Vertex> ends;
     for (const auto& shape : edges) {
         TopoDS_Vertex a, b;
@@ -688,7 +690,7 @@ std::vector<TopoDS_Edge> fill_loop(const std::vector<TopoDS_Shape>& edges) {
             const auto& a = ends[i];
             const auto& b = ends[j];
             if (!a.IsSame(b) && BRep_Tool::Pnt(a).Distance(BRep_Tool::Pnt(b)) >
-                                    std::max(BRep_Tool::Tolerance(a), BRep_Tool::Tolerance(b)))
+                                    std::min(repair,std::max(BRep_Tool::Tolerance(a), BRep_Tool::Tolerance(b))))
                 continue;
             if (mate[i] != missing || mate[j] != missing)
                 throw std::invalid_argument("SURFACE_FILL_BOUNDARY_BRANCH");
@@ -726,7 +728,7 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
     }
     if (edges.size() > 256)
         throw std::invalid_argument("SURFACE_FILL_BOUNDARY_BUDGET");
-    const auto boundary = fill_loop(edges);
+    const auto boundary = fill_loop(edges, s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance);
     const auto finish = [&](const TopoDS_Shape& face, auto& history) {
         GeometryFeatureBuild out;
         out.shape = face;
@@ -735,7 +737,9 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
         return out;
     };
     FillBoundaryFace direct;
-    if (build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::plane, check, direct))
+    if (build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::plane, check, direct) ||
+        build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::ruled, check, direct) ||
+        build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::four_sided, check, direct))
         return finish(direct.face, direct.history);
 
     const double limit = s.surface.tolerance;
@@ -769,7 +773,7 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
                         break;
                     }
                     const auto result = TopoDS::Edge(generated.First());
-                    auto deviation = measure_fill_edge(edge, result, face);
+                    auto deviation = measure_curve_on_face(edge, result, face);
                     if (!deviation) {
                         verified = false;
                         break;
@@ -799,9 +803,6 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
         } catch (const Standard_Failure&) {
             // A failed OCCT approximation can still have a verified direct construction.
         }
-        if (target == initial &&
-            build_fill_boundary_face(boundary, limit, FillSupport::ruled, check, direct))
-            return finish(direct.face, direct.history);
         if (target == refined)
             break;
     }
@@ -871,7 +872,7 @@ GeometryFeatureBuild trim(const GeometryFeatureSpec& s,
         BRepExtrema_DistShapeShape distance(keep, faces[i]);
         if (!distance.IsDone())
             throw std::invalid_argument("SURFACE_TRIM_POINT_CLASSIFICATION_FAILED");
-        if (distance.Value() <= s.surface.tolerance)
+        if (distance.Value() <= (s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance))
             seeds.push_back(i);
     }
     if (seeds.size() != 1)

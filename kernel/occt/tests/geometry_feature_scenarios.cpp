@@ -429,6 +429,7 @@ TEST(GeometryFeature, CompositeOffsetProjectionIntersectionRespectFiniteDomains)
     GeometryFeatureSpec section;
     section.feature_id = "intersection";
     section.operation = "INTERSECTION";
+    section.automatic_tolerance = true;
     section.inputs = {input(k, xz), input(k, yz)};
     const auto crossed = k.evaluateGeometryFeature(section);
     const auto cb = k.getBoundingBox(crossed.geometry_id);

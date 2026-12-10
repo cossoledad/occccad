@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/occccad/occccad/internal/modelcore"
 )
 
 func TestSurfaceKeepPointDependencyAndToleranceParameter(t *testing.T) {
@@ -27,23 +25,10 @@ func TestSurfaceKeepPointDependencyAndToleranceParameter(t *testing.T) {
 	if err := json.Unmarshal(created, &m); err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for i := range m.Parameters {
-		p := &m.Parameters[i]
-		if p.OwnerFeatureID == "trim" && p.PropertySlot == "geometry:tolerance" {
-			found = true
-			q, _ := modelcore.NewQuantity(.002, "mm")
-			p.Source = modelcore.ValueSource{Literal: &q}
+	for _, p := range m.Parameters {
+		if p.PropertySlot == "geometry:tolerance" {
+			t.Fatal("new tolerance slot")
 		}
-	}
-	if !found {
-		t.Fatal("construction tolerance missing from parameter model")
-	}
-	if err := validateAndResolvePartParameters(&m); err != nil {
-		t.Fatal(err)
-	}
-	if m.Features[1].Geometry.Surface.Tolerance != .002 {
-		t.Fatal("tolerance parameter did not reach surface definition")
 	}
 	graph, _, err := buildPartEvaluation(m, "revision", "digest", nil, nil)
 	if err != nil {
@@ -59,7 +44,7 @@ func TestSurfaceKeepPointDependencyAndToleranceParameter(t *testing.T) {
 		t.Fatal("retained design point omitted from dependency graph")
 	}
 	earlier := map[string]Feature{source.ID: source}
-	for _, tolerance := range []float64{0, 1e-8, .1} {
+	for _, tolerance := range []float64{1e-8, .1} {
 		bad := m.Features[1]
 		definition := *bad.Geometry
 		surface := *definition.Surface
@@ -79,45 +64,20 @@ func TestSurfaceKeepPointDependencyAndToleranceParameter(t *testing.T) {
 	}
 }
 
-func TestAutomaticGeometryTolerancePolicy(t *testing.T) {
-	for _, kind := range []string{"SPLINE", "SURFACE_EXTRUDE", "SURFACE_FILL", "SURFACE_BOUNDARY", "SURFACE_SEW"} {
-		d := &GeometricFeatureDefinition{Kind: kind}
-		if err := setGeometryTolerancePolicy(d); err != nil {
-			t.Fatal(err)
+func TestManagedGeometryTolerancePolicy(t *testing.T) {
+	for _, kind := range []string{"SURFACE_FILL", "SURFACE_SWEEP", "SURFACE_SEW", "SPLINE", "HELIX", "SURFACE_EXTRUDE"} {
+		old := GeometricFeatureDefinition{Kind: kind, ToleranceMode: "MANUAL", ConstructionTolerance: .006}
+		if managedGeometryAccuracy(&old) {
+			t.Fatal("lost historical explicit policy", kind)
 		}
-		value := &d.ConstructionTolerance
-		if d.Surface != nil {
-			value = &d.Surface.Tolerance
+		setGeometryTolerancePolicy(&old)
+		if !managedGeometryAccuracy(&old) {
+			t.Fatal(kind)
 		}
-		if d.ToleranceMode != "AUTO" || *value != 1e-5 {
-			t.Fatalf("%s: default mode=%s mm=%g", kind, d.ToleranceMode, *value)
-		}
-		for _, p := range geometryParameters(d) {
+		for _, p := range geometryParameters(&old) {
 			if p.slot == "geometry:tolerance" {
-				t.Fatalf("%s: automatic result has editable parameter", kind)
+				t.Fatal(kind, p.slot)
 			}
-		}
-		for _, mode := range []string{"", "MANUAL"} {
-			d.ToleranceMode, *value = mode, .002
-			if err := setGeometryTolerancePolicy(d); err != nil || *value != .002 {
-				t.Fatalf("%s: lost explicit tolerance: %v", kind, err)
-			}
-		}
-		d.ToleranceMode = "AUTO"
-		if err := setGeometryTolerancePolicy(d); err != nil || *value != 1e-5 {
-			t.Fatalf("%s: previous manual value affected auto: %v", kind, err)
-		}
-		d.ToleranceMode = "MANUAL"
-		for _, invalid := range []float64{0, 0.1, 1e-9} {
-			*value = invalid
-			if err := setGeometryTolerancePolicy(d); err == nil {
-				t.Fatalf("manual tolerance accepted: %g", invalid)
-			}
-		}
-	}
-	for _, d := range []GeometricFeatureDefinition{{Kind: "SURFACE_FILL", ToleranceMode: "INVALID"}, {Kind: "LINE", ToleranceMode: "AUTO"}} {
-		if err := setGeometryTolerancePolicy(&d); err == nil {
-			t.Fatalf("accepted invalid mode: %+v", d)
 		}
 	}
 }

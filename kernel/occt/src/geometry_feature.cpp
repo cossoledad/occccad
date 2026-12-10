@@ -1,4 +1,5 @@
 #include "internal/named_boundary_index.hpp"
+#include <internal/fill_boundary_face.hpp>
 #include <internal/solid_material.hpp>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -520,50 +521,6 @@ void complete_geometry_naming(GeometryFeatureBuild& b, const std::string& id) {
             throw std::invalid_argument("GEOMETRY_HISTORY_DUPLICATE_IDENTITY:" + n.ref.output_slot);
 }
 
-// Bound approximation by the smallest participating input extent and by the
-// existing absolute engineering ceiling. Source vertex/edge uncertainty is
-// useful evidence for STEP curves whose reported accuracy exceeds roundoff.
-struct ApproximationBudget {
-    double target, ceiling;
-};
-ApproximationBudget automatic_accuracy(const std::vector<GeometryFeatureBuild>& inputs,
-                                       const GeometryCurveDefinition& curve,
-                                       const std::function<void()>& check) {
-    double scale = std::numeric_limits<double>::infinity();
-    double uncertainty = tolerance;
-    auto extent = [&](const Bnd_Box& box) {
-        if (box.IsVoid() || box.IsOpen())
-            return;
-        const double diagonal = box.CornerMin().Distance(box.CornerMax());
-        if (diagonal > tolerance)
-            scale = std::min(scale, diagonal);
-    };
-    for (const auto& input : inputs) {
-        check();
-        if (input.shape.IsNull())
-            continue;
-        for (const auto& edge : members(input.shape, TopAbs_EDGE)) {
-            check();
-            Bnd_Box box;
-            BRepBndLib::Add(edge, box, false);
-            extent(box);
-            uncertainty = std::max(uncertainty, BRep_Tool::Tolerance(TopoDS::Edge(edge)));
-        }
-        for (const auto& vertex : members(input.shape, TopAbs_VERTEX))
-            uncertainty = std::max(uncertainty, BRep_Tool::Tolerance(TopoDS::Vertex(vertex)));
-    }
-    for (size_t i = 1; i < curve.points.size(); ++i) {
-        const double spacing =
-            point(curve.points[i - 1].position).Distance(point(curve.points[i].position));
-        if (spacing > tolerance)
-            scale = std::min(scale, spacing);
-    }
-    if (!std::isfinite(scale))
-        return {tolerance, tolerance};
-    const double ceiling = std::clamp(scale * 1e-3, tolerance, 0.01);
-    return {std::clamp(std::max(scale * 1e-5, uncertainty), tolerance, ceiling), ceiling};
-}
-
 GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
                                             const std::function<bool()>& cancelled, const std::string& body_operation) try {
     if (s.feature_id.empty() || (s.result_id != "result" && s.result_id != "wire") ||
@@ -640,16 +597,17 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
         if (inputs.size() != n)
             throw std::invalid_argument("GEOMETRY_INPUT_COUNT_INVALID");
     };
-    ApproximationBudget budget{construction_tolerance,construction_tolerance};
+    ModelingAccuracy budget{construction_tolerance, construction_tolerance, construction_tolerance};
     if (s.automatic_tolerance) {
-        budget = automatic_accuracy(inputs, s.curve, check);
+        budget = modeling_accuracy(s, inputs, check);
         construction_tolerance = budget.target;
     }
     if (is_surface_feature(s.operation)) {
         if (s.automatic_tolerance) {
             auto fitted = s;
             fitted.surface.tolerance = construction_tolerance;
-            fitted.construction_tolerance = budget.ceiling;
+            fitted.construction_tolerance = budget.acceptance;
+            fitted.surface.repair_limit = budget.repair;
             out = build_surface_feature(fitted, inputs, cancelled);
         } else {
             out = build_surface_feature(s, inputs, cancelled);
@@ -971,8 +929,9 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
         }
         out.shape = compound(shapes);
         if (shapes.size() > 1) {
-            BRepBuilderAPI_Sewing sew(construction_tolerance, Standard_True, Standard_True,
+            BRepBuilderAPI_Sewing sew(budget.repair, Standard_True, Standard_True,
                                       Standard_True, Standard_False);
+            sew.SetMaxTolerance(budget.repair);
             for (const auto& shape : shapes)
                 sew.Add(shape);
             sew.Perform();
@@ -1317,6 +1276,14 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
                 sources.push_back(named(inputs[1], last).ref);
             if (sources.size() != 2)
                 throw std::invalid_argument("INTERSECTION_ANCESTOR_UNAVAILABLE");
+            if (s.automatic_tolerance) {
+                for (const auto& support : {first,last}) {
+                    const auto edge = TopoDS::Edge(e);
+                    const auto error = measure_curve_on_face(edge, edge, TopoDS::Face(support));
+                    if (!error || error->distance > budget.acceptance)
+                        throw std::invalid_argument("INTERSECTION_SUPPORT_DEVIATION");
+                }
+            }
             const auto k = signature(sources);
             if (!branch.insert(k).second)
                 throw std::invalid_argument("INTERSECTION_BRANCH_AMBIGUOUS");

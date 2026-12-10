@@ -8,10 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +29,7 @@ import (
 	"github.com/occccad/occccad/internal/geometry"
 	"github.com/occccad/occccad/internal/geometryrpc"
 	"github.com/occccad/occccad/internal/jobs"
+	"github.com/occccad/occccad/internal/modelcore"
 	"github.com/occccad/occccad/internal/testsupport"
 	"github.com/occccad/occccad/internal/workspace"
 	"google.golang.org/grpc"
@@ -259,12 +263,44 @@ func TestNistSTEPImportCorpus(t *testing.T) {
 }
 
 func TestAP242ImportedBoundaryFillThroughRouter(t *testing.T) {
-	f := newExchangeFixture(t)
-	file, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "test.data", "issue-4-fill.step"))
-	if err != nil {
-		t.Fatal(err)
+	for _, sample := range []struct {
+		file  string
+		count int
+	}{{"issue-4-fill.step", 4}, {"fill-four-splines.step", 6}} {
+		t.Run(sample.file, func(t *testing.T) {
+			file, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "test.data", sample.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			area := checkImportedFill(t, sample.file, file, sample.count)
+			if sample.count == 6 {
+				// This fixture uses only Cartesian positions, normalized curve parameters,
+				// and one uncertainty in the representation length unit.
+				points := regexp.MustCompile(`(?s)CARTESIAN_POINT\('',\(([^)]*)\)\)`)
+				cm := points.ReplaceAllStringFunc(string(file), func(record string) string {
+					coords := strings.Split(points.FindStringSubmatch(record)[1], ",")
+					for i, x := range coords {
+						v, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+						if err != nil {
+							t.Fatal(err)
+						}
+						coords[i] = strconv.FormatFloat(v/10, 'G', 17, 64)
+					}
+					return "CARTESIAN_POINT('',(" + strings.Join(coords, ",") + "))"
+				})
+				cm = strings.ReplaceAll(cm, "SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT(.CENTI.,.METRE.)")
+				cm = strings.ReplaceAll(cm, "LENGTH_MEASURE(1.E-07)", "LENGTH_MEASURE(1.E-08)")
+				converted := checkImportedFill(t, "centimetres.step", []byte(cm), 6)
+				if math.Abs(area-converted) > 1e-6 {
+					t.Fatalf("unit conversion changed area: %g vs %g mm2", area, converted)
+				}
+			}
+		})
 	}
-	job, err := f.importFile(t, "issue-4-fill.step", file)
+}
+func checkImportedFill(t *testing.T, filename string, file []byte, count int) float64 {
+	f := newExchangeFixture(t)
+	job, err := f.importFile(t, filename, file)
 	if err != nil || job.DocumentID == nil {
 		t.Fatal("STEP import", err)
 	}
@@ -278,7 +314,7 @@ func TestAP242ImportedBoundaryFillThroughRouter(t *testing.T) {
 			inputs = append(inputs, workspace.GeometricInput{Kind: "RESULT", FeatureID: feat.ID, ResultID: "result"})
 		}
 	}
-	if len(inputs) != 4 || len(view.Part.GeometricalSets) != 1 {
+	if len(inputs) != count || len(view.Part.GeometricalSets) != 1 {
 		t.Fatalf("boundary inputs=%d geometry sets=%d", len(inputs), len(view.Part.GeometricalSets))
 	}
 	type identity struct{ feature, seed, set, brep, naming string }
@@ -309,18 +345,109 @@ func TestAP242ImportedBoundaryFillThroughRouter(t *testing.T) {
 	if !slices.Equal(before, snapshot(view)) {
 		t.Fatal("import identities or artifacts changed after redo")
 	}
+	inputs = inputs[count-4:]
 	req := workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "SURFACE_FILL", Inputs: inputs}}}
+	start := time.Now()
 	preview, err := f.h.workspace.PreviewCommand(t.Context(), view.Document.ID, req)
 	if err != nil {
 		t.Fatal("fill preview", err)
 	}
+	previewElapsed := time.Since(start)
+	start = time.Now()
 	req.PreviewID = preview.PreviewID
 	view, err = f.h.workspace.ApplyCommand(t.Context(), view.Document.ID, req)
 	if err != nil {
 		t.Fatal("fill commit", err)
 	}
+	commitElapsed := time.Since(start)
 	result := view.Part.Features[len(view.Part.Features)-1].Result
 	if result == nil || result.Domain != "SHEET_SET" || view.Artifacts[result.GeometryKey].Representations["BREP"].Digest == "" {
 		t.Fatal("missing committed sheet BREP", result)
 	}
+	feature := view.Part.Features[len(view.Part.Features)-1]
+	originalRevision := view.Document.VersionID
+	original := view.Artifacts[result.GeometryKey]
+	sel, err := f.h.workspace.BindPersistentSelection(t.Context(), view.Document.ID, workspace.BindPersistentSelectionRequest{SourceVersionID: originalRevision, GeometryKey: result.GeometryKey, Kind: "FACE", LocalID: 1})
+	if err != nil {
+		t.Fatal("bind single fill face", err)
+	}
+	applyHistory("UNDO")
+	if len(view.Part.Features) != count {
+		t.Fatal("undo fill")
+	}
+	applyHistory("REDO")
+	restored := view.Part.Features[count]
+	if restored.ID != feature.ID || restored.Result == nil {
+		t.Fatal("lost fill identity")
+	}
+	for _, k := range []string{"BREP", "NAMING"} {
+		if view.Artifacts[restored.Result.GeometryKey].Representations[k].Digest != original.Representations[k].Digest {
+			t.Fatal("restored artifact changed", k)
+		}
+	}
+	resolution, err := f.h.workspace.ResolvePersistentSelection(t.Context(), view.Document.ID, workspace.ResolvePersistentSelectionRequest{Selection: sel, SourceVersionID: originalRevision, TargetVersionID: view.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+	if err != nil || resolution.Status != modelcore.SelectionResolved || len(resolution.Candidates) != 1 {
+		t.Fatal("lost original face", err, resolution.Status)
+	}
+	var digest string
+	var visit func(*workspace.DocumentStructureNode)
+	visit = func(n *workspace.DocumentStructureNode) {
+		if n.EntityID == feature.ID && n.DefinitionDigest != "" {
+			digest = n.DefinitionDigest
+		}
+		for i := range n.Children {
+			visit(&n.Children[i])
+		}
+	}
+	visit(view.StructureTree)
+	fresh := workspace.NewWithArtifacts(f.h.database, f.h.geometry, f.h.artifacts)
+	start = time.Now()
+	edit := workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "EDIT_FEATURE", Feature: &restored, TargetID: restored.ID, ExpectedFeatureDigest: digest}
+	coldContext := workspace.WithColdEvaluation(t.Context())
+	cold, err := fresh.PreviewCommand(coldContext, view.Document.ID, edit)
+	if err != nil || cold.Artifact == nil {
+		t.Fatal("cold fill", err)
+	}
+	t.Logf("%s preview=%v commit=%v coldPreview=%v", filename, previewElapsed, commitElapsed, time.Since(start))
+	if cold.Artifact.GeometryID != original.GeometryID {
+		t.Fatal("cold BREP changed", cold.Artifact.GeometryID, original.GeometryID)
+	}
+	edit.PreviewID = cold.PreviewID
+	view, err = fresh.ApplyCommand(coldContext, view.Document.ID, edit)
+	if err != nil {
+		t.Fatal("accept cold reconstruction", err)
+	}
+	resolution, err = fresh.ResolvePersistentSelection(t.Context(), view.Document.ID, workspace.ResolvePersistentSelectionRequest{Selection: sel, SourceVersionID: originalRevision, TargetVersionID: view.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+	if err != nil || resolution.Status != modelcore.SelectionResolved || len(resolution.Candidates) != 1 {
+		t.Fatal("reference after cold reconstruction", err, resolution.Status)
+	}
+	// Extrude one original boundary as a wall and sew it to the filled face.
+	createSheet := func(d *workspace.GeometricFeatureDefinition) workspace.Feature {
+		t.Helper()
+		view, err = fresh.ApplyCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: d}})
+		if err != nil {
+			t.Fatal(d.Kind, err)
+		}
+		return view.Part.Features[len(view.Part.Features)-1]
+	}
+	wall := createSheet(&workspace.GeometricFeatureDefinition{Kind: "SURFACE_EXTRUDE", Inputs: inputs[:1], Parameters: workspace.GeometryOperationParameters{Direction: [3]float64{0, 0, 1}, Distance: .05}})
+	joined := createSheet(&workspace.GeometricFeatureDefinition{Kind: "SURFACE_SEW", Inputs: []workspace.GeometricInput{{Kind: "RESULT", FeatureID: feature.ID, ResultID: "result"}, {Kind: "RESULT", FeatureID: wall.ID, ResultID: "result"}}})
+	if joined.Result == nil || view.Artifacts[joined.Result.GeometryKey].Topology["faces"] != float64(2) {
+		t.Fatal("expected sewn two-face sheet", joined.Result)
+	}
+	// A nonzero offset exercises the entire fitted interior and all four trims.
+	thick := workspace.Feature{Type: "THICKEN", Operation: "NEW_BODY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "THICKEN", Inputs: []workspace.GeometricInput{{Kind: "RESULT", FeatureID: feature.ID, ResultID: "result"}}, Parameters: workspace.GeometryOperationParameters{Distance: .01}}}
+	view, err = f.h.workspace.ApplyCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_SOLID_FEATURE", Feature: &thick})
+	if err != nil || len(view.Part.Bodies) == 0 || view.Part.Bodies[len(view.Part.Bodies)-1].GeometryKey == "" {
+		t.Fatal("thicken verified fill", err)
+	}
+	historic, err := fresh.GetTopologyElementPropertiesAtVersion(t.Context(), view.Document.ID, originalRevision, result.GeometryKey, "FACE", 1)
+	if err != nil {
+		t.Fatal("read original revision", err)
+	}
+	area, ok := historic.Properties["area"].(float64)
+	if !ok || !(area > 0) {
+		t.Fatal("historical fill area", historic.Properties)
+	}
+	return area
 }

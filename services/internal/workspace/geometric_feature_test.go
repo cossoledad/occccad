@@ -20,8 +20,13 @@ func TestGeometryFeatureOwnerParametersHistoryAndDependencies(t *testing.T) {
 	var m PartModel
 	json.Unmarshal(created, &m)
 	f := m.Features[0]
-	if f.BodyID != "" || f.GeometricalSetID == "" || len(m.GeometricalSets) != 1 || len(m.Parameters) != 7 {
+	if f.BodyID != "" || f.GeometricalSetID == "" || len(m.GeometricalSets) != 1 || len(m.Parameters) != 6 {
 		t.Fatalf("incorrect independent ownership/parameters: %+v", m)
+	}
+	for _, p := range m.Parameters {
+		if !strings.HasPrefix(p.PropertySlot, "geometry:point:") {
+			t.Fatalf("unexpected line parameter %s", p.PropertySlot)
+		}
 	}
 	values, err := partHistoryValues(created, changes)
 	if err != nil {

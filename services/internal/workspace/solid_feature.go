@@ -291,9 +291,7 @@ func editSolidDefinition(model PartModel, current *Feature, replacement Feature,
 			}
 		}
 	}
-	if err := setGeometryTolerancePolicy(replacement.Geometry); err != nil {
-		return nil, modelcore.ChangeSet{}, err
-	}
+	setGeometryTolerancePolicy(replacement.Geometry)
 	replacement.ID = current.ID
 	if current.Type == "SPLIT_BODY" {
 		if replacement.SplitBodyID != "" && replacement.SplitBodyID != current.SplitBodyID {

@@ -12,6 +12,7 @@
 #include <Geom2d_BSplineCurve.hxx>
 #include <GeomConvert.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
+#include <GeomFill_BSplineCurves.hxx>
 #include <GeomFill_Generator.hxx>
 #include <GeomLib_CheckCurveOnSurface.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -26,6 +27,7 @@
 #include <internal/fill_boundary_face.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -94,7 +96,8 @@ Rail make_rail(const Loop& edges, double tolerance) {
 // All longitudinal derivative controls must cross every ruling control with the
 // same sign in projection. Then even an integral of tangents between two stations
 // cannot be parallel to the ruling joining two points at the second station.
-bool regular_control_net(const Handle(Geom_BSplineSurface) & s, const std::function<void()>& check) {
+bool regular_control_net(const Handle(Geom_BSplineSurface) & s,
+                         const std::function<void()>& check) {
     if (s.IsNull() || s->IsURational() || s->IsVRational() || s->NbVPoles() != 2 ||
         s->NbUPoles() > 256)
         return false;
@@ -121,7 +124,8 @@ bool regular_control_net(const Handle(Geom_BSplineSurface) & s, const std::funct
 
 // Knot insertion leaves the surface unchanged and tightens the convex hulls
 // of its derivative controls. Bound both refinement work and certificate size.
-bool regular_strip(const Handle(Geom_BSplineSurface)& surface, const std::function<void()>& check) {
+bool regular_strip(const Handle(Geom_BSplineSurface) & surface,
+                   const std::function<void()>& check) {
     if (regular_control_net(surface, check))
         return true;
     if (surface.IsNull() || surface->IsURational() || surface->IsVRational() ||
@@ -134,7 +138,7 @@ bool regular_strip(const Handle(Geom_BSplineSurface)& surface, const std::functi
             break;
         for (int i = 1; i < knots.Length(); ++i) {
             check();
-            refined->InsertUKnot((knots(i) + knots(i+1)) / 2, 1, Precision::PConfusion());
+            refined->InsertUKnot((knots(i) + knots(i + 1)) / 2, 1, Precision::PConfusion());
         }
         if (regular_control_net(refined, check))
             return true;
@@ -218,6 +222,145 @@ Handle(Geom_Surface) strip_support(const Loop& loop, double tolerance, std::vect
     return surface;
 }
 
+// A fixed projection with strictly positive derivative minors is injective on
+// a rectangle (Gale-Nikaido). The polynomial derivative lies in the convex
+// hull of its forward control differences. Subdivide only inconclusive cells.
+bool regular_cell(const Handle(Geom_BSplineSurface) & patch, const gp_Vec& u_axis,
+                  const gp_Vec& v_axis, unsigned depth, unsigned& remaining,
+                  const std::function<void()>& check) {
+    check();
+    if (remaining == 0)
+        return false;
+    --remaining;
+    // With positive diagonal components, det(D) > 0 iff
+    // (du.y / du.x) * (dv.x / dv.y) < 1. Bound all pairs in linear time.
+    auto slopes = [](const gp_Vec& d, const gp_Vec& axis, const gp_Vec& other, double& low,
+                     double& high) {
+        const double length = d.Magnitude(), diagonal = d.Dot(axis);
+        if (diagonal <= Precision::Angular() * length)
+            return false;
+        const double slope = d.Dot(other) / diagonal;
+        low = std::min(low, slope);
+        high = std::max(high, slope);
+        return true;
+    };
+    double ulo = 0, uhi = 0, vlo = 0, vhi = 0;
+    bool certified = true;
+    const int nu = patch->NbUPoles(), nv = patch->NbVPoles();
+    for (int i = 1; i <= nu && certified; ++i)
+        for (int j = 1; j <= nv && certified; ++j) {
+            const auto p = patch->Pole(i, j);
+            if (i < nu)
+                certified = slopes(gp_Vec(p, patch->Pole(i + 1, j)), u_axis, v_axis, ulo, uhi);
+            if (j < nv && certified)
+                certified = slopes(gp_Vec(p, patch->Pole(i, j + 1)), v_axis, u_axis, vlo, vhi);
+        }
+    certified = certified && std::max(ulo * vlo, uhi * vhi) < 1 - Precision::Angular();
+    if (certified || depth == 14)
+        return certified;
+    double u0, u1, v0, v1;
+    patch->Bounds(u0, u1, v0, v1);
+    for (int half = 0; half < 2; ++half) {
+        auto child = Handle(Geom_BSplineSurface)::DownCast(patch->Copy());
+        const double u = (u0 + u1) / 2, v = (v0 + v1) / 2;
+        if (depth % 2 == 0)
+            child->Segment(half ? u : u0, half ? u1 : u, v0, v1);
+        else
+            child->Segment(u0, u1, half ? v : v0, half ? v1 : v);
+        if (!regular_cell(child, u_axis, v_axis, depth + 1, remaining, check))
+            return false;
+    }
+    return true;
+}
+
+Handle(Geom_Surface) four_sided_support(const Loop& loop, std::vector<Side>& sides,
+                                        const std::function<void()>& check) {
+    if (loop.size() != 4)
+        return {};
+    std::array<Handle(Geom_BSplineCurve), 4> curves;
+    const std::array<gp_Pnt2d, 4> corners{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    for (size_t i = 0; i < 4; ++i) {
+        auto span = polynomial_span(loop[i]);
+        if (span.IsNull() || span->NbPoles() > 32 || span->Degree() > 6)
+            return {};
+        if (loop[i].Orientation() == TopAbs_REVERSED)
+            span->Reverse();
+        auto knots = span->Knots();
+        const auto a = span->FirstParameter(), length = span->LastParameter() - a;
+        for (auto& knot : knots)
+            knot = (knot - a) / length;
+        span->SetKnots(knots);
+        curves[i] = span;
+        sides.push_back({loop[i], corners[i], corners[(i + 1) % 4]});
+    }
+    GeomFill_BSplineCurves construct(curves[0], curves[1], curves[2], curves[3],
+                                     GeomFill_StretchStyle);
+    const auto patch = construct.Surface();
+    gp_Vec u(curves[0]->StartPoint(), curves[0]->EndPoint());
+    gp_Vec v(curves[1]->StartPoint(), curves[1]->EndPoint());
+    u += gp_Vec(curves[2]->EndPoint(), curves[2]->StartPoint());
+    v += gp_Vec(curves[3]->EndPoint(), curves[3]->StartPoint());
+    if (u.Crossed(v).Magnitude() <= Precision::SquareConfusion())
+        return {};
+    const gp_Vec normal = u.Crossed(v).Normalized();
+    // Keep boundary poles and the planar projection fixed. Physical
+    // neighbour spacing accounts for nonuniform parametrization and aspect ratio.
+    for (int pass = 0; pass < 48; ++pass) {
+        double movement = 0;
+        check();
+        for (int i = 2; i < patch->NbUPoles(); ++i)
+            for (int j = 2; j < patch->NbVPoles(); ++j) {
+                const auto center = patch->Pole(i, j);
+                double h = 0, w = 0;
+                for (auto [di, dj] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+                    const gp_Vec d(center, patch->Pole(i + di, j + dj));
+                    const double weight = 1 / std::max(normal.Crossed(d).SquareMagnitude(),
+                                                       Precision::SquareConfusion());
+                    h += weight * d.Dot(normal);
+                    w += weight;
+                }
+                const auto delta = h / w;
+                patch->SetPole(i, j, center.Translated(normal * delta));
+                movement = std::max(movement, std::abs(delta));
+            }
+        if (movement < Precision::Confusion())
+            break;
+    }
+
+    const gp_Vec x = u.Normalized(), y = normal.Crossed(x);
+    // Select a projection frame from tangents. Sampling only proposes a
+    // frame; the interval test below certifies the entire rectangle.
+    std::vector<gp_Vec> tangent_u, tangent_v;
+    for (int i = 0; i <= 8; ++i)
+        for (int j = 0; j <= 8; ++j) {
+            gp_Pnt p;
+            gp_Vec a, b;
+            patch->D1(i / 8., j / 8., p, a, b);
+            if (a.Magnitude() <= Precision::Confusion() || b.Magnitude() <= Precision::Confusion())
+                return {};
+            tangent_u.push_back(a.Normalized());
+            tangent_v.push_back(b.Normalized());
+        }
+    gp_Vec best_u, best_v;
+    double best = 0;
+    for (int i = 0; i < 64; ++i) {
+        const double angle = i * 2 * M_PI / 64;
+        const gp_Vec axis = x * std::cos(angle) + y * std::sin(angle), other = normal.Crossed(axis);
+        double margin = 1;
+        for (size_t j = 0; j < tangent_u.size(); ++j)
+            margin = std::min({margin, axis.Dot(tangent_u[j]), other.Dot(tangent_v[j])});
+        if (margin > best) {
+            best = margin;
+            best_u = axis;
+            best_v = other;
+        }
+    }
+    unsigned remaining = 256;
+    if (best <= 0 || !regular_cell(patch, best_u, best_v, 0, remaining, check))
+        return {};
+    return patch;
+}
+
 Handle(Geom2d_Curve) parameter_line(gp_Pnt2d from, gp_Pnt2d to, double a, double b) {
     TColgp_Array1OfPnt2d poles(1, 2);
     poles(1) = from;
@@ -231,23 +374,40 @@ Handle(Geom2d_Curve) parameter_line(gp_Pnt2d from, gp_Pnt2d to, double a, double
 }
 }  // namespace
 
-std::optional<FillEdgeDeviation> measure_fill_edge(const TopoDS_Edge& source,
-                                                   const TopoDS_Edge& result,
-                                                   const TopoDS_Face& face) {
-    if (!BRep_Tool::SameParameter(result) || !BRep_Tool::SameRange(result) ||
-        BRep_Tool::IsClosed(result, face))
+std::optional<FillEdgeDeviation> measure_curve_on_face(const TopoDS_Edge& source,
+                                                       const TopoDS_Edge& result,
+                                                       const TopoDS_Face& face) {
+    if (!BRep_Tool::SameParameter(result) || !BRep_Tool::SameRange(result))
         return {};
-    Handle(BRepAdaptor_Curve) original = new BRepAdaptor_Curve(source);
-    Handle(BRepAdaptor_Curve2d) pcurve = new BRepAdaptor_Curve2d(result, face);
-    if (std::abs(original->FirstParameter() - pcurve->FirstParameter()) > Precision::PConfusion() ||
-        std::abs(original->LastParameter() - pcurve->LastParameter()) > Precision::PConfusion())
-        return {};
-    GeomLib_CheckCurveOnSurface deviation(original);
-    deviation.Perform(new Adaptor3d_CurveOnSurface(pcurve, new BRepAdaptor_Surface(face, false)));
-    if (!deviation.IsDone() || !std::isfinite(deviation.MaxDistance()) ||
-        !std::isfinite(deviation.MaxParameter()))
-        return {};
-    return FillEdgeDeviation{deviation.MaxDistance(), original->Value(deviation.MaxParameter())};
+    Handle(BRepAdaptor_Surface) surface = new BRepAdaptor_Surface(face, false);
+    std::optional<FillEdgeDeviation> worst;
+    const auto check = [&](const TopoDS_Edge& edge, const TopoDS_Edge& oriented) {
+        Handle(BRepAdaptor_Curve) curve = new BRepAdaptor_Curve(edge);
+        Handle(BRepAdaptor_Curve2d) pc = new BRepAdaptor_Curve2d(oriented, face);
+        if (std::abs(curve->FirstParameter() - pc->FirstParameter()) > Precision::PConfusion() ||
+            std::abs(curve->LastParameter() - pc->LastParameter()) > Precision::PConfusion())
+            return false;
+        GeomLib_CheckCurveOnSurface deviation(curve);
+        deviation.Perform(new Adaptor3d_CurveOnSurface(pc, surface));
+        if (!deviation.IsDone() || !std::isfinite(deviation.MaxDistance()) ||
+            !std::isfinite(deviation.MaxParameter()))
+            return false;
+        if (!worst || deviation.MaxDistance() > worst->distance)
+            worst =
+                FillEdgeDeviation{deviation.MaxDistance(), curve->Value(deviation.MaxParameter())};
+        return true;
+    };
+    double a, b, c, d;
+    TopLoc_Location l, m;
+    const bool shared = BRep_Tool::Curve(source, l, a, b) == BRep_Tool::Curve(result, m, c, d) &&
+                        l.IsEqual(m) && a == c && b == d;
+    auto orientation = result;
+    for (int side = 0; side < (BRep_Tool::IsClosed(result, face) ? 2 : 1); ++side) {
+        if (!check(source, orientation) || (!shared && !check(result, orientation)))
+            return {};
+        orientation.Reverse();
+    }
+    return worst;
 }
 
 bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport support,
@@ -268,7 +428,8 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
             for (const auto& edge : loop)
                 sides.push_back({edge, {}, {}});
         } else {
-            surface = strip_support(loop, tolerance, sides, check);
+            surface = support == FillSupport::ruled ? strip_support(loop, tolerance, sides, check)
+                                                    : four_sided_support(loop, sides, check);
             if (surface.IsNull())
                 return false;
         }
@@ -285,7 +446,7 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
                 return false;
             auto edge = make.Edge();
             const bool reverse = side.source.Orientation() == TopAbs_REVERSED;
-            if (support == FillSupport::ruled) {
+            if (support != FillSupport::plane) {
                 auto uv = reverse ? parameter_line(side.to, side.from, a, b)
                                   : parameter_line(side.from, side.to, a, b);
                 builder.UpdateEdge(edge, uv, surface, TopLoc_Location(), Precision::Confusion());
@@ -309,7 +470,7 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
             const auto& edge = built[i];
             if (!reachable.Contains(edge))
                 return false;
-            const auto deviation = measure_fill_edge(sides[i].source, edge, face.Face());
+            const auto deviation = measure_curve_on_face(sides[i].source, edge, face.Face());
             if (!deviation || deviation->distance > tolerance)
                 return false;
         }

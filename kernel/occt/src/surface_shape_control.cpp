@@ -526,7 +526,7 @@ Handle(Geom_BSplineSurface)
     // Declared loop order is bottom, right, top, left. Upper/left parameter
     // directions are reversed explicitly, never chosen by nearest geometry.
     for (int i = 0; i < 4; ++i)
-        if (c[i]->Value(1).Distance(c[(i + 1) % 4]->Value(0)) > s.surface.tolerance)
+        if (c[i]->Value(1).Distance(c[(i + 1) % 4]->Value(0)) > (s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance))
             throw std::invalid_argument("SURFACE_BOUNDARY_ORDERED_LOOP_REQUIRED");
     c[2]->Reverse();
     c[3]->Reverse();

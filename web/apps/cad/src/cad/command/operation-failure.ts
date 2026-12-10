@@ -183,6 +183,7 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
     SURFACE_FILL_SINGLE_LOOP_REQUIRED:"请选择一个连续闭环，移除独立轮廓。",
     SURFACE_FILL_BOUNDARY_BRANCH:"边界存在分叉或重复边，请检查交汇端点。",
     SURFACE_FILL_CLOSED_BOUNDARY_REQUIRED:"请选择一条闭合边界。",
+    INTERSECTION_SUPPORT_DEVIATION:"交线与支撑面上的参数曲线不一致，请检查两张支撑面。",
     SURFACE_FILL_FAILED:"填充曲面失败，请检查边界。",
     SURFACE_FILL_INPUT_ACCURACY_LIMIT:fill?`边界已闭合。最佳候选面的误差为 ${Number(fill.best.toPrecision(4))} mm，已超过当前几何尺度允许的偏差。请检查${fill.point?'叹号处的边界':'边界形状'}。`:"请检查边界形状，当前几何尺度下无法可靠拟合。",
     SURFACE_FILL_G0_TOLERANCE_EXCEEDED:fillMessage??"边界已闭合，填充面未达到设定的贴合精度。",
