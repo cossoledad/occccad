@@ -25,7 +25,7 @@ try{
   assert.deepEqual(check('SURFACE_BOUNDARY',[sides[0],member([c,b])]).markers,[b,c]);
   assert.equal(check('SURFACE_BOUNDARY',[member([a,b]),member([[1.0005,0,0],c])]).kind,'warning');
   assert.deepEqual(inspectCurveInputs('SURFACE_BOUNDARY',sides).markers,[a]);
-  assert.equal(check('SUPPORTED_FILL',[...sides,sides[0]]).kind,'warning');
+  assert.equal(check('SURFACE_FILL',[...sides,sides[0]]).kind,'warning');
   assert.equal(check('COMPOSITE',sides.slice(0,2)).kind,'endpoint');
   assert.deepEqual(check('COMPOSITE',[sides[0],sides[2],sides[1]]).markers,[c,q]);
   assert.equal(check('SURFACE_FILL',[sides[0],sides[2]]).pause,true);

@@ -723,6 +723,46 @@ func (service *Service) BindPersistentSelection(ctx context.Context, documentID 
 	return selection, selection.Validate()
 }
 
+// AdjacentSupportFaces binds candidates in the edge's frozen creation manifest.
+type SupportFaceCandidate struct {
+	Selection   modelcore.PersistentSelection `json:"selection"`
+	GeometryKey string                        `json:"geometryKey"`
+	LocalID     uint64                        `json:"localId"` // display locator in this snapshot only
+}
+
+func (service *Service) AdjacentSupportFaces(ctx context.Context, documentID string, input FeatureSelection) ([]SupportFaceCandidate, error) {
+	edge := input.Selection
+	if edge.Validate() != nil || input.SourceVersionID == "" || edge.ExpectedType != modelcore.PersistentTopologyEdge || edge.SourceDocumentID != documentID {
+		return nil, fmt.Errorf("%w: expected a bound edge", ErrValidation)
+	}
+	ctx = context.WithValue(ctx, namingTipOnlyKey{}, true)
+	manifest, key, _, err := service.selectionManifestForVersion(ctx, documentID, input.SourceVersionID, edge)
+	if err != nil {
+		return nil, err
+	}
+	if !topologyHistoryComplete(manifest) {
+		return nil, fmt.Errorf("%w: TOPOLOGY_HISTORY_INCOMPLETE", ErrValidation)
+	}
+	source := manifestSemanticOutput(manifest, edge)
+	if source == nil || source.GetEvidence().GetEvidenceDigest() != edge.CreationEvidence.EvidenceDigest {
+		return nil, fmt.Errorf("%w: CREATION_EVIDENCE_MISMATCH", ErrValidation)
+	}
+	faces := []SupportFaceCandidate{}
+	for _, neighbor := range source.GetEvidence().GetAdjacent() {
+		face := edge
+		face.ExpectedType = modelcore.PersistentTopologyFace
+		face.Anchor = semanticRef(neighbor)
+		output := manifestSemanticOutput(manifest, face)
+		if output == nil {
+			continue
+		}
+		face.Selector = modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}
+		face.CreationEvidence = selectionEvidence(output.GetEvidence())
+		faces = append(faces, SupportFaceCandidate{face, key, output.GetLocalId()})
+	}
+	return faces, nil
+}
+
 func (service *Service) ResolvePersistentSelection(ctx context.Context, documentID string, request ResolvePersistentSelectionRequest) (modelcore.SelectionResolution, error) {
 	if err := request.Selection.Validate(); err != nil {
 		return modelcore.SelectionResolution{}, fmt.Errorf("%w: %v", ErrValidation, err)

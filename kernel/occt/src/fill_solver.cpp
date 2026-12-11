@@ -3,6 +3,7 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
+#include <BRep_Builder.hxx>
 #include <GProp_GProps.hxx>
 #include <TopoDS.hxx>
 
@@ -98,18 +99,38 @@ bool plausible_plate_area(const std::vector<TopoDS_Edge>& loop, const TopoDS_Fac
 
 FillBoundaryFace solve_fill_loop(const std::vector<TopoDS_Edge>& loop, double target,
                                  double acceptance, bool managed,
-                                 const std::function<void()>& check, FillSearchStats* stats) {
+                                 const std::function<void()>& check, FillSearchStats* stats,
+                                 const std::vector<SurfaceContact>& contacts) {
     if (loop.empty())
         throw std::invalid_argument("SURFACE_FILL_CLOSED_BOUNDARY_REQUIRED");
+    std::string continuityError;
+    auto accepted = [&](const FillBoundaryFace& candidate) {
+        auto error = inspect_surface_contacts(candidate, contacts, check);
+        if (error.empty())
+            return true;
+        continuityError = std::move(error);
+        return false;
+    };
+    inspect_surface_corners(loop, contacts);
     FillBoundaryFace direct;
+    TopTools_IndexedMapOfShape tested;
+    for (const auto& contact : contacts) {
+        if (tested.Contains(contact.face))
+            continue;
+        if (tested.Extent() >= 4)
+            break;
+        tested.Add(contact.face);
+        if (trim_contact_surface(loop, contact, target, check, direct) && accepted(direct))
+            return direct;
+    }
     for (auto support : {FillSupport::plane, FillSupport::ruled, FillSupport::four_sided}) {
         check();
         if (stats)
             ++stats->directSupports;
-        if (build_fill_boundary_face(loop, target, support, check, direct))
+        if (build_fill_boundary_face(loop, target, support, check, direct) && accepted(direct))
             return direct;
     }
-    if (build_projected_fill(loop, target, check, direct, stats))
+    if (build_projected_fill(loop, target, check, direct, stats, contacts, acceptance))
         return direct;
 
     TopTools_ListOfShape args;
@@ -120,15 +141,31 @@ FillBoundaryFace solve_fill_loop(const std::vector<TopoDS_Edge>& loop, double ta
     bool invalid = false;
     bool excessive_area = false;
     PlateResolution resolution{15, 8, 16, managed ? std::min(target, 1e-5) : target};
-    const int passes = loop.size() <= 32 ? 2 : 1;
+    const int passes = !contacts.empty() && loop.size() <= 16 ? 3 : loop.size() <= 32 ? 2 : 1;
     for (int pass = 0; pass < passes; ++pass) {
         check();
+        if (pass == 2)
+            resolution = {47, 12, 48, resolution.target * .5};
         try {
             BRepOffsetAPI_MakeFilling op(3, resolution.points, 3, false, 1e-8, resolution.target,
-                                         1e-3, 1e-3, resolution.degree, resolution.segments);
+                                         contacts.empty() ? 1e-3 : 1e-4,
+                                         contacts.empty() ? 1e-3 : 1e-4, resolution.degree,
+                                         resolution.segments);
             for (const auto& edge : loop) {
                 check();
-                op.Add(edge, GeomAbs_C0, true);
+                const auto contact =
+                    std::find_if(contacts.begin(), contacts.end(),
+                                 [&](const auto& c) { return c.edge.IsSame(edge); });
+                if (contact == contacts.end()) {
+                    op.Add(edge, GeomAbs_C0, true);
+                } else {
+                    // This edge belongs to the private evaluation snapshot. Attach the same
+                    // verified parameter curve used by the independent contact checks.
+                    BRep_Builder().UpdateEdge(edge, contact->pcurve, contact->face,
+                                              BRep_Tool::Tolerance(edge));
+                    op.Add(edge, contact->face, contact->order == 2 ? GeomAbs_G2 : GeomAbs_G1,
+                           true);
+                }
             }
             if (stats)
                 ++stats->plateBuilds;
@@ -154,7 +191,11 @@ FillBoundaryFace solve_fill_loop(const std::vector<TopoDS_Edge>& loop, double ta
                         excessive_area = true;
                         break;
                     }
-                    return {face, BRepTools_History(args, op)};
+                    FillBoundaryFace candidate{face, BRepTools_History(args, op)};
+                    if (accepted(candidate))
+                        return candidate;
+                    resolution = {31, 10, 32, resolution.target};
+                    continue;
                 } else
                     invalid = true;
             }
@@ -173,6 +214,8 @@ FillBoundaryFace solve_fill_loop(const std::vector<TopoDS_Edge>& loop, double ta
             resolution = {31, 10, 32, resolution.target};
         }
     }
+    if (!continuityError.empty())
+        throw std::invalid_argument(continuityError);
     if (excessive_area)
         throw std::invalid_argument("SURFACE_FILL_EXCESS_INTERIOR_AREA");
     if (invalid)

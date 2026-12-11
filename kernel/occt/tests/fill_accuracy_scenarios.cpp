@@ -9,6 +9,18 @@
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepTools.hxx>
+#include <BRepLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <GCE2d_MakeSegment.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <GeomConvert.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <STEPControl_Reader.hxx>
+#include <STEPControl_Writer.hxx>
+#include <Geom_SphericalSurface.hxx>
+#include <Geom_ConicalSurface.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
@@ -20,6 +32,7 @@
 #include <GeomPlate_Surface.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_BezierCurve.hxx>
+#include <Geom_BezierSurface.hxx>
 #include <Geom_Ellipse.hxx>
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
@@ -575,6 +588,297 @@ TEST(FillAccuracy, RejectsCrossingTrim) {
     for (size_t i = 0; i < p.size(); ++i)
         loop.push_back(BRepBuilderAPI_MakeEdge(p[i], p[(i + 1) % p.size()]));
     EXPECT_THROW(solve_fill_loop(loop, 1e-5, .01, true, [] {}), std::invalid_argument);
+}
+
+TEST(FillAccuracy, ConstrainedGraphsRecoverMixedBoundaryJets) {
+    // A cubic flange leaves its tangent plane with zero normal curvature.
+    // Exact Bezier restrictions on oblique polygon sides are independent inputs.
+    for (int sides : {3, 5, 7, 9})
+        for (int order : {1, 2}) {
+            std::vector<gp_Pnt> vertices{{-6, 0, 0}, {6, 0, 0}};
+            for (int i = 1; i <= sides - 2; ++i) {
+                const double theta = M_PI * i / (sides - 1);
+                vertices.emplace_back(6 * std::cos(theta), 9 * std::sin(theta), 0);
+            }
+            std::vector<TopoDS_Edge> loop;
+            for (int i = 0; i < sides; ++i) {
+                const auto a = vertices[i], b = vertices[(i + 1) % sides];
+                auto value = [](gp_Pnt p) {
+                    p.SetZ(.012 * std::pow(p.Y(), 3));
+                    return p;
+                };
+                auto deriv = [&](gp_Pnt p) {
+                    return gp_Vec(b.X() - a.X(), b.Y() - a.Y(),
+                                  .036 * p.Y() * p.Y() * (b.Y() - a.Y()));
+                };
+                TColgp_Array1OfPnt poles(1, 4);
+                poles(1) = value(a);
+                poles(2) = poles(1).Translated(deriv(a) / 3);
+                poles(4) = value(b);
+                poles(3) = poles(4).Translated(-deriv(b) / 3);
+                loop.push_back(BRepBuilderAPI_MakeEdge(new Geom_BezierCurve(poles)));
+            }
+            auto plane = BRepBuilderAPI_MakeFace(gp_Pln(gp::XOY())).Face();
+            double a, b;
+            auto pc = BRep_Tool::CurveOnSurface(loop[0], plane, a, b);
+            std::vector<SurfaceContact> contacts{{loop[0], plane, pc, order, "flange"}};
+            FillSearchStats stats;
+            const auto start = Clock::now();
+            auto face = solve_fill_loop(loop, 1e-6, .001, true, [] {}, &stats, contacts);
+            const auto solveMs = elapsed(start);
+            SurfaceContactMetrics metrics;
+            ASSERT_EQ(inspect_surface_contacts(face, contacts, [] {}, &metrics), "");
+            ASSERT_GT(metrics.samples, 0u);
+            double worst = 0;
+            for (const auto& edge : loop) {
+                const auto& outputs = face.history.Generated(edge);
+                ASSERT_EQ(outputs.Extent(), 1);
+                auto dev = measure_curve_on_face(edge, TopoDS::Edge(outputs.First()), face.face);
+                ASSERT_TRUE(dev);
+                worst = std::max(worst, dev->distance);
+            }
+            EXPECT_LT(worst, .001);
+            EXPECT_TRUE(BRepCheck_Analyzer(face.face).IsValid());
+            auto spline = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face.face));
+            ASSERT_FALSE(spline.IsNull());
+            std::cout << "degrees=" << spline->UDegree() << "x" << spline->VDegree()
+                      << " poles=" << spline->NbUPoles() << "x" << spline->NbVPoles()
+                      << " spans=" << spline->NbUKnots() - 1 << "x" << spline->NbVKnots() - 1
+                      << " flange sides=" << sides << " G" << order << " max_mm=" << worst
+                      << " angle_rad=" << metrics.maxAngle
+                      << " mean_rad=" << metrics.sumAngle / metrics.samples
+                      << " curvature_per_mm=" << metrics.maxCurvature
+                      << " mean_curvature=" << metrics.sumCurvature / metrics.samples
+                      << " mean_mm=" << sampled_mean(loop, face)
+                      << " variation=" << curvature_variation(face.face)
+                      << " graph=" << stats.graphFits << " plate=" << stats.plateBuilds
+                      << " ms=" << solveMs << "\n";
+        }
+}
+TEST(FillAccuracy, MixedContactOnTrimmedAnalyticCarriers) {
+    // Held-out oblique trims in cylindrical, conical, and spherical parameters.
+    // The pcurves are also the independent reference for the second fundamental form.
+    const gp_Ax3 axes(gp_Pnt(110, -40, 50), gp_Dir(1, 2, 3));
+    for (const Handle(Geom_Surface) & surface : std::vector<Handle(Geom_Surface)>{
+             new Geom_CylindricalSurface(axes, 15), new Geom_ConicalSurface(axes, .3, 15),
+             new Geom_SphericalSurface(axes, 15),
+             GeomConvert::SurfaceToBSplineSurface(new Geom_RectangularTrimmedSurface(
+                 new Geom_SphericalSurface(axes, 15), -1, 1, -.6, .6))}) {
+        double ua, ub, va, vb;
+        surface->Bounds(ua, ub, va, vb);
+
+        for (int n : {3, 5, 8}) {
+            std::vector<TopoDS_Edge> loop;
+            std::vector<SurfaceContact> contacts;
+            double center = surface->IsUPeriodic() ? 0. : (ua + ub) / 2;
+            auto support =
+                BRepBuilderAPI_MakeFace(surface, center - 1, center + 1, -.6, .6, 1e-8).Face();
+            auto point = [&](int i) {
+                double t = 2 * M_PI * i / n;
+                return gp_Pnt2d(center + .55 * std::cos(t), .34 * std::sin(t));
+            };
+            for (int i = 0; i < n; ++i) {
+                auto pc = GCE2d_MakeSegment(point(i), point((i + 1) % n)).Value();
+                auto edge = BRepBuilderAPI_MakeEdge(pc, surface).Edge();
+                ASSERT_TRUE(BRepLib::BuildCurve3d(edge, 1e-9));
+                loop.push_back(edge);
+                if (i % 3 != 2)
+                    contacts.push_back({edge, support, pc, i % 3 + 1, "rim-" + std::to_string(i)});
+            }
+            auto start = Clock::now();
+            FillSearchStats stats;
+            auto face = solve_fill_loop(loop, 1e-6, .0001, true, [] {}, &stats, contacts);
+            const auto solveMs = elapsed(start);
+            SurfaceContactMetrics metrics;
+            ASSERT_EQ(inspect_surface_contacts(face, contacts, [] {}, &metrics), "");
+            EXPECT_TRUE(BRepCheck_Analyzer(face.face).IsValid());
+            if (n == 5) {
+                std::stringstream stream;
+                STEPControl_Writer writer;
+                ASSERT_EQ(writer.Transfer(face.face, STEPControl_AsIs), IFSelect_RetDone);
+                ASSERT_EQ(writer.WriteStream(stream), IFSelect_RetDone);
+                STEPControl_Reader reader;
+                ASSERT_EQ(reader.ReadStream("contact.step", stream), IFSelect_RetDone);
+                ASSERT_EQ(reader.TransferRoots(), 1);
+                auto faces = geometry_features::members(reader.OneShape(), TopAbs_FACE);
+                ASSERT_EQ(faces.size(), 1u);
+                auto restored = TopoDS::Face(faces[0]);
+                ASSERT_TRUE(BRepCheck_Analyzer(restored).IsValid());
+                auto geom = BRep_Tool::Surface(restored);
+                for (const auto& c : contacts)
+                    for (int j = 0; j <= 16; ++j) {
+                        BRepAdaptor_Curve curve(c.edge);
+                        double t = curve.FirstParameter() +
+                                   (curve.LastParameter() - curve.FirstParameter()) * j / 16;
+                        auto uv = c.pcurve->Value(t);
+                        GeomLProp_SLProps ref(surface, uv.X(), uv.Y(), 2, Precision::Confusion());
+                        GeomAPI_ProjectPointOnSurf projection(curve.Value(t), geom);
+                        ASSERT_GT(projection.NbPoints(), 0);
+                        double u, v;
+                        projection.LowerDistanceParameters(u, v);
+                        GeomLProp_SLProps got(geom, u, v, 2, Precision::Confusion());
+                        EXPECT_LE(projection.LowerDistance(), 1e-6);
+                        ASSERT_TRUE(got.IsCurvatureDefined());
+                        EXPECT_LT(std::min(got.Normal().Angle(ref.Normal()),
+                                           got.Normal().Angle(ref.Normal().Reversed())),
+                                  1e-6);
+                        EXPECT_NEAR(got.GaussianCurvature(), ref.GaussianCurvature(), 1e-8);
+                        EXPECT_NEAR(std::abs(got.MeanCurvature()), std::abs(ref.MeanCurvature()),
+                                    1e-7);
+                    }
+            }
+            std::cout << "carrier " << surface->DynamicType()->Name() << " n=" << n
+                      << " angle_rad=" << metrics.maxAngle
+                      << " curvature_per_mm=" << metrics.maxCurvature << " ms=" << solveMs << "\n";
+        }
+    }
+}
+TEST(FillAccuracy, IndependentFlangeWithWeightedFreeEdges) {
+    std::mt19937 random(79139);
+    std::uniform_real_distribution<double> noise(-1, 1);
+    auto plane = BRepBuilderAPI_MakeFace(gp_Pln(gp::XOY())).Face();
+    for (int n : {4, 6, 8}) {
+        std::vector<gp_Pnt> vertices{{-8, 0, 0}, {8, 0, 0}};
+        for (int i = 1; i <= n - 2; ++i) {
+            double t = M_PI * i / (n - 1);
+            vertices.emplace_back(8 * std::cos(t), 8 * std::sin(t), 1.5 * noise(random));
+        }
+        std::vector<TopoDS_Edge> loop{BRepBuilderAPI_MakeEdge(vertices[0], vertices[1])};
+        for (int i = 1; i < n; ++i) {
+            gp_Pnt a = vertices[i], b = vertices[(i + 1) % n];
+            TColgp_Array1OfPnt p(1, 4);
+            p(1) = a;
+            p(4) = b;
+            for (int j = 1; j <= 2; ++j) {
+                p(j + 1) = a.Translated(gp_Vec(a, b) * (j / 3.));
+                p(j + 1).SetZ(p(j + 1).Z() + .55 * noise(random));
+            }
+            if (i == 1)
+                p(2).SetZ(0);
+            if (i == n - 1)
+                p(3).SetZ(0);
+            TColStd_Array1OfReal w(1, 4);
+            w.Init(1.);
+            w(2) = 1 + .12 * noise(random);
+            loop.push_back(BRepBuilderAPI_MakeEdge(new Geom_BezierCurve(p, w)));
+        }
+        double a, b;
+        auto pc = BRep_Tool::CurveOnSurface(loop[0], plane, a, b);
+        std::vector<SurfaceContact> contacts{{loop[0], plane, pc, 1, "flange"}};
+        FillSearchStats stats;
+        auto start = Clock::now();
+        FillBoundaryFace face;
+        try {
+            face = solve_fill_loop(loop, 1e-5, .01, true, [] {}, &stats, contacts);
+        } catch (const std::invalid_argument& e) {
+            // The held-out eight-sided flange may exceed the contact budget.
+            // Future improvements may solve it; a generic failure or a silent
+            // downgrade is a regression.
+            ASSERT_EQ(n, 8) << e.what();
+            const std::string msg = e.what();
+            ASSERT_EQ(msg.find("SURFACE_FILL_CONTACT_RESIDUAL boundary=flange "), 0u) << msg;
+            const auto pos = msg.find("angle_rad=");
+            ASSERT_NE(pos, std::string::npos);
+            EXPECT_GT(std::stod(msg.substr(pos + 10)), 1e-3);
+            std::cout << "weighted flange n=" << n << " rejected " << msg
+                      << " plate=" << stats.plateBuilds << " ms=" << elapsed(start) << "\n";
+            continue;
+        }
+        const auto solveMs = elapsed(start);
+        SurfaceContactMetrics metrics;
+        EXPECT_TRUE(inspect_surface_contacts(face, contacts, [] {}, &metrics).empty());
+        EXPECT_GT(stats.graphFits + stats.plateBuilds, 0);
+        double maxPosition = 0;
+        for (const auto& e : loop) {
+            auto list = face.history.Generated(e);
+            ASSERT_EQ(list.Extent(), 1);
+            auto dev = measure_curve_on_face(e, TopoDS::Edge(list.First()), face.face);
+            ASSERT_TRUE(dev);
+            maxPosition = std::max(maxPosition, dev->distance);
+        }
+        EXPECT_LE(maxPosition, .01);
+        std::cout << "weighted flange n=" << n << " max_mm=" << maxPosition
+                  << " mean_mm=" << sampled_mean(loop, face)
+                  << " variation=" << curvature_variation(face.face)
+                  << " normal=" << metrics.maxAngle
+                  << " mean_normal=" << metrics.sumAngle / metrics.samples
+                  << " plate=" << stats.plateBuilds << " ms=" << solveMs << "\n";
+    }
+}
+TEST(FillAccuracy, DifferentCurvedSupportsMeetAtAMixedOrderCorner) {
+    // Three different bicubic polynomials. The bottom carrier differs by v^2
+    // and the right carrier by (1-u)^3, giving exactly G1 and G2 respectively.
+    for (double size : {1., 20., 200.}) {
+        auto carrier = [&](int side) {
+            TColgp_Array2OfPnt net(1, 4, 1, 4);
+            for (int i = 0; i <= 3; ++i)
+                for (int j = 0; j <= 3; ++j) {
+                    const double u = i / 3., v = j / 3., v2 = j * (j - 1) / 6.;
+                    double z = (.12 + .06 * u) * v2 + (j == 3 ? .14 : 0);
+                    if (side == 1)
+                        z += .45 * v2;
+                    if (side == 2 && i == 0)
+                        z += .25;
+                    net(i + 1, j + 1) = gp_Pnt(12000 + size * u, -300 + size * v, 90 + size * z);
+                }
+            return Handle(Geom_Surface)(new Geom_BezierSurface(net));
+        };
+        auto target = carrier(0);
+        const std::vector<gp_Pnt2d> vertices{{0, 0}, {1, 0}, {1, .7}, {.6, 1}, {0, .8}};
+        std::vector<TopoDS_Edge> loop;
+        std::vector<SurfaceContact> constraints;
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            auto pc = GCE2d_MakeSegment(vertices[i], vertices[(i + 1) % vertices.size()]).Value();
+            auto edge = BRepBuilderAPI_MakeEdge(pc, target).Edge();
+            ASSERT_TRUE(BRepLib::BuildCurve3d(edge, 1e-9));
+            loop.push_back(edge);
+            if (i < 2) {
+                auto support =
+                    BRepBuilderAPI_MakeFace(carrier(i + 1), Precision::Confusion()).Face();
+                constraints.push_back({edge, support, pc, int(i + 1), i ? "right" : "bottom"});
+            }
+        }
+        const auto start = Clock::now();
+        FillSearchStats stats;
+        auto result = solve_fill_loop(loop, 1e-6, .001, true, [] {}, &stats, constraints);
+        const double solveMs = elapsed(start);
+        SurfaceContactMetrics metrics;
+        EXPECT_EQ(inspect_surface_contacts(result, constraints, [] {}, &metrics), "");
+        EXPECT_TRUE(BRepCheck_Analyzer(result.face).IsValid());
+        EXPECT_LE(metrics.maxAngle, 1e-3);
+        std::cout << "curved supports size=" << size << " mean_mm=" << sampled_mean(loop, result)
+                  << " angle_rad=" << metrics.maxAngle
+                  << " curvature_per_mm=" << metrics.maxCurvature << " fits=" << stats.graphFits
+                  << " plate=" << stats.plateBuilds << " ms=" << solveMs << "\n";
+        constraints.front().order = 2;
+        try {
+            inspect_surface_corners(loop, constraints);
+            FAIL() << "the two carriers disagree on transverse curvature at their common corner";
+        } catch (const std::invalid_argument& e) {
+            EXPECT_NE(std::string(e.what()).find("SURFACE_FILL_CORNER_CONFLICT"),
+                      std::string::npos);
+        }
+    }
+}
+
+TEST(FillAccuracy, TangentPlaneContactDoesNotCertifyCurvature) {
+    // A cylindrical generator has identical position and tangent plane on its
+    // tangent datum, but its transverse normal curvature differs by 1/R.
+    const auto cylindrical =
+        Handle(Geom_Surface)(new Geom_CylindricalSurface(gp_Ax3(gp::XOY()), 10));
+    auto carrier = BRepBuilderAPI_MakeFace(cylindrical, -1, 1, 0, 10, 1e-7).Face();
+    gp_Pnt p[] = {{10, 0, 0}, {10, 0, 10}, {10, 5, 5}};
+    std::vector<TopoDS_Edge> loop;
+    for (int i = 0; i < 3; ++i)
+        loop.push_back(BRepBuilderAPI_MakeEdge(p[i], p[(i + 1) % 3]));
+    FillBoundaryFace flat;
+    ASSERT_TRUE(build_fill_boundary_face(loop, 1e-6, FillSupport::plane, [] {}, flat));
+    auto pc = GCE2d_MakeSegment(gp_Pnt2d(0, 0), gp_Pnt2d(0, 10)).Value();
+    SurfaceContact c{loop[0], carrier, pc, 1, "generator"};
+    EXPECT_TRUE(inspect_surface_contacts(flat, {c}, [] {}).empty());
+    c.order = 2;
+    const auto error = inspect_surface_contacts(flat, {c}, [] {});
+    EXPECT_NE(error.find("curvature_per_mm=0.1"), std::string::npos) << error;
 }
 
 }  // namespace

@@ -16,6 +16,17 @@ export function fillDeviation(error: unknown) {
   const point = xyz?.length === 3 && xyz.every(Number.isFinite) ? xyz as Vec3 : undefined;
   return {limit, best, point};
 }
+export function surfaceContactFailure(error: unknown) {
+  if(error instanceof PreviewFailure)error=error.cause;
+  const failure=error as {message?:string;diagnostic?:string}|undefined;
+  const raw=failure?.message??failure?.diagnostic??error;
+  if(typeof raw!=='string')return;
+  const match=/SURFACE_FILL_(CORNER_CONFLICT|CONTACT_RESIDUAL) boundary=(\S+) point_mm=([+.\de,-]+) angle_rad=([+.\de-]+) curvature_per_mm=([+.\de-]+)/i.exec(raw);
+  if(!match)return;
+  const point=match[3].split(',').map(Number),angle=Number(match[4])*180/Math.PI,curvature=Number(match[5]);
+  if(point.length!==3||![...point,angle,curvature].every(Number.isFinite))return;
+  return {boundary:match[2],point:point as Vec3,angle,curvature,corner:match[1]==='CORNER_CONFLICT'};
+}
 export class PreviewFailure {
   constructor(readonly cause: unknown, readonly candidateId: string) {}
 }
@@ -26,7 +37,7 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
   const raw=typeof value?.message==="string"?value.message:typeof value?.diagnostic==="string"?value.diagnostic:String(error),code=value?.code??value?.diagnosticCode??raw.match(/\[([A-Z_]+)\]/)?.[1]??"OPERATION_FAILED";
   const details=value?.terminationStage||value?.terminationReason?JSON.stringify({message:raw,terminationStage:value.terminationStage,terminationReason:value.terminationReason}):raw;
   const retryable=value?.retryable??["ASSEMBLY_INTERACTION_UNCONFIRMED","TIMEOUT","CONNECTION_CLOSED","REALTIME_UNAVAILABLE","DATABASE_BUSY","REALTIME_BUSY"].includes(code);
-  const fill = fillDeviation(raw);
+  const fill = fillDeviation(raw), contact=surfaceContactFailure(raw);
   const fillMessage = fill && `边界已闭合。最佳候选面的误差为 ${Number(fill.best.toPrecision(4))} mm，要求为 ${Number(fill.limit.toPrecision(4))} mm。${fill.point ? "请检查叹号处的边界。" : "请检查边界形状。"}`;
   const reasons:Record<string,string>={
     SOLVE_MANIFEST_REQUEST_ID_CONFLICT:"预览输入已变化，请重新预览后确认。",
@@ -100,7 +111,6 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
     SURFACE_SUPPORT_OWNED_EDGE_REQUIRED:"边界须选自该支撑面自身。",
     SURFACE_SUPPORT_ISOPARAMETRIC_EDGE_REQUIRED:"请选择支撑面的等参数边界。",
     SURFACE_SUPPORT_SEAM_UNSUPPORTED:"支撑边界不能是周期接缝。",
-    SURFACE_BOUNDARY_NOT_ON_SUPPORT:"边界未完整位于支撑上。",
     SURFACE_BOUNDARY_SUPPORT_PARAMETERIZATION_MISMATCH:"边界与支撑的参数对应不一致。",
     SURFACE_PLANE_SUPPORT_SINGLE_SPAN_REQUIRED:"平面支撑目前支持单段多项式边界。",
     SURFACE_SUPPORT_BOUNDARY_CONTINUITY_REQUIRED:"边界自身的连续性不足，请选择满足该阶次的光滑边界。",
@@ -114,6 +124,7 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
     SURFACE_SUPPORT_ISOPARAMETRIC_BOUNDARY_REQUIRED:"请选择支撑面的等参数边界。",
     SURFACE_SUPPORT_BOUNDARY_PCURVE_REQUIRED:"支撑边界缺少参数曲线。",
     SURFACE_PATCH_RECTANGULAR_DOMAIN_REQUIRED:"曲面参数域构造失败，请调整边界。",
+    SURFACE_PATCH_BOUNDARY_DEVIATION:'曲面沿输入边界的实测位置偏差超限，请检查边界形状和导轨方向。',
     SURFACE_PATCH_BOUNDARY_PCURVE_REQUIRED:"生成的边界缺少参数曲线。",
     SURFACE_PATCH_ISOPARAMETRIC_BOUNDARY_REQUIRED:"无法确认生成边界的参数角色。",
     SURFACE_GUIDE_MODE_REQUIRED:"请选择有效的导向方式。",
@@ -124,6 +135,7 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
     SURFACE_GUIDE_MONOTONICITY_UNVERIFIED:"无法确认导向沿 Spine 单调前进，请调整导向。",
     SURFACE_BORDER_GUIDE_SECTION_ENDPOINTS_REQUIRED:"截面需从 Spine 指向对应导向点，请检查位置与方向。",
     SURFACE_BORDER_GUIDE_SECTION_CONTROL_UNSUPPORTED:"贴合边界模式暂不使用闭合点或内部点对应，请移除这些控制或改用姿态模式。",
+    SURFACE_SUPPORT_AMBIGUOUS:'该边有多个相邻面，请选择用于过渡的支撑。',
     SURFACE_SUPPORT_REQUIRED:"请选择连续性支撑。",
     SURFACE_SUPPORT_CORNER_JETS_INCOMPATIBLE:"相邻支撑在角点的导数不兼容，请调整支撑或连续性。",
     SURFACE_BOUNDARY_REGULARITY_UNVERIFIED:"无法确认整条边界的正则性，请调整边界或张力。",
@@ -184,6 +196,10 @@ export function normalizeOperationFailure(error:unknown):OperationFailure {
     SURFACE_FILL_BOUNDARY_BRANCH:"边界存在分叉或重复边，请检查交汇端点。",
     SURFACE_FILL_CLOSED_BOUNDARY_REQUIRED:"请选择一条闭合边界。",
     INTERSECTION_SUPPORT_DEVIATION:"交线与支撑面上的参数曲线不一致，请检查两张支撑面。",
+    SURFACE_FILL_CORNER_CONFLICT:contact?`标记角点的切向或曲率与支撑不相容（夹角 ${Number(contact.angle.toPrecision(3))}°，曲率差 ${Number(contact.curvature.toPrecision(3))} /mm）。请更换支撑或调整这条边的过渡。`:'相邻边与支撑在角点不相容，请更换支撑或调整过渡。',
+    SURFACE_FILL_CONTACT_RESIDUAL:contact?`标记处未达到指定连续性（法向差 ${Number(contact.angle.toPrecision(3))}°，曲率差 ${Number(contact.curvature.toPrecision(3))} /mm）。请检查边界与支撑。`:'曲面未达到指定连续性，请检查边界与支撑。',
+    SURFACE_BOUNDARY_NOT_ON_SUPPORT:'边界未完整落在指定支撑上，请更换支撑面。',
+    SURFACE_FILL_SHAPE_CONTROL_UNAVAILABLE:'当前边界无法使用指定的张力或支撑反向，请恢复默认形状控制或调整边界。',
     SURFACE_FILL_FAILED:"填充曲面失败，请检查边界。",
     SURFACE_FILL_EXCESS_INTERIOR_AREA:"边界接近平面，候选曲面内部出现明显起伏。请检查边界或指定支撑面。",
     SURFACE_FILL_INPUT_ACCURACY_LIMIT:fill?`边界已闭合。最佳候选面的误差为 ${Number(fill.best.toPrecision(4))} mm，已超过当前几何尺度允许的偏差。请检查${fill.point?'叹号处的边界':'边界形状'}。`:"请检查边界形状，当前几何尺度下无法可靠拟合。",

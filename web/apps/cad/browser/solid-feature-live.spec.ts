@@ -2014,7 +2014,13 @@ test('Loft G2 picks stable cylindrical supports and edits influence without comm
  await d.getByText('新实体',{exact:true}).click();
  for(const s of [seed.lower,seed.upper]){await treeNavigator(page)(s.name!);await page.getByRole('treeitem').filter({hasText:s.name!}).first().click();}
  const setCondition=async(label:string,point:number[])=>{await d.getByRole('combobox',{name:`${label}条件`,exact:true}).click();await page.locator('.ant-select-dropdown:visible').getByText('匹配曲率 G2',{exact:true}).click();await clickWorld(page,point);};
- await setCondition('起端',[10,0,5]);await setCondition('末端',[5,0,35]);await ready(page,d);await page.screenshot({path:info.outputPath('loft-g2-preview.png')});expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await setCondition('起端',[10,0,5]);await setCondition('末端',[5,0,35]);await ready(page,d);
+ for(const name of ['匹配切向 G1','匹配曲率 G2']){
+  await d.getByRole('combobox',{name:'起端条件',exact:true}).click();
+  await page.locator('.ant-select-dropdown:visible').getByText(name,{exact:true}).click();
+  await expect(d.locator('[data-state="RESOLVED"]')).toHaveCount(2);
+ }
+ await ready(page,d);await page.screenshot({path:info.outputPath('loft-g2-preview.png')});expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
  await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);const v=await current(page,seed.id),f=v.part.features.at(-1);expect(f.loftStart).toMatchObject({condition:'G2',magnitude:1});expect(f.loftStart.supports).toHaveLength(1);expect(f.loftEnd.supports).toHaveLength(1);expect((await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey]))).toBeCloseTo(20*Math.PI*(50+25*181/462),5);
  await page.reload();await expect(page.locator('canvas')).toBeVisible();await treeNavigator(page)(f.name);await page.getByRole('treeitem').filter({hasText:f.name}).first().dblclick();const edit=page.getByRole('dialog',{name:'编辑 放样',exact:true});await ready(page,edit);await expect(edit.locator('[data-state="RESOLVED"]')).toHaveCount(2);await edit.getByRole('combobox',{name:'起端影响系数',exact:true}).fill('0.8');await ready(page,edit);await edit.getByRole('button',{name:/取\s*消/}).click();expect((await current(page,seed.id)).document.versionId).toBe(v.document.versionId);expect(errors).toEqual([]);
 });

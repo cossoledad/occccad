@@ -297,3 +297,23 @@
 .clash-issues ul { padding-left:16px; margin:8px 0 0; }
 .clash-result-group summary { cursor:pointer; padding:4px 0; }
 .clash-selected-options { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+
+.surface-transition-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; }
+.surface-transition-toolbar .command-field { flex:1 1 auto; }
+.surface-transition-toolbar > .ant-btn { color:var(--color-text-secondary); }
+.surface-transition-toolbar > .ant-btn[aria-expanded=true] { color:var(--color-primary); background:var(--color-primary-soft); }
+.surface-proposal, .surface-transition-local { min-width:0; border:1px solid var(--color-border); border-radius:var(--ui-radius); overflow:hidden; }
+.surface-proposal { border-color:var(--color-primary-border); }
+.surface-proposal-heading, .surface-transition-heading, .surface-proposal-status { display:flex; align-items:center; gap:8px; padding:6px 9px; }
+.surface-proposal-heading { background:var(--color-primary-soft); }
+.surface-proposal-heading > .anticon { color:var(--color-success); }
+.surface-proposal-heading strong, .surface-transition-heading strong { font-weight:600; flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.surface-proposal-edges { margin:0; padding:3px 9px; list-style:none; max-height:132px; overflow:auto; }
+.surface-proposal-edges li { display:grid; grid-template-columns:auto minmax(4em,1fr) minmax(5em,1fr); align-items:center; gap:8px; min-height:26px; }
+.surface-proposal-edges li > span, .surface-proposal-edges .ant-btn > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.surface-proposal-edges .ant-btn { justify-self:end; max-width:100%; }
+.surface-order { font-variant-numeric:tabular-nums; font-size:var(--ui-font-small); color:var(--color-primary); }
+.surface-transition-local { display:grid; gap:6px; padding:0 9px 8px; }
+.surface-transition-heading { margin:0 -9px; background:var(--color-canvas); }
+.surface-proposal-status { color:var(--color-text-secondary); }
+.surface-transition-local summary { cursor:pointer; color:var(--color-text-secondary); }

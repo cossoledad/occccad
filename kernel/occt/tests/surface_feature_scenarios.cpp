@@ -670,7 +670,7 @@ TEST(SurfaceShapeControl, OrderedBoundaryPatchAndSupportCornerConflict) {
         k.evaluateGeometryFeature(s);
         FAIL() << "accepted incompatible corner jets";
     } catch (const std::invalid_argument& e) {
-        EXPECT_NE(std::string(e.what()).find("SURFACE_SUPPORT_CORNER_JETS_INCOMPATIBLE"),
+        EXPECT_NE(std::string(e.what()).find("SURFACE_FILL_CORNER_CONFLICT boundary="),
                   std::string::npos);
     }
     std::swap(s.inputs[0], s.inputs[1]);
@@ -730,7 +730,7 @@ TEST(SurfaceShapeControl, ExplicitInteriorCouplingCreatesDistinctStableSpans) {
 }
 }  // namespace occccad::kernel
 namespace occccad::kernel {
-TEST(SurfaceShapeControl, CurvedPolynomialSupportJetsAndRationalRestriction) {
+TEST(SurfaceShapeControl, CurvedPolynomialSupportJetsAndRationalBridge) {
     OcctKernel k;
     std::vector<GeometryFeatureInput> edges, supports;
     for (int side = 0; side < 2; ++side) {
@@ -770,8 +770,7 @@ TEST(SurfaceShapeControl, CurvedPolynomialSupportJetsAndRationalRestriction) {
     const auto out = k.evaluateGeometryFeature(spec);
     names(out);
     EXPECT_GT(surface_area(k, out.geometry_id), 150);
-    // A conic is rational. This bounded jet algorithm must reject it rather than
-    // sampling/approximating a different support and claiming curvature continuity.
+    // Replace one polynomial rail with a finite conic and verify cold reconstruction.
     GeometryFeatureSpec circle;
     circle.feature_id = "rational";
     circle.operation = "ARC";
@@ -784,16 +783,61 @@ TEST(SurfaceShapeControl, CurvedPolynomialSupportJetsAndRationalRestriction) {
     const auto round = k.evaluateGeometryFeature(circle);
     spec.inputs[0] = source_input(k, round);
     spec.surface.boundaries.clear();
-    try {
-        k.evaluateGeometryFeature(spec);
-        FAIL() << "accepted rational patch as polynomial";
-    } catch (const std::invalid_argument& e) {
-        EXPECT_NE(std::string(e.what()).find("SURFACE_SUPPORT_POLYNOMIAL_DOMAIN_REQUIRED"),
-                  std::string::npos);
-    }
+    const auto curved = k.evaluateGeometryFeature(spec);
+    EXPECT_GT(surface_area(k, curved.geometry_id), 0);
+    OcctKernel cold;
+    EXPECT_EQ(names(curved), names(cold.evaluateGeometryFeature(spec)));
 }
 }  // namespace occccad::kernel
 namespace occccad::kernel {
+TEST(SurfaceShapeControl, AnnularBoundaryAndTwoRailCurvatureTransition) {
+    OcctKernel kernel;
+    auto arc = [&](std::string id, double r, double z) {
+        GeometryFeatureSpec s;
+        s.feature_id = id;
+        s.operation = "ARC";
+        s.curve.points = {{"center", {0, 0, z}}};
+        s.curve.normal = {0, 0, 1};
+        s.curve.x_direction = {1, 0, 0};
+        s.curve.radius = r;
+        s.curve.end_angle = std::acos(-1) / 2;
+        return source_input(kernel, kernel.evaluateGeometryFeature(s));
+    };
+    const auto inner = arc("inner", 5, 0), outer = arc("outer", 8, 0);
+    auto line = [&](std::string id, Vec3 a, Vec3 b) {
+        return source_input(kernel, kernel.evaluateGeometryFeature(source_line(id, a, b)));
+    };
+    auto returning = outer;
+    returning.reversed = true;
+    auto boundary = surface_spec("ring", "SURFACE_BOUNDARY",
+                                 {inner, line("end-A", {0, 5, 0}, {0, 8, 0}), returning,
+                                  line("end-B", {8, 0, 0}, {5, 0, 0})});
+    GeometryFeatureInput xy;
+    xy.plane = GeometryPlane{{0, 0, 0}, {0, 0, 1}, {1, 0, 0}, "xy"};
+    boundary.surface.boundaries = {{"inside", "G2", 0, xy, 1}};
+    auto face = kernel.evaluateGeometryFeature(boundary);
+    EXPECT_NEAR(surface_area(kernel, face.geometry_id), 39 * std::acos(-1) / 4, 1e-5);
+    std::set<std::string> roles;
+    for (const auto& o : face.feature_results.back().semantic_outputs)
+        if (o.topology_type == PersistentTopologyType::edge)
+            roles.insert(o.semantic_ref.output_slot.substr(0,o.semantic_ref.output_slot.rfind('/')));
+    EXPECT_EQ(roles, (std::set<std::string>{"patch/u-start", "patch/u-end", "patch/v-start",
+                                            "patch/v-end"}));
+    auto bridge = surface_spec("ramp", "SURFACE_BLEND", {inner, arc("raised", 8, 2)});
+    auto raised = xy;
+    raised.plane->origin.z = 2;
+    raised.plane->id = "raised-plane";
+    bridge.surface.boundaries = {{"entry", "G2", 0, xy, 1}, {"exit", "G1", 1, raised, 1}};
+    auto ramp = kernel.evaluateGeometryFeature(bridge);
+    EXPECT_GT(surface_area(kernel, ramp.geometry_id), 39 * std::acos(-1) / 4);
+    OcctKernel cold;
+    EXPECT_EQ(names(face), names(cold.evaluateGeometryFeature(boundary)));
+    EXPECT_EQ(names(ramp), names(cold.evaluateGeometryFeature(bridge)));
+    bridge.inputs[1] = inner;
+    EXPECT_THROW(kernel.evaluateGeometryFeature(bridge), std::invalid_argument);
+    std::swap(boundary.inputs[1], boundary.inputs[2]);
+    EXPECT_THROW(kernel.evaluateGeometryFeature(boundary), std::invalid_argument);
+}
 TEST(SurfaceShapeControl, BorderGuideIsExactForEntirePolynomialRail) {
     OcctKernel k;
     auto profile = k.evaluateGeometryFeature(source_line("border-profile", {0, 0, 0}, {10, 0, 0})),

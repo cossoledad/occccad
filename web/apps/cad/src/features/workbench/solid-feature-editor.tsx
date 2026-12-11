@@ -588,7 +588,11 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
      </>
     }))}/>
     {(['loftStart','loftEnd'] as const).map(end=>{const b=draft[end],label=end==='loftStart'?'起端':'末端',rows=loftRows[end],slot=end==='loftStart'?'loft:startMagnitude':'loft:endMagnitude';return <div key={end}>
-     <CommandField label={`${label}条件`} width="expression"><Select aria-label={`${label}条件`} value={b?.condition??'FREE'} options={[{value:'FREE',label:'自由'},{value:'NORMAL',label:'垂直截面'},{value:'DIRECTION',label:'指定端部方向'},{value:'G1',label:'匹配切向 G1'},{value:'G2',label:'匹配曲率 G2'}]} onChange={condition=>{edit({ruled:false,[end]:condition==='FREE'?undefined:{condition,magnitude:b?.magnitude??1,supports:[]}});setLoftRows(r=>({...r,[end]:[]}));setLoftEnd(end);setLoftReplacement(undefined);setRole(['G1','G2'].includes(condition)?'face':condition==='DIRECTION'?'axis':undefined)}}/></CommandField>
+     <CommandField label={`${label}条件`} width="expression"><Select aria-label={`${label}条件`} value={b?.condition??'FREE'} options={[{value:'FREE',label:'自由'},{value:'NORMAL',label:'垂直截面'},{value:'DIRECTION',label:'指定端部方向'},{value:'G1',label:'匹配切向 G1'},{value:'G2',label:'匹配曲率 G2'}]} onChange={condition=>{const match=['G1','G2'].includes(condition);
+       const retain=b && ['G1','G2'].includes(b.condition) && match;
+       edit({ruled:false,[end]:condition==='FREE'?undefined:retain?{...b,condition}:{condition,magnitude:b?.magnitude??1,supports:[]}});
+       if(!retain)setLoftRows(r=>({...r,[end]:[]}));
+       setLoftEnd(end);setLoftReplacement(undefined);setRole(match&&(!retain||!rows.length)?'face':condition==='DIRECTION'?'axis':undefined)}}/></CommandField>
      {b&&<>
       <CommandField label={`${label}影响系数`} width="expression"><ParameterReferenceInput value={end==='loftStart'?startMagnitude:endMagnitude} onChange={end==='loftStart'?setStartMagnitude:setEndMagnitude} parameters={view.part?.parameters??[]} disabled={!!boundSlot(slot)} onConfirm={()=>void apply()}/></CommandField>
       {b.condition!=='NORMAL'&&<FeaturePickField label={`${label}方向`} value={b.direction?geometryInputName(view,b.direction):b.directionEntityId??'使用截面法向'} selected={!!(b.direction||b.directionEntityId)} active={role==='axis'&&loftEnd===end} onActivate={()=>{setLoftEnd(end);setRole('axis')}} onClear={b.directionEntityId||b.direction?()=>editBoundary(end,{directionEntityId:undefined,direction:undefined}):undefined}/>}

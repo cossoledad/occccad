@@ -2,6 +2,11 @@
 #include <BRepAlgoAPI_Check.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepTools.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <TopExp.hxx>
+#include <internal/fill_boundary_face.hpp>
 #include <BRep_Tool.hxx>
 #include <Geom2d_Line.hxx>
 #include <GeomConvert.hxx>
@@ -425,14 +430,11 @@ void verify_jet(const Jet& expected, const Jet& actual, double tol,
     }
     regular(actual, check);
 }
-GeometryFeatureBuild patch(const GeometryFeatureSpec& s,
-                           const Handle(Geom_BSplineSurface) & surface,
-                           const std::vector<GeometryFeatureBuild>& inputs) {
-    BRepBuilderAPI_MakeFace make(surface, s.surface.tolerance);
-    if (!make.IsDone())
-        throw std::invalid_argument("SURFACE_PATCH_FAILED");
+GeometryFeatureBuild named_patch(const GeometryFeatureSpec& s, const TopoDS_Face& face,
+                                 const std::map<int, TopoDS_Edge>& sides,
+                                 const std::vector<GeometryFeatureBuild>& inputs) {
     GeometryFeatureBuild out;
-    out.shape = make.Face();
+    out.shape = face;
     std::vector<SemanticTopologyRef> sources;
     for (const auto& i : inputs)
         sources.push_back(named(i, single_edge(i)).ref);
@@ -444,7 +446,6 @@ GeometryFeatureBuild patch(const GeometryFeatureSpec& s,
                     sources.push_back(n.ref);
         }
     add(out, derived(s.feature_id, "patch/surface", sources), out.shape, sources);
-    const auto sides = surface_rectangle_sides(make.Face(), "SURFACE_PATCH");
     for (const auto& [side, e] : sides)
         add(out,
             derived(s.feature_id,
@@ -457,6 +458,15 @@ GeometryFeatureBuild patch(const GeometryFeatureSpec& s,
     if (!BRepAlgoAPI_Check(out.shape, Standard_False, Standard_True).IsValid())
         throw std::invalid_argument("SURFACE_SELF_INTERSECTION_OR_INVALID_RESULT");
     return out;
+}
+GeometryFeatureBuild patch(const GeometryFeatureSpec& s,
+                           const Handle(Geom_BSplineSurface) & surface,
+                           const std::vector<GeometryFeatureBuild>& inputs) {
+    BRepBuilderAPI_MakeFace make(surface, s.surface.tolerance);
+    if (!make.IsDone() || !BRepCheck_Analyzer(make.Face()).IsValid())
+        throw std::invalid_argument("SURFACE_PATCH_FAILED");
+    return named_patch(s, make.Face(), surface_rectangle_sides(make.Face(), "SURFACE_PATCH"),
+                       inputs);
 }
 const GeometryBoundaryControl* control(const GeometryFeatureSpec& s, size_t i) {
     const GeometryBoundaryControl* out = nullptr;
@@ -771,6 +781,116 @@ GeometryFeatureBuild build_border_guide_surface(const GeometryFeatureSpec& s,
     return patch(s, surface, sources);
 }
 
+namespace {
+// Interpolate the six poles of each transverse quintic in a common directed
+// rail parameter. Refinement only changes the longitudinal approximation.
+Handle(Geom_BSplineSurface)
+    bridge_ribbons(const std::vector<TopoDS_Edge>& rails, const std::vector<SurfaceContact>& contacts,
+                   int spans, const std::function<void()>& check) {
+    std::array<Handle(TColgp_HArray1OfPnt), 6> columns;
+    for (auto& col : columns)
+        col = new TColgp_HArray1OfPnt(1, spans + 1);
+    Handle(TColStd_HArray1OfReal) parameters = new TColStd_HArray1OfReal(1, spans + 1);
+    std::array<BRepAdaptor_Curve, 2> curves{BRepAdaptor_Curve(rails[0]),
+                                            BRepAdaptor_Curve(rails[1])};
+    for (int i = 0; i <= spans; ++i) {
+        check();
+        const double u = double(i) / spans;
+        parameters->SetValue(i + 1, u);
+        std::array<double, 2> t;
+        std::array<gp_Pnt, 2> p;
+        std::array<gp_Vec, 2> tangent;
+        for (int k = 0; k < 2; ++k) {
+            const double f = rails[k].Orientation() == TopAbs_REVERSED ? 1 - u : u;
+            t[k] = curves[k].FirstParameter() +
+                   f * (curves[k].LastParameter() - curves[k].FirstParameter());
+            curves[k].D1(t[k], p[k], tangent[k]);
+        }
+        const gp_Vec gap(p[0], p[1]);
+        std::array<gp_Vec, 2> d{gap, gap}, dd{};
+        for (int k = 0; k < 2; ++k) {
+            for (const auto& c : contacts)
+                if (c.edge.IsSame(rails[k]))
+                    std::tie(d[k], dd[k]) = bridge_contact_jet(c, t[k], gap);
+            if (tangent[k].Crossed(d[k]).Magnitude() <=
+                1e-9 * tangent[k].Magnitude() * d[k].Magnitude())
+                throw std::invalid_argument("SURFACE_SUPPORT_SINGULAR_BOUNDARY");
+        }
+        const std::array<gp_Pnt, 6> points{p[0],
+                                           p[0].Translated(d[0] / 5),
+                                           p[0].Translated(d[0] * .4 + dd[0] / 20),
+                                           p[1].Translated(-d[1] * .4 + dd[1] / 20),
+                                           p[1].Translated(-d[1] / 5),
+                                           p[1]};
+        for (int j = 0; j < 6; ++j)
+            columns[j]->SetValue(i + 1, points[j]);
+    }
+    std::array<Curve, 6> interpolants;
+    for (int j = 0; j < 6; ++j) {
+        check();
+        GeomAPI_Interpolate fit(columns[j], parameters, false, Precision::Confusion());
+        fit.Perform();
+        if (!fit.IsDone())
+            throw std::invalid_argument("SURFACE_PATCH_FAILED");
+        interpolants[j] = fit.Curve();
+    }
+    const auto& basis = interpolants.front();
+    TColgp_Array2OfPnt poles(1, basis->NbPoles(), 1, 6);
+    for (int j = 0; j < 6; ++j) {
+        const auto& c = interpolants[j];
+        if (c->Degree() != basis->Degree() || c->NbPoles() != basis->NbPoles() ||
+            c->NbKnots() != basis->NbKnots())
+            throw std::invalid_argument("SURFACE_SUPPORT_BASIS_MISMATCH");
+        for (int k = 1; k <= c->NbKnots(); ++k)
+            if (c->Knot(k) != basis->Knot(k) || c->Multiplicity(k) != basis->Multiplicity(k))
+                throw std::invalid_argument("SURFACE_SUPPORT_BASIS_MISMATCH");
+        for (int k = 1; k <= c->NbPoles(); ++k)
+            poles(k, j + 1) = c->Pole(k);
+    }
+    TColStd_Array1OfReal knots(1, 2);
+    knots(1) = 0;
+    knots(2) = 1;
+    TColStd_Array1OfInteger mult(1, 2);
+    mult.Init(6);
+    return new Geom_BSplineSurface(poles, basis->Knots(), knots, basis->Multiplicities(), mult,
+                                   basis->Degree(), 5);
+}
+
+bool representation_limit(std::string_view message) {
+    constexpr std::string_view limits[]{"SURFACE_SUPPORT_POLYNOMIAL_DOMAIN_REQUIRED",
+                                        "SURFACE_SUPPORT_OWNED_EDGE_REQUIRED",
+                                        "SURFACE_SUPPORT_ISOPARAMETRIC_EDGE_REQUIRED",
+                                        "SURFACE_SUPPORT_ISOPARAMETRIC_BOUNDARY_REQUIRED",
+                                        "SURFACE_SUPPORT_SEAM_UNSUPPORTED",
+                                        "SURFACE_PLANE_SUPPORT_SINGLE_SPAN_REQUIRED",
+                                        "SURFACE_BOUNDARY_SUPPORT_PARAMETERIZATION_MISMATCH",
+                                        "SURFACE_SUPPORT_RECTANGULAR_DOMAIN_REQUIRED"};
+    return std::find(std::begin(limits), std::end(limits), message) != std::end(limits);
+}
+
+GeometryFeatureBuild general_boundary(const GeometryFeatureSpec& s,
+                                      const std::vector<GeometryFeatureBuild>& inputs,
+                                      const std::vector<TopoDS_Edge>& edges,
+                                      const std::vector<SurfaceContact>& contacts,
+                                      const std::function<void()>& check) {
+    auto result =
+        solve_fill_loop(edges, s.surface.tolerance,
+                        s.automatic_tolerance ? s.construction_tolerance : s.surface.tolerance,
+                        s.automatic_tolerance, check, nullptr, contacts);
+    // The four declared sides remain v-start, u-end, v-end and u-start.
+    // Assign by source history even when the carrier has an unrelated UV chart.
+    constexpr int roles[]{2, 1, 3, 0};
+    std::map<int, TopoDS_Edge> sides;
+    for (size_t i = 0; i < edges.size(); ++i) {
+        const auto& generated = result.history.Generated(edges[i]);
+        if (generated.Extent() != 1 || generated.First().ShapeType() != TopAbs_EDGE)
+            throw std::invalid_argument("SURFACE_BOUNDARY_HISTORY_INCOMPLETE");
+        sides.emplace(roles[i], TopoDS::Edge(generated.First()));
+    }
+    return named_patch(s, result.face, sides, inputs);
+}
+}  // namespace
+
 GeometryFeatureBuild build_shape_control_surface(const GeometryFeatureSpec& s,
                                                  const std::vector<GeometryFeatureBuild>& inputs,
                                                  const std::function<bool()>& cancelled) {
@@ -788,8 +908,57 @@ GeometryFeatureBuild build_shape_control_surface(const GeometryFeatureSpec& s,
         throw std::invalid_argument("SURFACE_TOLERANCE_OUT_OF_RANGE");
     if (s.surface.spine || s.surface.guide || !s.surface.sections.empty())
         throw std::invalid_argument("SURFACE_CONTROL_ROLE_INVALID");
-    auto surface = two ? blend(s, inputs, check) : boundary(s, inputs, check);
-    check();
-    return patch(s, surface, inputs);
+    if (s.operation == "SURFACE_FILL")
+        return patch(s, boundary(s, inputs, check), inputs);
+    std::vector<TopoDS_Edge> edges;
+    for (const auto& input : inputs) {
+        auto edge = single_edge(input);
+        if (BRep_Tool::IsClosed(edge))
+            throw std::invalid_argument("SURFACE_OPEN_BOUNDARY_REQUIRED");
+        edges.push_back(edge);
+    }
+    if (!two) {
+        const double repair = s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            const auto end = TopExp::LastVertex(edges[i], true);
+            const auto next = TopExp::FirstVertex(edges[(i + 1) % edges.size()], true);
+            if (BRep_Tool::Pnt(end).Distance(BRep_Tool::Pnt(next)) > repair)
+                throw std::invalid_argument("SURFACE_BOUNDARY_ORDERED_LOOP_REQUIRED");
+        }
+    }
+    auto contacts = resolve_surface_contacts(s, inputs, check);
+    if (!two)
+        inspect_surface_corners(edges, contacts);
+    const bool shaped =
+        std::any_of(s.surface.boundaries.begin(), s.surface.boundaries.end(), [](const auto& c) {
+            return c.continuity != "G0" && (c.tension != 1 || (c.support && c.support->reversed));
+        });
+    try {
+        auto exact = patch(s, two ? blend(s, inputs, check) : boundary(s, inputs, check), inputs);
+        const auto error = rectangular_contact_error(TopoDS::Face(exact.shape), edges, contacts,
+                                                     s.surface.tolerance, check);
+        if (error.empty())
+            return exact;
+        if (shaped)
+            throw std::invalid_argument(error);
+    } catch (const std::invalid_argument& e) {
+        if (shaped || !representation_limit(e.what()))
+            throw;
+    }
+    if (!two)
+        return general_boundary(s, inputs, edges, contacts, check);
+    BRepExtrema_DistShapeShape separation(edges[0], edges[1]);
+    if (!separation.IsDone() || separation.Value() <= s.surface.tolerance)
+        throw std::invalid_argument("SURFACE_SUPPORT_SINGULAR_BOUNDARY");
+    std::string error;
+    for (int spans : {8, 16, 32, 64}) {
+        check();
+        auto candidate = patch(s, bridge_ribbons(edges, contacts, spans, check), inputs);
+        error = rectangular_contact_error(TopoDS::Face(candidate.shape), edges, contacts,
+                                          s.surface.tolerance, check);
+        if (error.empty())
+            return candidate;
+    }
+    throw std::invalid_argument(error);
 }
 }  // namespace occccad::kernel::detail

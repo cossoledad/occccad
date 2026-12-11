@@ -47,7 +47,7 @@ export function inspectFillEndpoints(edges: readonly EdgeEnds[], tolerance = 1e-
 }
 
 const inputKinds = [
-    'SURFACE_FILL', 'SUPPORTED_FILL', 'SURFACE_BOUNDARY', 'COMPOSITE', 'SURFACE_BLEND',
+    'SURFACE_FILL', 'SURFACE_BOUNDARY', 'COMPOSITE', 'SURFACE_BLEND',
     'G1_CONNECT', 'SURFACE_LOFT', 'SURFACE_SWEEP', 'SURFACE_EXTRUDE', 'SURFACE_REVOLVE',
 ] as const;
 export type CurveInputKind = typeof inputKinds[number];
@@ -106,7 +106,7 @@ export function inspectCurveInputs(
     if (!members.length || slots.includes(undefined)) return feedback('endpoint');
     const edges = members.flatMap(m => m.edges);
     const anchors = members.map(m => m.edges[0][0]);
-    if (kind === 'SURFACE_BOUNDARY' || kind === 'SUPPORTED_FILL') {
+    if (kind === 'SURFACE_BOUNDARY') {
         if (members.length > 4) return feedback('warning', anchors);
         for (let i = 0; i < 4; i++) {
             const m = slots[i];

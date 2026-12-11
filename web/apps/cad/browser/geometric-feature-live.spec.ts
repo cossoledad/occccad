@@ -287,9 +287,9 @@ test('Shape control D: empty Blend, supported G2, exact curvature and disposable
  });
  await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();await geometryTab(page);await selectTree(page,seed.a.id,seed.a.name!);await command(page,'桥接');let d=page.getByRole('dialog',{name:'桥接',exact:true});
  await expect(d.getByRole('button',{name:confirmCommandName})).toBeDisabled();await expect(d.getByText('未选择',{exact:true})).toHaveCount(1);await expect(d).toContainText(seed.a.name!);await selectTree(page,seed.b.id,seed.b.name!);await ready(page,d);
- const boundaryList=d.getByRole('listbox',{name:'边界设置',exact:true});await boundaryList.getByRole('option').first().click();const boundary=boundaryList.locator('..').locator('.command-item-detail');await boundary.getByText('G2',{exact:true}).click();await expect(d.getByRole('button',{name:confirmCommandName})).toBeDisabled();await boundary.getByRole('button',{name:'选择支撑',exact:true}).click();await selectTree(page,'datum-xy','XY Plane','plane');await ready(page,d);await expect(d).not.toContainText('更多');await page.screenshot({path:info.outputPath('shape-control-blend.png')});
+ await d.getByRole('button',{name:'设置第一边界过渡'}).click();const boundary=d.locator('.surface-transition-local');await boundary.getByText('曲率',{exact:true}).click();await expect(d.getByRole('button',{name:confirmCommandName})).toBeDisabled();await boundary.getByRole('button',{name:'选择支撑',exact:true}).click();await selectTree(page,'datum-xy','XY Plane','plane');await ready(page,d);await expect(d).not.toContainText('更多');await page.screenshot({path:info.outputPath('shape-control-blend.png')});
  await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);const v=await document(page,seed.id),blend=v.part.features.at(-1);expect(blend.geometry.kind).toBe('SURFACE_BLEND');expect(blend.geometry.surface.boundaries[0].support.kind).toBe('PLANE');const revision=v.document.versionId;
- await command(page,'曲率分析');d=page.getByRole('dialog',{name:'曲率分析',exact:true});await selectTree(page,blend.id,blend.name);await expect(d.getByRole('region',{name:'曲率分析结果'})).toBeVisible();await expect(d).toContainText('256 个有效采样');await observeViewport(page);
+ await command(page,'曲率分析');d=page.getByRole('dialog',{name:'曲率分析',exact:true});await expect(d.getByRole('button',{name:'选择对象'})).toHaveAttribute('aria-pressed','true');await selectTree(page,blend.id,blend.name);await expect(d.getByRole('region',{name:'曲率分析结果'})).toBeVisible();await expect(d).toContainText('256 个有效采样');await observeViewport(page);
  await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.curvatureOverlay.root.children.length)).toBe(1);await d.getByText('密',{exact:true}).click();await expect(d).toContainText('1024 个有效采样');await page.screenshot({path:info.outputPath('surface-curvature-samples.png')});await d.getByText('高斯',{exact:true}).click();await expect(d).toContainText('1/mm²');await d.getByRole('button',{name:/完\s*成/}).click();
  await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.curvatureOverlay.root.children.length)).toBe(0);expect((await document(page,seed.id)).document.versionId).toBe(revision);
  await command(page,'曲率分析');d=page.getByRole('dialog',{name:'曲率分析',exact:true});await selectTree(page,seed.circle.id,seed.circle.name!);await expect(d.getByRole('region',{name:'曲率分析结果'})).toBeVisible();await expect(d).toContainText('0.1 1/mm');await page.screenshot({path:info.outputPath('curve-curvature-comb.png')});
@@ -392,7 +392,14 @@ test('Fill reports free ends in the viewport and feature quantity previews wait 
    await page.screenshot({path:info.outputPath(free?'fill-open.png':'fill-closed.png')});
   }
  }
- await ready(page,fill);await fill.getByRole('button',{name:/取\s*消/}).click();await expect.poll(()=>sceneCurveIcons(page)).toBeNull();
+ await ready(page,fill);
+ await fill.getByText('相切',{exact:true}).first().click();
+ const choices=fill.getByRole('combobox',{name:'相邻面'});
+ await expect(choices).toBeVisible();await choices.click();
+ const faces=page.locator('.ant-select-dropdown:visible .ant-select-item-option');
+ await expect(faces).toHaveCount(2);await faces.first().click();
+ await fill.getByText('位置',{exact:true}).first().click();await ready(page,fill);
+ await fill.getByRole('button',{name:/取\s*消/}).click();await expect.poll(()=>sceneCurveIcons(page)).toBeNull();
  await treeNavigator(page)(seed.pad.name!);await page.locator(`[role=treeitem][data-tree-key$="pad:${seed.pad.id}"]`).dblclick();
  const edit=page.getByRole('dialog',{name:'编辑 拉伸',exact:true});await ready(page,edit);
  await page.evaluate(async()=>{
@@ -519,9 +526,24 @@ test('Fill a native interpolated spline and side edge, then reopen the committed
  });
  try{
   expect(v.edges).toHaveLength(3);
-  await page.goto('/documents/'+v.id);await geometryTab(page);await command(page,'填充');
+  await page.goto('/documents/'+v.id);await observeViewport(page);await geometryTab(page);await command(page,'填充');
   const dialog=page.getByRole('dialog',{name:'填充',exact:true});
   for(const edge of v.edges)await selectTree(page,edge.id,edge.name);
+  await ready(page,dialog);
+  await expect(dialog.getByText('张力',{exact:true})).toHaveCount(0);
+  await dialog.getByText('过渡建议',{exact:true}).click();
+  await expect(dialog.getByText('保留位置连续',{exact:true})).toBeVisible();
+  await expect(page.locator('.cad-operation-notification')).toHaveCount(0);
+  await dialog.getByText('过渡建议',{exact:true}).click();
+  await dialog.getByText('相切',{exact:true}).click();
+  await expect(page.locator('.cad-operation-notification').filter({hasText:'角点'}).last()).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>{
+   const marker=(window as any).__cameraEngine.curveMarkers?.getObjectByName('curve-warning');
+   if(!marker)return false;
+   const [x,y,z]=marker.geometry.attributes.position.array;
+   return Math.min(Math.hypot(x-20,y,z),Math.hypot(x,y-70,z-100))<1e-4;
+  })).toBe(true);
+  await dialog.getByText('位置',{exact:true}).first().click();
   await ready(page,dialog);await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
   await page.reload();
   const model=await document(page,v.id), fill=model.part.features.at(-1);
@@ -529,6 +551,136 @@ test('Fill a native interpolated spline and side edge, then reopen the committed
   expect(model.artifacts[fill.result.geometryKey].topology).toMatchObject({faces:1,edges:3,vertices:3});
  }finally{await page.evaluate(async id=>(await import('/src/api.ts')).restApi.deleteDocument(id),v.id);}
 });
+
+test('Fill adopts a verified tangent support and saves a local curvature override',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let doc=await api.createDocument('PART','Triangular flange cap');
+  const id=doc.document.id;
+  const create=async(name:string,geometry:Record<string,unknown>)=>{
+   doc=await api.command(id,{type:'CREATE_GEOMETRY_FEATURE',feature:{type:'GEOMETRY',name,geometry}});
+   return doc.part!.features.at(-1)!;
+  };
+  const line=(name:string,a:number[],b:number[])=>create(name,{kind:'LINE',curve:{points:[{id:'a',position:a},{id:'b',position:b}]}});
+  const a=[0,0,0],b=[12,0,0],c=[4,9,0];
+  const base=await line('Flange generator',a,b);
+  const sheet=await create('Flange support',{kind:'SURFACE_EXTRUDE',inputs:[{kind:'RESULT',featureId:base.id,resultId:'result'}],parameters:{direction:[0,-1,0],distance:5}});
+  const version=doc.document.versionId;
+  let rim;
+  for(let localId=1;localId<=4;localId++){
+   const selection=await api.bindTopologySelection(id,{sourceVersionId:version,geometryKey:sheet.result!.geometryKey,kind:'EDGE',localId});
+   if(selection.anchor.outputSlot.startsWith('extrude/start/')){
+    rim=await create('Flange rim',{kind:'EXTRACT',inputs:[{kind:'TOPOLOGY',selection:{selection,sourceFeatureId:sheet.id,sourceVersionId:version}}]});
+    break;
+   }
+  }
+  if(!rim)throw Error('Missing start edge');
+  const perimeter=await create('Support perimeter',{kind:'BOUNDARY',inputs:[{kind:'RESULT',featureId:sheet.id,resultId:'result'}]});
+  return {id,sheet:sheet.id,perimeter:{id:perimeter.id,name:perimeter.name!},edges:[rim,await line('Slope',b,c),await line('Return',c,a)].map(f=>({id:f.id,name:f.name!}))};
+ });
+ try {
+  await page.goto('/documents/'+seed.id);await geometryTab(page);await command(page,'填充');
+  const d=page.getByRole('dialog',{name:'填充',exact:true});
+  for(const edge of seed.edges.slice(0,-1))await selectTree(page,edge.id,edge.name);
+  const last=seed.edges.at(-1)!;
+  const start=Date.now();
+  await selectTree(page,last.id,last.name);await ready(page,d);
+  const previewMs=Date.now()-start;
+  const request=Date.now();
+  await d.getByText('过渡建议',{exact:true}).click();
+  const proposal=d.getByRole('region',{name:'过渡建议'});
+  await expect(proposal).toContainText('沿唯一支撑面相切');
+  await expect(proposal).toBeVisible();
+  console.log('flange_browser last_pick_to_ready_ms='+previewMs+' expand_to_verified_ms='+(Date.now()-request));
+  await proposal.getByRole('button',{name:'应用'}).click();
+  await d.getByRole('button',{name:/^高亮.* 1$/}).first().click();
+  await d.getByText('曲率',{exact:true}).last().click();
+  await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+  await page.reload();
+  const model=await document(page,seed.id),f=model.part.features.at(-1);
+  expect(f.geometry.surface.boundaries.map((c:any)=>c.continuity)).toEqual(['G2','G0','G0']);
+  expect(f.geometry.surface.boundaries[0].support.selection.selection).toMatchObject({expectedType:'FACE',sourceResult:{featureId:seed.sheet}});
+  await treeNavigator(page)(f.name,`/feature:${f.id}`);
+  await page.locator(`[role=treeitem][data-tree-key$="/feature:${f.id}"]`).getByText(f.name,{exact:true}).dblclick();
+  const edit=page.getByRole('dialog',{name:'编辑填充',exact:true});
+  await expect(edit).toBeVisible();await ready(page,edit);
+  await edit.getByRole('button',{name:/取\s*消/}).click();
+  await geometryTab(page);await command(page,'填充');
+  const cap=page.getByRole('dialog',{name:'填充',exact:true});
+  await expect(cap).toBeVisible();await selectTree(page,seed.perimeter.id,seed.perimeter.name);await ready(page,cap);
+  await cap.getByText('过渡建议',{exact:true}).click();
+  await expect(cap.getByRole('region',{name:'过渡建议'})).toContainText('沿支撑面曲率连续');await cap.getByRole('button',{name:'应用',exact:true}).click();await ready(page,cap);
+  await cap.getByRole('button',{name:/取\s*消/}).click();
+  expect((await document(page,seed.id)).document.versionId).toBe(model.document.versionId);
+ } finally {await page.evaluate(async id=>(await import('/src/api.ts')).restApi.deleteDocument(id),seed.id)}
+});
+
+for(const kind of ['SURFACE_BOUNDARY','SURFACE_BLEND'] as const){
+ test(kind+' verifies a transition proposal before applying it',async({page},info)=>{
+  await login(page);
+  const seed=await page.evaluate(async(kind)=>{
+   const {restApi:api}=await import('/src/api.ts');
+   let v=await api.createDocument('PART',kind+' flange');
+   const id=v.document.id;
+   const create=async(name:string,geometry:Record<string,unknown>)=>{
+    v=await api.command(id,{type:'CREATE_GEOMETRY_FEATURE',feature:{type:'GEOMETRY',name,geometry}});
+    return v.part!.features.at(-1)!;
+   };
+   const line=(name:string,a:number[],b:number[])=>create(name,{kind:'LINE',curve:{points:[{id:'a',position:a},{id:'b',position:b}]}});
+   const flangeRim=async(name:string,y:number,z:number)=>{
+    const base=await line(name+' generator',[0,y,z],[12,y,z]);
+    const sheet=await create(name,{kind:'SURFACE_EXTRUDE',inputs:[{kind:'RESULT',featureId:base.id,resultId:'result'}],parameters:{direction:[0,-1,0],distance:4}});
+    const sourceVersionId=v.document.versionId;
+    for(let localId=1;localId<=4;localId++){
+     const selection=await api.bindTopologySelection(id,{sourceVersionId,geometryKey:sheet.result!.geometryKey,kind:'EDGE',localId});
+     if(selection.anchor.outputSlot.startsWith('extrude/start/')){
+      const rim=await create(name+' rim',{kind:'EXTRACT',inputs:[{kind:'TOPOLOGY',selection:{selection,sourceFeatureId:sheet.id,sourceVersionId}}]});
+      return {id:sheet.id,rim};
+     }
+    }
+    throw Error('Missing flange rim');
+   };
+   const flange=await flangeRim('Flange',0,0),upper=kind==='SURFACE_BLEND'?await flangeRim('Raised flange',8,3):undefined;
+   const edges=upper?[flange.rim,upper.rim]:
+    [flange.rim,await line('Right',[12,0,0],[12,8,0]),await line('Upper',[12,8,0],[0,8,0]),await line('Left',[0,8,0],[0,0,0])];
+   return {id,flange:flange.id,upper:upper?.id,revision:v.document.versionId,edges:edges.map(f=>({id:f.id,name:f.name!}))};
+  },kind);
+  try {
+   const blend=kind==='SURFACE_BLEND';
+   await page.goto('/documents/'+seed.id);await geometryTab(page);
+   await command(page,blend?'桥接':'边界',blend?'geometry.surface-blend':'geometry.surface-boundary');
+   const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
+   await selectTree(page,seed.edges[0].id,seed.edges[0].name);
+   // The flange rims follow the oriented face wire. The bridge uses both in that sense.
+   if(!blend)await dialog.getByRole('button',{name:'反向',exact:true}).first().click();
+   for(const edge of seed.edges.slice(1))await selectTree(page,edge.id,edge.name);
+   await ready(page,dialog);
+   if(blend){
+    await dialog.getByRole('button',{name:'设置第二边界过渡'}).click();
+    await dialog.locator('.surface-transition-local').getByText('曲率',{exact:true}).click();
+    await ready(page,dialog);
+    await dialog.getByRole('button',{name:'收起边界过渡'}).click();
+   }
+   await dialog.getByRole('button',{name:'过渡建议'}).click();
+   const panel=dialog.getByRole('region',{name:'过渡建议'});
+   await expect(panel).toContainText('沿唯一支撑面相切');await expect(panel.getByRole('listitem')).toHaveCount(1);
+   await panel.getByRole('button',{name:'Flange',exact:true}).click();
+   expect((await document(page,seed.id)).document.versionId).toBe(seed.revision);
+   await dialog.screenshot({path:info.outputPath('transition-proposal.png')});
+   await panel.getByRole('button',{name:'应用'}).click();await ready(page,dialog);
+   await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+   await page.reload();const v=await document(page,seed.id),f=v.part.features.at(-1);
+   expect(f.geometry.kind).toBe(kind);expect(f.geometry.surface.boundaries[0].continuity).toBe('G1');
+   expect(f.geometry.surface.boundaries[0].support.selection.selection.sourceResult.featureId).toBe(seed.flange);
+   if(blend){
+    expect(f.geometry.surface.boundaries[1].continuity).toBe('G2');
+    expect(f.geometry.surface.boundaries[1].support.selection.selection.sourceResult.featureId).toBe(seed.upper);
+   }
+   expect(v.artifacts[f.result.geometryKey].topology).toMatchObject({faces:1,edges:4});
+  }finally{await page.evaluate(async id=>(await import('/src/api.ts')).restApi.deleteDocument(id),seed.id)}
+ });
+}
 
 test('Fill locates a measured deviation and accepts a corrected five-edge loop at automatic tolerance',async({page},info)=>{
  await login(page);

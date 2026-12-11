@@ -1,9 +1,10 @@
+import {SlidersOutlined} from '@ant-design/icons';
 import {Button,InputNumber,Segmented,Switch} from 'antd';
 import {useEffect,useRef,useState} from 'react';
 import type {Artifact,DocumentView,Feature,GeometricInput,SelectionItem} from '../../types';
 import {CommandDialog} from '../../cad/overlay/floating-panel';
 import {CommandField,CommandGroup,CommandStatus,useCommandForm} from '../../cad/overlay/command-form';
-import {CommandInputError,fillDeviation} from '../../cad/command/operation-failure';
+import {CommandInputError,fillDeviation,surfaceContactFailure} from '../../cad/command/operation-failure';
 import {selectionKey} from '../../cad/interaction/selection-identity';
 import {hasCurveInputFeedback,type CurveInputSession,type CurveInputMember} from '../../cad/interaction/curve-input-feedback';
 import {FeaturePickScope,type FeatureSelectionSession} from '../../cad/interaction/feature-selection';
@@ -18,6 +19,7 @@ import {acceptsGeometryReference,bindGeometryReference,bindGeometricInput,wholeS
 import {directFaceKind,editGeometryPoint,geometryFields,geometryInputIdentity,geometryInputAvailable,geometryInputName,geometryInputSelections,geometryInputRoles,geometryNames,geometryReady,geometryBodyKind,geometryMultipleKind,pointInput,sketchGeometryInput,splineControlMode,syncSurfaceControls,type GeometryReferenceRole,type PointEdit} from './geometric-feature-model';
 
 type Props={onCurveInputs:(session?:CurveInputSession)=>void;view:DocumentView;feature:Feature;digest?:string;unit:DisplayLengthUnit;onClose:()=>void;onApply:(input:Record<string,unknown>)=>Promise<unknown>;onPreview:(artifact?:Artifact,operation?:Feature['operation'])=>void;onSelectionSession:(session?:FeatureSelectionSession)=>void};
+import {SurfaceTransitionFields} from './surface-transition-fields';
 import {SurfaceControlFields,surfaceReferenceFields,setGeometryReference,type GeometryReferenceField as ReferenceField} from './surface-control-fields';
 function referenceFields(feature:Feature):ReferenceField[]{
  const d=feature.geometry!;
@@ -46,6 +48,7 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
   return [field.slot,p?parameterSourceText(p,field.unit==='mm'?unit:field.unit,true):String(field.unit==='mm'?millimetersToDisplayLength(field.value,unit):field.value)];
  }));
  const [values,setValues]=useState(initial),[committed,setCommitted]=useState(initial);
+ const [activeBoundary,setActiveBoundary]=useState<string>();
  const [picking,setPickingState]=useState<string|undefined>(()=>firstMissing(feature,view));
  const [pointEdit,setPointEdit]=useState<PointEdit>({kind:'append'});
  const [splineMode,setSplineMode]=useState<'FIT'|'CONTROL'>(()=>feature.geometry?.curve?.knots?.length?'CONTROL':'FIT');
@@ -56,6 +59,7 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
  const callbacks=useRef({onPreview,onSelectionSession});callbacks.current={onPreview,onSelectionSession};
  const fieldToken=JSON.stringify([picking,pointEdit]);scope.current.activate(fieldToken,`${view.document.id}/${base}`);
  const kind=draft.geometry!.kind,roles=geometryInputRoles(kind),multiple=geometryMultipleKind(kind),refs=[...referenceFields(draft),...surfaceReferenceFields(draft,view)],inputs=draft.geometry!.inputs??[];
+ const hasTransitions=['SURFACE_FILL','SURFACE_BOUNDARY','SURFACE_BLEND'].includes(kind);
  const upstream=view.part!.features.slice(0,feature.id?view.part!.features.findIndex(f=>f.id===feature.id):undefined);
  const validRevision=base===view.document.versionId;
  const change=(update:(next:Feature)=>void)=>{const next=structuredClone(draftRef.current);update(next);syncSurfaceControls(next.geometry!);draftRef.current=next;setDraft(next);setFailure(undefined)};
@@ -92,6 +96,10 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
    const input=role?await bindGeometryReference(view,s,base,role,upstream):await bindGeometricInput(view,s,base,upstream);
    if(!alive.current||!scope.current.current(ticket))return;
    visuals.current.set(geometryInputIdentity(input),s);
+   if(kind==='SURFACE_FILL'&&field.startsWith('input:')){
+    const existing=draftRef.current.geometry!.surface?.boundaries?.find(c=>geometryInputIdentity(c.boundary)===geometryInputIdentity(input));
+    if(existing){setActiveBoundary(existing.id);form.select?.([s]);return}
+   }
    change(f=>{
     const d=f.geometry!;
     if(directFaceKind(d.kind)&&field==='input:0')f.bodyId=input.selection?.selection.sourceBodyId;
@@ -114,8 +122,7 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
  const selectionInputs=[...inputs.filter(Boolean),...refs.flatMap(r=>r.input?[r.input]:[]),...(draft.geometry!.curve?.points.flatMap(p=>pointInput(p)?[pointInput(p)!]:[])??[])];
  const inputVisuals=(i:GeometricInput)=>{const s=visuals.current.get(geometryInputIdentity(i));return s?[s]:geometryInputSelections(view,i)};
  const selections=selectionInputs.flatMap(inputVisuals);
- const supportedFill=kind==='SURFACE_FILL' && draft.geometry!.surface?.boundaries?.some(b=>b.continuity!=='G0');
- const curveKind=supportedFill?'SUPPORTED_FILL':hasCurveInputFeedback(kind)?kind:undefined;
+ const curveKind=hasCurveInputFeedback(kind)?kind:undefined;
  const curveMembers:(CurveInputMember|null)[] = Array.from(curveKind?inputs:[],i=>i?{
   selections:i.kind==='SKETCH'?geometryInputSelections(view,i):inputVisuals(i),reversed:!!i.reversed
  }:null);
@@ -152,7 +159,9 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
   }
  }catch(error){problem=error}
  const preview=useFeaturePreview(view.document.id,base,input,draft.operation,onPreview,pausedBoundary!==boundaryToken && !(curveKind && pending>0));
- const deviationPoint=kind==='SURFACE_FILL' && !pending ? fillDeviation(failure??preview.failure)?.point : undefined;
+ const conflict=hasTransitions&&!pending?surfaceContactFailure(failure??preview.failure):undefined;
+ useEffect(()=>{if(conflict)setActiveBoundary(conflict.boundary)},[conflict?.boundary]);
+ const deviationPoint=hasTransitions && !pending ? conflict?.point??fillDeviation(failure??preview.failure)?.point : undefined;
  useEffect(()=>{
   if(!curveKind||!validRevision)return;
   onCurveInputs({kind:curveKind,members:curveMembers,deviationPoint,documentId:view.document.id,versionId:base,
@@ -163,18 +172,29 @@ export function GeometricFeatureEditor({onCurveInputs,view,feature,digest,unit,o
  const fields=geometryFields(draft.geometry!),mainFields=fields.filter(f=>!f.slot.startsWith("geometry:tension:"));
  const fieldInput=(field:typeof fields[number])=><CommandField key={field.slot} label={field.label+(field.unit?`（${field.unit==='mm'?unit:field.unit}）`:'')} width="expression"><ParameterReferenceInput value={values[field.slot]??String(field.unit==='mm'?millimetersToDisplayLength(field.value,unit):field.value)} parameters={view.part?.parameters??[]} unit={field.unit==='mm'?unit:undefined} onChange={v=>setValues(old=>({...old,[field.slot]:v}))} onBlur={()=>{setCommitted({...values});setFailure(undefined);feedback.reportValidation()}}/></CommandField>;
  const reverse=(field:string)=>change(f=>{const d=f.geometry!,value=field.startsWith('input:')?d.inputs![Number(field.split(':')[1])]:refs.find(r=>r.key===field)?.input?structuredClone(refs.find(r=>r.key===field)!.input):undefined;if(value){value.reversed=!value.reversed;if(field.startsWith('input:'))d.inputs![Number(field.split(':')[1])]=value;else setGeometryReference(f,field,value)}});
- const referenceField=(field:ReferenceField)=><FeaturePickField compact key={field.key} label={field.label} error={field.input&&!geometryInputAvailable(view,field.input)?'来源不可用':undefined} value={geometryInputName(view,field.input)} selected={!!field.input} active={picking===field.key} onActivate={()=>setPicking(field.key)} onClear={field.input?()=>change(f=>{setGeometryReference(f,field.key)}):undefined} selections={field.input?inputVisuals(field.input):undefined} actions={field.input&&(['curve','direction','axis'].includes(field.role)||field.key.startsWith('boundary-support:'))?<Button size="small" type={field.input.reversed?'primary':'text'} aria-pressed={!!field.input.reversed} onClick={()=>reverse(field.key)}>反向</Button>:undefined}/>;
+ const boundaryFor=(input:GeometricInput)=>draft.geometry!.surface?.boundaries?.find(c=>geometryInputIdentity(c.boundary)===geometryInputIdentity(input));
+ const selectBoundary=(input:GeometricInput)=>{
+  const control=boundaryFor(input);
+  if(!control)return;
+  setPicking(kind==='SURFACE_FILL'?'input:0':undefined);
+  setActiveBoundary(control.id===activeBoundary?undefined:control.id);
+  form.select?.(inputVisuals(input));
+ };
+ const referenceField=(field:ReferenceField,visual?:SelectionItem)=><FeaturePickField compact key={field.key} label={field.label} error={field.input&&!geometryInputAvailable(view,field.input)?'来源不可用':undefined} value={geometryInputName(view,field.input)} selected={!!field.input} active={picking===field.key} onActivate={()=>setPicking(field.key)} onClear={field.input?()=>change(f=>{setGeometryReference(f,field.key)}):undefined} onSelect={visual?()=>form.select?.([visual]):undefined} selections={visual?[visual]:field.input?inputVisuals(field.input):undefined} actions={field.input&&(['curve','direction','axis'].includes(field.role)||field.key.startsWith('boundary-support:')&&(kind!=='SURFACE_FILL'||inputs.length===4))?<Button size="small" type={field.input.reversed?'primary':'text'} aria-pressed={!!field.input.reversed} onClick={()=>reverse(field.key)}>反向</Button>:undefined}/>;
  return <CommandDialog setPreviewField={preview.setPreviewField} id="geometry-feature" open size={['SPLINE','SECTION_SOLID','SURFACE_LOFT','SURFACE_BLEND','SURFACE_BOUNDARY','SURFACE_FILL'].includes(kind)?'M':'S'} title={`${feature.id?'编辑':''}${geometryNames[kind]}`} onClose={onClose} onCancelPick={()=>{if(!picking)return false;setPicking();return true}} commandStatus={<CommandStatus pending={pending>0||preview.pending} onRetry={preview.retry}/>} confirmLoading={saving} confirmDisabled={!!problem||missing||!preview.ready||pending>0||!validRevision||JSON.stringify(values)!==JSON.stringify(committed)} onConfirm={async()=>{if(!input||!preview.ready||saving)return;setSaving(true);try{await onApply({...input,previewId:(await preview.ensure()).previewId});onClose()}catch(error){setFailure(error);setSaving(false)}}}>
   <fieldset disabled={saving} className="feature-input-fields geometric-feature-fields" onBlurCapture={feedback.onBlurCapture}>
-   {roles.map((role,index)=><FeaturePickField compact key={index} label={role.label} error={!multiple&&inputs[index]&&!geometryInputAvailable(view,inputs[index])?'来源不可用':undefined} value={multiple?`${inputs.length} 项`:geometryInputName(view,inputs[index])} active={picking===`input:${index}`} selected={multiple?!!inputs.length:!!inputs[index]} mode={multiple?'ordered':'single'} onActivate={()=>setPicking(`input:${index}`)} onClear={inputs[index]?()=>change(f=>{if(multiple)f.geometry!.inputs=[];else delete f.geometry!.inputs![index]}):undefined} items={multiple?inputs.map((i,n)=>({key:geometryInputIdentity(i),value:geometryInputName(view,i),error:!geometryInputAvailable(view,i),onClear:()=>change(f=>{f.geometry!.inputs!.splice(n,1)}),actions:<><Button size="small" type={i.reversed?'primary':'text'} onClick={()=>reverse(`input:${n}`)}>反向</Button>{(kind==='SURFACE_LOFT'||kind==='SECTION_SOLID')&&<><Button size="small" type="text" aria-label={`上移截面 ${n+1}`} disabled={n===0} onClick={()=>change(f=>{const list=f.geometry!.inputs!;[list[n-1],list[n]]=[list[n],list[n-1]]})}>上移</Button><Button size="small" type="text" aria-label={`下移截面 ${n+1}`} disabled={n===inputs.length-1} onClick={()=>change(f=>{const list=f.geometry!.inputs!;[list[n+1],list[n]]=[list[n],list[n+1]]})}>下移</Button></>}</>})):undefined} actions={!directFaceKind(kind)&&!multiple&&inputs[index]&&inputs[index].kind!=='PLANE'?<Button size="small" type={inputs[index].reversed?'primary':'text'} onClick={()=>reverse(`input:${index}`)}>反向</Button>:undefined}/>)}
+   {roles.map((role,index)=><FeaturePickField compact key={index} label={role.label} error={!multiple&&inputs[index]&&!geometryInputAvailable(view,inputs[index])?'来源不可用':undefined} value={multiple?`${inputs.length} 项`:geometryInputName(view,inputs[index])} active={picking===`input:${index}`} selected={multiple?!!inputs.length:!!inputs[index]} mode={multiple?'ordered':'single'} onActivate={()=>setPicking(`input:${index}`)} onClear={inputs[index]?()=>change(f=>{if(multiple)f.geometry!.inputs=[];else delete f.geometry!.inputs![index]}):undefined} items={multiple?inputs.map((i,n)=>({key:geometryInputIdentity(i),value:geometryInputName(view,i),...(kind==='SURFACE_FILL'?{selections:inputVisuals(i),active:activeBoundary===draft.geometry!.surface?.boundaries?.[n]?.id,onSelect:()=>selectBoundary(i),detail:draft.geometry!.surface?.boundaries?.[n]?.continuity!=='G0'?draft.geometry!.surface?.boundaries?.[n]?.continuity:undefined}:{}),error:!geometryInputAvailable(view,i),onClear:()=>change(f=>{f.geometry!.inputs!.splice(n,1)}),actions:<><Button size="small" type={i.reversed?'primary':'text'} onClick={()=>reverse(`input:${n}`)}>反向</Button>{(kind==='SURFACE_LOFT'||kind==='SECTION_SOLID')&&<><Button size="small" type="text" aria-label={`上移截面 ${n+1}`} disabled={n===0} onClick={()=>change(f=>{const list=f.geometry!.inputs!;[list[n-1],list[n]]=[list[n],list[n-1]]})}>上移</Button><Button size="small" type="text" aria-label={`下移截面 ${n+1}`} disabled={n===inputs.length-1} onClick={()=>change(f=>{const list=f.geometry!.inputs!;[list[n+1],list[n]]=[list[n],list[n+1]]})}>下移</Button></>}</>})):undefined} onSelect={hasTransitions&&!multiple&&inputs[index]?()=>selectBoundary(inputs[index]):undefined}
+     actions={!directFaceKind(kind)&&!multiple&&inputs[index]&&inputs[index].kind!=='PLANE'?<>
+       {hasTransitions&&<Button size="small" type="text" icon={<SlidersOutlined/>} aria-label={`设置${role.label}过渡`} title="边界过渡" aria-pressed={!!activeBoundary&&activeBoundary===boundaryFor(inputs[index])?.id} onClick={()=>selectBoundary(inputs[index])}>{boundaryFor(inputs[index])?.continuity!=='G0'&&boundaryFor(inputs[index])?.continuity}</Button>}
+       <Button size="small" type={inputs[index].reversed?'primary':'text'} onClick={()=>reverse(`input:${index}`)}>反向</Button></>:undefined}/>)}
    {kind!=='SPLINE'&&draft.geometry!.curve?.points.map((p,index)=><FeaturePickField compact key={p.id} label={kind==='LINE'?(index?'终点':'起点'):'圆心'} value={geometryInputName(view,pointInput(p))} selected={!!pointInput(p)} active={picking===`point:${p.id}`} onActivate={()=>setPicking(`point:${p.id}`)} onClear={pointInput(p)?()=>change(f=>{const point=f.geometry!.curve!.points.find(q=>q.id===p.id)!;delete point.pointId;delete point.reference}):undefined}/>)}
    {kind==='SPLINE'&&<>
     <CommandField label="样条方式"><Segmented<'FIT'|'CONTROL'> value={splineMode} options={[{label:'插值点',value:'FIT'},{label:'控制点',value:'CONTROL'}]} onChange={mode=>{setSplineMode(mode);change(f=>splineControlMode(f.geometry!,mode==='CONTROL'))}}/></CommandField>
     <FeaturePickField compact label="点列" mode="ordered" active={picking==='points'&&pointEdit.kind==='append'} selected={!!draft.geometry!.curve!.points.length} onActivate={()=>setPicking('points')} items={draft.geometry!.curve!.points.map((p,index)=>({key:p.id,actionLabel:`点 ${index+1}`,value:geometryInputName(view,pointInput(p)),active:picking===`point:${p.id}`||picking==='points'&&'id'in pointEdit&&pointEdit.id===p.id,onActivate:()=>setPicking(`point:${p.id}`),onClear:()=>change(f=>{const c=f.geometry!.curve!,at=c.points.findIndex(q=>q.id===p.id);c.points.splice(at,1);c.weights?.splice(at,1);splineControlMode(f.geometry!,splineMode==='CONTROL')}),selections:pointInput(p)?[visuals.current.get(geometryInputIdentity(pointInput(p)!))!].filter(Boolean):[],actions:<><Button size="small" type="text" aria-label={`在点 ${index+1} 前插入`} onClick={()=>setPicking('points',{kind:'before',id:p.id})}>插前</Button><Button size="small" type="text" aria-label={`在点 ${index+1} 后插入`} onClick={()=>setPicking('points',{kind:'after',id:p.id})}>插后</Button></>}))}/>
     {splineMode==='CONTROL'?<CommandField label="次数"><InputNumber min={1} max={Math.max(1,Math.min(25,draft.geometry!.curve!.points.length-1))} value={draft.geometry!.curve!.degree??3} onChange={n=>change(f=>splineControlMode(f.geometry!,true,n??3))}/></CommandField>:<CommandField label="闭合"><Switch aria-label="闭合样条" disabled={draft.geometry!.curve!.points.length<3} checked={draft.geometry!.curve!.closed} onChange={closed=>change(f=>{f.geometry!.curve!.closed=closed})}/></CommandField>}
    </>}
-   {referenceFields(draft).map(referenceField)}
-   <SurfaceControlFields onSelectInput={input=>form.select?.(inputVisuals(input))} activeField={picking} view={view} feature={draft} change={change} renderPick={referenceField} renderTension={id=>{const field=fields.find(f=>f.slot===`geometry:tension:${id}`);return field?fieldInput(field):null}}/>
+   {referenceFields(draft).map(f=>referenceField(f))}
+   {hasTransitions?<SurfaceTransitionFields view={view} feature={draft} active={picking?.startsWith('boundary-support:')?picking.slice(17):activeBoundary} focus={id=>{if(picking?.startsWith('boundary-support:'))setPicking();setActiveBoundary(id)}} change={change} previewReady={!!preview.previewId} command={input} highlight={(i,visual)=>{if(visual)visuals.current.set(geometryInputIdentity(i),visual);form.select?.(inputVisuals(i))}} support={(c,visual)=>referenceField({key:`boundary-support:${c.id}`,label:'支撑',role:'surface',input:c.support},visual)} tension={id=>{const f=fields.find(f=>f.slot===`geometry:tension:${id}`);return f?fieldInput(f):null}}/>:<SurfaceControlFields onSelectInput={input=>form.select?.(inputVisuals(input))} activeField={picking} view={view} feature={draft} change={change} renderPick={referenceField}/>}
    {kind==='SURFACE_SWEEP'&&!draft.geometry!.surface?.guide&&<CommandField label="截面姿态"><Segmented<'CORRECTED_FRENET'|'FRENET'> value={draft.geometry!.surface!.frameMode==='FRENET'?'FRENET':'CORRECTED_FRENET'} options={[{label:'修正标架',value:'CORRECTED_FRENET'},{label:'曲率标架',value:'FRENET'}]} onChange={frameMode=>change(f=>{f.geometry!.surface!.frameMode=frameMode})}/></CommandField>}
    {(kind==='SURFACE_LOFT'||kind==='SECTION_SOLID')&&<CommandField label="直纹"><Switch aria-label="直纹曲面" disabled={!!(draft.geometry!.surface!.spine||draft.geometry!.surface!.guide)} checked={draft.geometry!.surface!.ruled} onChange={ruled=>change(f=>{f.geometry!.surface!.ruled=ruled})}/></CommandField>}
    {mainFields.length===1?fieldInput(mainFields[0]):mainFields.length>1&&<CommandGroup label="参数">{mainFields.map(fieldInput)}</CommandGroup>}

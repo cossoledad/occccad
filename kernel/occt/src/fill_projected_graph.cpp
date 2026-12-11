@@ -29,14 +29,23 @@ struct Boundary {
     gp_Pnt centroid;
     std::vector<double> weights;
     std::vector<gp_Pnt> points;
+    struct Station {
+        size_t sample;
+        const SurfaceContact* contact;
+        double parameter;
+    };
+    std::vector<Station> stations;
     gp_Vec area;
     std::vector<gp_Vec> bows;
 };
 
-Boundary sample(const Loop& loop, const std::function<void()>& check) {
+Boundary sample(const Loop& loop, const std::function<void()>& check,
+                const std::vector<SurfaceContact>& contacts) {
     Boundary boundary;
     for (const auto& edge : loop) {
         check();
+        auto contact = std::find_if(contacts.begin(), contacts.end(),
+                                    [&](const auto& c) { return c.edge.IsSame(edge); });
         BRepAdaptor_Curve curve(edge);
         if (curve.GetType() == GeomAbs_BSplineCurve && curve.NbPoles() > 256)
             return {};
@@ -74,9 +83,12 @@ Boundary sample(const Loop& loop, const std::function<void()>& check) {
                                                  std::max(start, end));
             if (!abscissa.IsDone() || abscissa.NbPoints() != 17)
                 return {};
-            for (int j = 0; j < 16; ++j)
-                boundary.points.push_back(
-                    curve.Value(abscissa.Parameter(start < end ? 1 + j : 17 - j)));
+            for (int j = 0; j < 16; ++j) {
+                double parameter = abscissa.Parameter(start < end ? 1 + j : 17 - j);
+                if (contact != contacts.end() && j % 2 == 1)
+                    boundary.stations.push_back({boundary.points.size(), &*contact, parameter});
+                boundary.points.push_back(curve.Value(parameter));
+            }
         }
         if (boundary.points.size() > 1024)
             return {};
@@ -116,10 +128,17 @@ Boundary sample(const Loop& loop, const std::function<void()>& check) {
 struct Chart {
     gp_Pln plane;
     double umin, vmin, width, height;
+    struct Derivative {
+        size_t i;
+        int du, dv;
+        double target;
+    };
+    std::vector<Derivative> derivatives;
     std::vector<gp_XYZ> samples;  // normalized u,v and physical height
 };
 
-std::optional<Chart> chart(const Boundary& b, const gp_Dir& normal) {
+std::optional<Chart> chart(const Boundary& b, const gp_Dir& normal,
+                           std::optional<gp_Vec> tangent = {}) {
     const auto& centroid = b.centroid;
     gp_Vec longest;
     for (const auto& p : b.points) {
@@ -128,9 +147,11 @@ std::optional<Chart> chart(const Boundary& b, const gp_Dir& normal) {
         if (v.SquareMagnitude() > longest.SquareMagnitude())
             longest = v;
     }
+    if (tangent)
+        longest = *tangent - gp_Vec(normal) * tangent->Dot(normal);
     if (longest.Magnitude() <= Precision::Confusion())
         return {};
-    Chart c{gp_Pln(gp_Ax3(centroid, normal, longest)), 0, 0, 0, 0, {}};
+    Chart c{gp_Pln(gp_Ax3(centroid, normal, longest)), 0, 0, 0, 0, {}, {}};
     double umax = -RealLast(), vmax = -RealLast();
     c.umin = c.vmin = RealLast();
     for (const auto& p : b.points) {
@@ -155,6 +176,15 @@ std::optional<Chart> chart(const Boundary& b, const gp_Dir& normal) {
     for (auto& p : c.samples) {
         p.SetX((p.X() - c.umin) / c.width);
         p.SetY((p.Y() - c.vmin) / c.height);
+    }
+    for (const auto& station : b.stations) {
+        auto jet = fill_graph_derivatives(*station.contact, station.parameter, c.plane.Position(),
+                                          c.width, c.height);
+        if (!jet)
+            return {};
+        constexpr int du[] = {1, 0, 2, 1, 0}, dv[] = {0, 1, 0, 1, 2};
+        for (int i = 0; i < (station.contact->order == 2 ? 5 : 2); ++i)
+            c.derivatives.push_back({station.sample, du[i], dv[i], (*jet)[i]});
     }
     return c;
 }
@@ -181,7 +211,7 @@ Handle(Geom_BSplineSurface)
         for (int i = 0; i <= k; ++i)
             powers.emplace_back(i, k - i);
     const int cols = static_cast<int>(powers.size());
-    const int rows = count + 3 * d * d;
+    const int rows = count + static_cast<int>(c.derivatives.size()) + 3 * d * d;
     math_Matrix matrix(1, rows, 1, cols, 0.);
     math_Vector rhs(1, rows, 0.);
     int row = 0;
@@ -191,6 +221,23 @@ Handle(Geom_BSplineSurface)
         for (int j = 0; j < cols; ++j) {
             auto [a, b] = powers[j];
             matrix(row, j + 1) = weight * std::pow(p.X(), a) * std::pow(p.Y(), b);
+        }
+    }
+    for (const auto& derivative : c.derivatives) {
+        const auto& p = c.samples[derivative.i];
+        const double w = weights[derivative.i];
+        rhs(++row) = w * derivative.target;
+        for (int j = 0; j < cols; ++j) {
+            auto [a, b] = powers[j];
+            if (a < derivative.du || b < derivative.dv)
+                continue;
+            double coefficient = w;
+            for (int i = 0; i < derivative.du; ++i)
+                coefficient *= a - i;
+            for (int i = 0; i < derivative.dv; ++i)
+                coefficient *= b - i;
+            matrix(row, j + 1) = coefficient * std::pow(p.X(), a - derivative.du) *
+                                 std::pow(p.Y(), b - derivative.dv);
         }
     }
     const double length = std::min(c.width, c.height);
@@ -296,14 +343,27 @@ double bending(const TopoDS_Face& face) {
 }  // namespace
 
 bool build_projected_fill(const Loop& loop, double tolerance, const std::function<void()>& check,
-                          FillBoundaryFace& out, FillSearchStats* stats) {
+                          FillBoundaryFace& out, FillSearchStats* stats,
+                          const std::vector<SurfaceContact>& contacts, double acceptance) {
     if (loop.empty() || loop.size() > 64)
         return false;
     try {
-        const auto boundary = sample(loop, check);
+        const auto boundary = sample(loop, check, contacts);
         if (boundary.points.empty() || boundary.area.Magnitude() <= Precision::SquareConfusion())
             return false;
         std::vector<gp_Dir> normals{gp_Dir(boundary.area)};
+        for (const auto& station : boundary.stations) {
+            const auto& c = *station.contact;
+            auto uv = c.pcurve->Value(station.parameter);
+            GeomLProp_SLProps props(BRep_Tool::Surface(c.face), uv.X(), uv.Y(), 1,
+                                    Precision::Confusion());
+            if (props.IsNormalDefined() &&
+                std::none_of(normals.begin(), normals.end(),
+                             [&](const auto& n) { return n.IsParallel(props.Normal(), 1e-8); }))
+                normals.push_back(props.Normal());
+            if (normals.size() >= 3)
+                break;
+        }
         for (const auto& bow : boundary.bows) {
             if (bow.Magnitude() <= Precision::Confusion())
                 break;
@@ -318,7 +378,27 @@ bool build_projected_fill(const Loop& loop, double tolerance, const std::functio
         for (const auto& dir : normals)
             if (auto c = chart(boundary, dir))
                 charts.push_back(std::move(*c));
-        for (int degree : {2, 3, 5}) {
+        if (!contacts.empty()) {
+            const auto& contact = contacts.front();
+            BRepAdaptor_Curve edge(contact.edge);
+            double mid = (edge.FirstParameter() + edge.LastParameter()) / 2;
+            gp_Pnt p;
+            gp_Vec tangent;
+            edge.D1(mid, p, tangent);
+            auto uv = contact.pcurve->Value(mid);
+            GeomLProp_SLProps props(BRep_Tool::Surface(contact.face), uv.X(), uv.Y(), 1,
+                                    Precision::Confusion());
+            if (props.IsNormalDefined())
+                if (auto aligned = chart(boundary, props.Normal(), tangent))
+                    charts.push_back(std::move(*aligned));
+        }
+        for (int degree : {2, 3, 5, 7, 9}) {
+            if (degree > 5 && (contacts.empty() || boundary.points.size() > 256))
+                break;
+            // In the extended space reserve three quarters of the existing local
+            // acceptance budget. This only governs the new edge's measured
+            // representation error; source endpoints and contact gates stay fixed.
+            const double trimTarget = degree > 5 ? std::max(tolerance, acceptance / 4) : tolerance;
             std::optional<FillBoundaryFace> best;
             double score = RealLast();
             for (const auto& c : charts) {
@@ -326,7 +406,7 @@ bool build_projected_fill(const Loop& loop, double tolerance, const std::functio
                 try {
                     if (stats)
                         ++stats->graphFits;
-                    auto surface = fit(c, boundary.weights, degree, tolerance);
+                    auto surface = fit(c, boundary.weights, degree, trimTarget);
                     if (surface.IsNull())
                         continue;
                     std::vector<FillTrim> trims;
@@ -349,7 +429,8 @@ bool build_projected_fill(const Loop& loop, double tolerance, const std::functio
                     }
                     FillBoundaryFace candidate;
                     if (trims.size() != loop.size() ||
-                        !trim_fill_support(surface, trims, tolerance, check, candidate))
+                        !trim_fill_support(surface, trims, trimTarget, check, candidate) ||
+                        !inspect_surface_contacts(candidate, contacts, check).empty())
                         continue;
                     if (!best) {
                         best = std::move(candidate);

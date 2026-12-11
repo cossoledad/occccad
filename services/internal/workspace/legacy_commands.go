@@ -635,6 +635,9 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			}
 			feature.Name = nextScopedName(label+".", used)
 		}
+		if err := service.bindSurfaceSupports(ctx, documentID, model, &feature); err != nil {
+			return "", nil, err
+		}
 		if err := qualifyGeometryInputs(documentID, feature); err != nil {
 			return "", nil, err
 		}
@@ -832,6 +835,9 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		}
 		if request.Feature != nil {
 			definition := *request.Feature
+			if err := service.bindSurfaceSupports(ctx, documentID, model, &definition); err != nil {
+				return "", nil, err
+			}
 			if err := qualifyGeometryInputs(documentID, definition); err != nil {
 				return "", nil, err
 			}

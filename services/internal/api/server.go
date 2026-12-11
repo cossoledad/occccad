@@ -252,6 +252,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/documents/{documentID}/feature-repair-context/{displayID}", server.discardFeatureRepairContext)
 	mux.HandleFunc("POST /api/documents/{documentID}/boolean-regions", server.booleanRegions)
 	mux.HandleFunc("POST /api/documents/{documentID}/sketch-intersections", server.sketchIntersections)
+	mux.HandleFunc("POST /api/documents/{documentID}/surface-supports", server.surfaceSupportOptions)
 	mux.HandleFunc("POST /api/documents/{documentID}/persistent-selections/bind", server.bindPersistentSelection)
 	mux.HandleFunc("POST /api/documents/{documentID}/persistent-selections/resolve", server.resolvePersistentSelection)
 	mux.HandleFunc("POST /api/documents/{documentID}/resolved-topology-properties", server.resolvedTopologyProperties)
@@ -1036,6 +1037,25 @@ func (server *Server) bindPersistentSelection(writer http.ResponseWriter, reques
 		return
 	}
 	result, err := server.workspace.BindPersistentSelection(request.Context(), request.PathValue("documentID"), input)
+	if err != nil {
+		writeTopologySelectionError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, result)
+}
+
+func (server *Server) surfaceSupportOptions(writer http.ResponseWriter, request *http.Request) {
+	if _, ok := server.requireDocument(writer, request, access.RoleViewer); !ok {
+		return
+	}
+	var input struct {
+		RevisionID string                     `json:"revisionId"`
+		Inputs     []workspace.GeometricInput `json:"inputs"`
+	}
+	if !decodeJSON(writer, request, &input) {
+		return
+	}
+	result, err := server.workspace.SurfaceSupportOptions(request.Context(), request.PathValue("documentID"), input.RevisionID, input.Inputs)
 	if err != nil {
 		writeTopologySelectionError(writer, err)
 		return

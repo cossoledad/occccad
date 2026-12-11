@@ -345,15 +345,18 @@ func checkImportedFill(t *testing.T, filename string, file []byte, count int) fl
 	if !slices.Equal(before, snapshot(view)) {
 		t.Fatal("import identities or artifacts changed after redo")
 	}
-	return checkFillWorkflow(t, f, view, inputs[count-4:], filename)
+	return checkPatchWorkflow(t, f, view, "SURFACE_FILL", inputs[count-4:], filename)
 }
 
-func checkFillWorkflow(t *testing.T, f exchangeFixture, view workspace.DocumentView, inputs []workspace.GeometricInput, filename string) float64 {
+func checkPatchWorkflow(t *testing.T, f exchangeFixture, view workspace.DocumentView, kind string, inputs []workspace.GeometricInput, filename string, controls ...workspace.GeometryBoundaryControl) float64 {
 	t.Helper()
 	count := len(view.Part.Features)
 	var err error
 	applyHistory := func(kind string) { view = f.command(t, view.Document.ID, workspace.CommandRequest{Type: kind}) }
-	req := workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "SURFACE_FILL", Inputs: inputs}}}
+	req := workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: kind, Inputs: inputs}}}
+	if len(controls) > 0 {
+		req.Feature.Geometry.Surface = &workspace.GeometrySurfaceDefinition{Boundaries: controls}
+	}
 	start := time.Now()
 	preview, err := f.h.workspace.PreviewCommand(t.Context(), view.Document.ID, req)
 	if err != nil {
@@ -372,6 +375,15 @@ func checkFillWorkflow(t *testing.T, f exchangeFixture, view workspace.DocumentV
 		t.Fatal("missing committed sheet BREP", result)
 	}
 	feature := view.Part.Features[len(view.Part.Features)-1]
+	for _, c := range controls {
+		if c.Continuity != "G0" && c.Support == nil {
+			if !slices.ContainsFunc(feature.Geometry.Surface.Boundaries, func(stored workspace.GeometryBoundaryControl) bool {
+				return stored.ID == c.ID && stored.Support != nil && stored.Support.Selection != nil && stored.Support.Selection.Selection.ExpectedType == modelcore.PersistentTopologyFace
+			}) {
+				t.Fatal("inferred face did not enter Revision", feature.Geometry.Surface)
+			}
+		}
+	}
 	originalRevision := view.Document.VersionID
 	original := view.Artifacts[result.GeometryKey]
 	sel, err := f.h.workspace.BindPersistentSelection(t.Context(), view.Document.ID, workspace.BindPersistentSelectionRequest{SourceVersionID: originalRevision, GeometryKey: result.GeometryKey, Kind: "FACE", LocalID: 1})
@@ -496,7 +508,23 @@ func TestNativeSplineSideFillThroughRouter(t *testing.T) {
 	}
 	// Use the independent diagonal as the edge for the downstream extruded sewing wall.
 	inputs = append([]workspace.GeometricInput{result(line)}, inputs...)
-	area := checkFillWorkflow(t, f, view, inputs, "native interpolated spline")
+	var controls []workspace.GeometryBoundaryControl
+	for _, edge := range inputs[1:] {
+		adjacent, err := f.h.workspace.AdjacentSupportFaces(t.Context(), view.Document.ID, *edge.Selection)
+		if err != nil || len(adjacent) != 1 {
+			t.Fatal("extrusion free edge support", err, len(adjacent))
+		}
+		pick := *edge.Selection
+		pick.Selection = adjacent[0].Selection
+		support := workspace.GeometricInput{Kind: "TOPOLOGY", Selection: &pick}
+		controls = append(controls, workspace.GeometryBoundaryControl{ID: uuid.NewString(), Boundary: edge, Continuity: "G1", Tension: 1, Support: &support})
+	}
+	_, err := f.h.workspace.PreviewCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "SURFACE_FILL", Inputs: inputs, Surface: &workspace.GeometrySurfaceDefinition{Boundaries: controls}}}})
+	if err == nil || !strings.Contains(err.Error(), "SURFACE_FILL_CORNER_CONFLICT") || !strings.Contains(err.Error(), "point_mm=") {
+		t.Fatal("expected located Part.7 tangency conflict", err)
+	}
+	t.Logf("strict Part.7 contact: %v", err)
+	area := checkPatchWorkflow(t, f, view, "SURFACE_FILL", inputs, "native interpolated spline")
 	if math.Abs(area-7098.22) > 1 {
 		t.Fatalf("unexpected native fill area %g", area)
 	}
@@ -544,4 +572,69 @@ func TestNativeSplineSideFillThroughRouter(t *testing.T) {
 	}
 	t.Logf("spline fit point Y 100 -> 105 mm; fill area %g -> %g mm2", area, changed)
 
+}
+
+func TestMixedContactFillThroughRouter(t *testing.T) {
+	checkFlangeContact(t, "SURFACE_FILL")
+}
+
+func TestBoundaryAndBlendContactThroughRouter(t *testing.T) {
+	for _, kind := range []string{"SURFACE_BOUNDARY", "SURFACE_BLEND"} {
+		t.Run(kind, func(t *testing.T) { checkFlangeContact(t, kind) })
+	}
+}
+
+func checkFlangeContact(t *testing.T, kind string) {
+	t.Helper()
+	f := newExchangeFixture(t)
+	v := f.document(t, "PART", kind+" with tangent flange")
+	pts := [][3]float64{{0, 0, 0}, {15, 0, 0}, {6, 10, 0}}
+	if kind != "SURFACE_FILL" {
+		pts = [][3]float64{{0, 0, 0}, {15, 0, 0}, {15, 10, 0}, {0, 10, 0}}
+	}
+	var edges []workspace.GeometricInput
+	for i, a := range pts {
+		curve := workspace.GeometryCurveDefinition{Points: []workspace.GeometryControlPoint{{ID: "a", Position: a}, {ID: "b", Position: pts[(i+1)%len(pts)]}}}
+		v = f.command(t, v.Document.ID, workspace.CommandRequest{Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "LINE", Curve: &curve}}})
+		line := v.Part.Features[len(v.Part.Features)-1]
+		edges = append(edges, workspace.GeometricInput{Kind: "RESULT", FeatureID: line.ID, ResultID: line.Result.ID})
+	}
+	plane := workspace.GeometricInput{Kind: "PLANE", PlaneID: "datum-xy"}
+	flange := workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "SURFACE_EXTRUDE", Inputs: edges[:1], Parameters: workspace.GeometryOperationParameters{Direction: [3]float64{0, -1, 0}, Distance: 4}}}
+	v = f.command(t, v.Document.ID, workspace.CommandRequest{Type: "CREATE_GEOMETRY_FEATURE", Feature: &flange})
+	sheet := v.Part.Features[len(v.Part.Features)-1]
+	var rim workspace.GeometricInput
+	for local := 1; local <= 4; local++ {
+		sel, err := f.h.workspace.BindPersistentSelection(t.Context(), v.Document.ID, workspace.BindPersistentSelectionRequest{SourceVersionID: v.Document.VersionID, GeometryKey: sheet.Result.GeometryKey, Kind: "EDGE", LocalID: uint64(local)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(sel.Anchor.OutputSlot, "extrude/start/") {
+			rim = workspace.GeometricInput{Kind: "TOPOLOGY", Selection: &workspace.FeatureSelection{Selection: sel, SourceVersionID: v.Document.VersionID, SourceFeatureID: sheet.ID}}
+			break
+		}
+	}
+	if rim.Selection == nil {
+		t.Fatal("missing flange edge")
+	}
+	v = f.command(t, v.Document.ID, workspace.CommandRequest{Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "EXTRACT", Inputs: []workspace.GeometricInput{rim}}}})
+	edges[0] = workspace.GeometricInput{Kind: "RESULT", FeatureID: v.Part.Features[len(v.Part.Features)-1].ID, ResultID: "result"}
+	if kind != "SURFACE_FILL" {
+		edges[0].Reversed = true
+		if kind == "SURFACE_BLEND" {
+			edges[2].Reversed = true
+			edges = []workspace.GeometricInput{edges[0], edges[2]}
+		}
+		area := checkPatchWorkflow(t, f, v, kind, edges, kind+" flange", workspace.GeometryBoundaryControl{ID: uuid.NewString(), Boundary: edges[0], Continuity: "G1", Tension: 1})
+		if math.Abs(area-150) > 1e-5 {
+			t.Fatal("flange area", area)
+		}
+		return
+	}
+	area := checkPatchWorkflow(t, f, v, "SURFACE_FILL", edges, "triangular flange G2/G1/G0",
+		workspace.GeometryBoundaryControl{ID: uuid.NewString(), Boundary: edges[0], Continuity: "G2", Tension: 1},
+		workspace.GeometryBoundaryControl{ID: uuid.NewString(), Boundary: edges[1], Continuity: "G1", Tension: 1, Support: &plane})
+	if math.Abs(area-75) > 1e-5 {
+		t.Fatal(area)
+	}
 }

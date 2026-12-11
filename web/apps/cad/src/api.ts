@@ -132,6 +132,7 @@ async function executeDocumentCommand(documentId: string, command: Record<string
 }
 
 export const restApi = {
+ surfaceSupports:(id:string,revisionId:string,inputs:import("./types").GeometricInput[],signal?:AbortSignal)=>request<{input:import("./types").GeometricInput;geometryKey?:string;localId?:number}[][]>(`/api/documents/${id}/surface-supports`,{method:"POST",body:JSON.stringify({revisionId,inputs}),signal}),
  bindTopologySelection:(id:string,input:{sourceVersionId:string;geometryKey:string;kind:"EDGE"|"FACE"|"VERTEX";localId:number})=>request<import("./types").PersistentSelection>(`/api/documents/${id}/persistent-selections/bind`,{method:"POST",body:JSON.stringify(input)}),
   session: () => request<{ user: User; authenticationMode: string }>("/api/session"),
 	toolbarCatalog: () => request<ToolbarCatalog>("/api/ui/toolbars"),

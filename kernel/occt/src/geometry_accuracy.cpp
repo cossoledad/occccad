@@ -86,7 +86,8 @@ ModelingAccuracy modeling_accuracy(const GeometryFeatureSpec& spec,
     double ceiling = std::clamp(scale * 1e-3, tolerance, 0.01);
     // Only compare boundaries that should stay distinct. Edges from different
     // sheets may be the intended sewing pair; guard each sheet separately.
-    if (spec.operation == "SURFACE_FILL" || spec.operation == "SURFACE_BOUNDARY") {
+    if (spec.operation == "SURFACE_FILL" || spec.operation == "SURFACE_BOUNDARY" ||
+        spec.operation == "SURFACE_BLEND") {
         std::vector<TopoDS_Shape> boundary;
         for (const auto& input : inputs) {
             const auto edges = members(input.shape, TopAbs_EDGE);

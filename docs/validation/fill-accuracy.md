@@ -98,3 +98,48 @@ Part.7 的三条 G0 边来自插值样条的拉伸起始边、沿 X 的生成直
 - OCCT 的通用填充依次构造 GeomPlate、进行 B-spline 逼近、建立参数曲线与最终边。少量边界可用直接构造。对照结果用于确定被测阶段和候选入口。[OCCT 7.9.1](https://github.com/Open-Cascade-SAS/OCCT/blob/V7_9_1/src/BRepFill/BRepFill_Filling.cxx) · [Shape Healing](https://dev.opencascade.org/doc/occt-7.9.0/overview/html/occt_user_guides__shape_healing.html) · [FreeCAD Filling](https://github.com/FreeCAD/FreeCAD/blob/main/src/Mod/Surface/App/FeatureFilling.cpp) · [FreeCAD GeomFillSurface](https://github.com/FreeCAD/FreeCAD/blob/main/src/Mod/Surface/App/FeatureGeomFillSurface.cpp)
 - 边界参数化和横向导数决定插值面能表达的连续性。四边 G0 候选只使用位置；需要支撑导数时进入已有 Hermite 构造。内部质量另用曲率变化观察。[Salvi 等](https://salvi.chaosnet.org/texts/ribbon-based-surfaces.pdf) · [Moreton 与 Séquin](https://www2.eecs.berkeley.edu/Pubs/TechRpts/1992/6142.html)
 - 浮点方向符号与允许移动多远是不同的问题。这里用有余量的投影导数充分条件，无法证明即退出；端点按来源拓扑、物理间隙和唯一性判定。[Shewchuk](https://www.cs.cmu.edu/~quake/robust.html) · [Gale 与 Nikaido 的矩形域单射条件](https://fig.if.usp.br/~marchett/fluidos/jacobian-matrix-global-univalence-mapping_gale-nikaido.pdf)
+
+## 多边界支撑与混合连续性
+
+此前，任意高阶边界会使整个 Fill 进入矩形 Hermite 路径。三边或五边的可行输入在读取支撑导数前即失败。在能完成构造的情况下，求解器报告的误差也不足以说明转换后裁边的物理连续性。本次把来源绑定、角点可行性、最终接触误差放入公共链路。三个 G0 样件沿用原有位置预算。文中耗时为本机 release 单次观测。
+
+### 构造取舍
+
+| 构造 | 数值实验与取舍 |
+|---|---|
+| 原载面重新裁剪 | 沿周期平移 UV，保留原始空间边。混合约束的圆柱、圆锥、球面和有理 NURBS 留出件均能直接延续。每条自由边也必须落在候选面上。 |
+| 物理导数约束的图面 | 在局部坐标中由支撑法向求斜率，由第二基本形式求二阶导数。使用弧长权重的 QR、物理尺度薄板惩罚；在同复杂度、通过逐边验收的图中按采样弯曲能量选择。局部坐标包含支撑法向和相应边切向。受限的七次、九次试算保留至少四分之三局部位置预算作为余量。原始端点连接和角度门槛保持独立。 |
+| 带支撑 GeomPlate | 传入边、支撑面和阶次。除位置残差外，最终重建面还须通过切平面和曲率验收。在留出的六边法兰上，前两轮仍有约 0.00118 rad 的偏差；47 个约束点、最高 12 次、48 段得到 0.000902 rad，约 0.4–0.5 s。图面在同一输入上约 12 ms，并得到更低角度误差。大环限制板面重试。 |
+| 局部样条空间实验 | 对同一八边有理法兰试验四、八、十二段双三次张量积空间。对齐支撑切向后，八段与十二段方案的边界站点最差位置误差分别约 0.00289 和 0.00325 mm，未得到通过裁边验收的候选。增加板面内部迭代数至五也未改善最终法向。生产代码只保留本组实验有实测收益的构造。 |
+
+Ribbon 和广义 B-spline 将边界带与内部形状分开，可在多边域表达跨边导数。2026 年的多面体方法以辅助多边形与 ribbon 构造光顺拼接；2025 年的内部控制模板覆盖更广的参数域。它们需要从多边域转换到可交换、可加厚且保留边界历史的 B-Rep。这里从支撑的微分几何取得横向条件，并直接输出原生单面。一般多片转换、内部奇点和跨片协调仍值得单独研究。[Ribbon surfaces](https://salvi.chaosnet.org/texts/ribbon-based-surfaces.pdf) · [Salvi 等，2026](https://doi.org/10.1016/j.cad.2026.104110) · [Vaitkus 等，2025](https://salvi.chaosnet.org/texts/mat-gbs.pdf) · [多边参数曲面综述](https://salvi.chaosnet.org/texts/survey.pdf)
+
+CATIA V5 的 Creating Filling Surfaces 按边界提供支撑和连续性。Onshape 区分边、草图、复合曲线及其相邻面。Fusion 提供分组和逐边控制，SOLIDWORKS 允许批量设置及切换实体边的相邻面。由此采用默认位置、整体过渡、局部覆盖和显式采纳建议的交互。商业产品对照依据为帮助页；未对这些软件进行性能基准测试。[CATIA](https://catia-v5-help.anarkia333data.center/online/sdgug_C2/sdgugbt0206.htm) · [Onshape](https://cad.onshape.com/help/Content/PartStudio/fill.htm) · [Fusion](https://help.autodesk.com/cloudhelp/ENU/Fusion-Patch/files/SFC-PATCH.htm) · [SOLIDWORKS](https://help.solidworks.com/2019/English/SolidWorks/sldworks/HIDD_FEAT_FILL_SURFACE.htm) · [Alias 连续性说明](https://help.autodesk.com/cloudhelp/2026/ENU/Alias-Video-Tutorials/files/essential-concepts/continuity-g0-g1-g2-g3.html)
+
+### 实测精度与泛化边界
+
+位置使用原始边与结果曲线及其面上表示。G1 以法向叉积和内积测切平面夹角，上限 0.001 rad。G2 还在正交物理切向基上比较第二基本形式，统一法向符号后取对称差的谱范数，上限为 0.002 / L mm⁻¹，L 为边界周长 / 2π，单位 mm。该尺度使均匀缩放下的判定可比。两侧 C2 分段、端点及单侧邻域纳入检查，残差快速变化时进一步细分。报告的平均角度按检查站点计算，平均位置按弧长加权。这是有界数值检查，区间之间可能有未采到的极值。
+
+| 输入族 | 验收结果 | 最大偏差与耗时 |
+|---|---|---|
+| STEP 两条端直线、四条空间样条、Part.7 原生三边 | 默认 G0，3/3 单面 | 依次为 5.75e-10、1.08e-14、3.65e-11 mm；内核约 1.9、2.4、1.6 ms |
+| 非平面三次法兰，3、5、7、9 边，每组分别请求单边 G1 / G2 | 8/8 通过；均为双三次、4×4 极点、单跨 | 最大位置 9.20e-11 mm，各件弧长平均不超过 2.89e-11 mm；最大切平面角 1.27e-11 rad，G2 最大形算子差 3.75e-14 mm⁻¹。内部曲率变化率 0.0595–0.0719 mm⁻²；约 4–7 ms |
+| 两个不同弯曲支撑共同约束五边面，底边 G1、右边 G2，其余 G0，尺度 1、20、200 mm | 3/3 通过；将底边提升为 G2 后，三组均在同一角点检出横向曲率冲突 | 最大切平面角 1.07e-13 rad，最大形算子差 3.73e-13 mm⁻¹，约 6–7 ms；支撑由不同双三次方程独立生成 |
+| 旋转平移后的柱、锥、球及有理球面，斜向 3、5、8 边裁剪，交替 G1 / G2 / G0 | 12/12 通过；4 个五边面 STEP 往返通过 | 源载面与结果载面的采样角度和曲率差为零；重新导入后另验距离 ≤1e-6 mm、切平面角 <1e-6 rad、平均和高斯曲率 |
+| 独立种子的有理自由边加平面法兰，4、6、8 边 | 2/3 通过，八边超差时明确拒绝 | 四边最大/平均位置 6.85e-6 / 1.13e-6 mm，最大/平均角 9.49e-6 / 8.74e-7 rad；六边为 0.000282 / 0.0000335 mm、0.000442 / 0.000117 rad。两者约 12 ms，内部曲率变化率为 0.0359 和 1.138 mm⁻²。八边最后一轮测得 0.00655 rad，三轮板面后约 0.60 s 拒绝 |
+| Part.7 显式相切、半径 10 mm 圆柱与相切平面显式等曲率 | 两个反例均拒绝 | Part.7 相邻直线偏离角点切平面约 68.96°；圆柱母线位置与切平面吻合，横向曲率差为 0.1 mm⁻¹ |
+
+Router/Worker 集成从两份 STEP、独立重建的 Part.7 和 G2/G1/G0 三角法兰出发，核对预览、确认、撤销重做、历史读取、冷重建、原持久面的唯一解析、缝合及加厚。上述四件的 API 预览 / 确认 / 冷预览分别约为 366/35/347、78/17/184、59/23/148、76/15/191 ms。STEP 单位换为 cm 的对照也通过。Chromium 的法兰测试从最后一次拾取计到权威预览可用，含树交互、去抖、通信及渲染，本次为 1191 ms，展开至建议可用为 166 ms。三个已有文档只读复测均生成一个面（4、4、3 条边），Head 保持原值。三条独立边的默认流程共五次操作（打开、三次拾取、确认），已有完整闭环结果需三次。各环节时间不叠加作总耗时。
+
+复测入口为 `FillAccuracy.*`、`TestSurfaceSupportFollowsOnlyPreservedCarriers`、`TestAP242ImportedBoundaryFillThroughRouter`、`TestNativeSplineSideFillThroughRouter`、`TestMixedContactFillThroughRouter` 及 Chromium 的 `Fill adopts`、`Fill a native`、`Fill reports free ends`、`STEP fill with managed accuracy`。支撑分类测例包含同载面复合、不同载面复合、平移后曲线、投影与交线；实体边歧义由真实双邻面选择验证。公开输入集较小，不能由上述比例推导出未知工业零件的成功率。当前支持一个外环，对无法确定支撑、奇异参数、多个孔、非常窄的连续性尖峰以及强扭曲的混合支撑均有能力边界。
+
+### 共用过渡的工程回归
+
+| 命令与输入 | 核验内容 | 复跑入口 |
+|---|---|---|
+| 边界曲面，内外半径 5、8 mm 的四分之一圆环，内圆弧 G2 | 面积与解析值 39π/4 mm² 相差小于 1e-5 mm²，四个边界角色保留，冷重建 Naming 一致。交换第二、三条边时报顺序错误 | `SurfaceShapeControl.AnnularBoundaryAndTwoRailCurvatureTransition` |
+| 桥接曲面，两条相差 2 mm 高度的圆弧，在不同平面请求 G2 和 G1 | 得到单面，冷重建边界角色一致；重合导轨拒绝 | 同上 |
+| 法兰提取边与独立直线，边界曲面和桥接分别请求 G1 | 真实 Router/Worker 将唯一支撑面写入 Revision。两件面积均为 150 mm²。撤销重做恢复 BREP/Naming 摘要，原面在冷重建后仍唯一解析，均可接侧壁缝合并加厚 0.01 mm | `TestBoundaryAndBlendContactThroughRouter` |
+| 三个曲面编辑器与圆柱端部实体放样 | Chromium 展开建议、高亮支撑、更新草稿、确认与重开。实体放样在 G2 → G1 → G2 后保留两端原选支撑，确认体积与解析值相符 | `Fill adopts`、`verifies a transition proposal before applying it`、`Loft G2 picks stable` |
+
+一次本地 Router/Worker 运行中，四边法兰的预览、确认、冷预览分别为 85、19、237 ms，双导轨法兰分别为 91、22、196 ms。各为单次计时。圆弧和法兰测例覆盖的几何范围有限；桥接仍取用户给定的导轨方向与归一化参数对应。

@@ -726,8 +726,37 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
         throw std::invalid_argument("SURFACE_FILL_BOUNDARY_BUDGET");
     const auto boundary = fill_loop(edges, s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance);
     const auto target = s.surface.tolerance;
-    auto solution = solve_fill_loop(boundary, target, s.automatic_tolerance ? s.construction_tolerance : target,
-                                   s.automatic_tolerance, check);
+    const auto contacts = resolve_surface_contacts(s, inputs, check);
+    const bool shaped =
+        std::any_of(s.surface.boundaries.begin(), s.surface.boundaries.end(), [](const auto& c) {
+            return c.continuity != "G0" && (c.tension != 1 || (c.support && c.support->reversed));
+        });
+    if (!contacts.empty() && inputs.size() == 4 && edges.size() == 4) {
+        inspect_surface_corners(boundary, contacts);
+        try {
+            auto patch = build_shape_control_surface(s, inputs, [&] {
+                check();
+                return false;
+            });
+            std::vector<TopoDS_Edge> declared;
+            for (const auto& input : inputs)
+                declared.push_back(single_edge(input));
+            if (rectangular_contact_error(TopoDS::Face(patch.shape), declared, contacts, target,
+                                        check).empty())
+                return patch;
+        } catch (const std::invalid_argument&) {
+            if (shaped)
+                throw;
+        } catch (const Standard_Failure&) {
+            if (shaped)
+                throw;
+        }
+    }
+    if (shaped)
+        throw std::invalid_argument("SURFACE_FILL_SHAPE_CONTROL_UNAVAILABLE");
+    auto solution =
+        solve_fill_loop(boundary, target, s.automatic_tolerance ? s.construction_tolerance : target,
+                        s.automatic_tolerance, check, nullptr, contacts);
     GeometryFeatureBuild out;
     out.shape = solution.face;
     add(out, derived(s.feature_id, "fill/surface", sources), solution.face, sources);
@@ -996,8 +1025,7 @@ GeometryFeatureBuild build_surface_feature(const GeometryFeatureSpec& s,
             }
         }
     }
-    if (s.operation == "SURFACE_BOUNDARY" || s.operation == "SURFACE_BLEND" ||
-        (s.operation == "SURFACE_FILL" && !s.surface.boundaries.empty()))
+    if (s.operation == "SURFACE_BOUNDARY" || s.operation == "SURFACE_BLEND")
         return build_shape_control_surface(s, inputs, cancelled);
     size_t input_topology = 0;
     for (const auto& input : inputs) {

@@ -5,6 +5,8 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 
+#include <internal/surface_contact.hpp>
+
 #include <functional>
 #include <optional>
 #include <vector>
@@ -31,16 +33,20 @@ struct FillTrim {
 };
 bool trim_fill_support(const Handle(Geom_Surface) & surface, const std::vector<FillTrim>& trims,
                        double tolerance, const std::function<void()>& check, FillBoundaryFace& out);
+bool trim_contact_surface(const std::vector<TopoDS_Edge>& loop, const SurfaceContact& support,
+                          double target, const std::function<void()>& check, FillBoundaryFace& out);
 struct FillSearchStats {
     int directSupports = 0, graphFits = 0, plateBuilds = 0;
 };
 bool build_projected_fill(const std::vector<TopoDS_Edge>& loop, double tolerance,
                           const std::function<void()>& check, FillBoundaryFace& out,
-                          FillSearchStats* stats = nullptr);
+                          FillSearchStats* stats = nullptr,
+                          const std::vector<SurfaceContact>& contacts = {}, double acceptance = 0);
 FillBoundaryFace solve_fill_loop(const std::vector<TopoDS_Edge>& loop, double target,
                                  double acceptance, bool managed,
                                  const std::function<void()>& check,
-                                 FillSearchStats* stats = nullptr);
+                                 FillSearchStats* stats = nullptr,
+                                 const std::vector<SurfaceContact>& contacts = {});
 // One trimmed face with the original finite 3D curves, verified against its support.
 bool build_fill_boundary_face(const std::vector<TopoDS_Edge>& loop, double tolerance,
                               FillSupport support, const std::function<void()>& check,
