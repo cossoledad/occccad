@@ -12,7 +12,6 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLib.hxx>
-#include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
@@ -44,11 +43,8 @@
 
 #include <internal/geometry_feature_support.hpp>
 #include <internal/fill_boundary_face.hpp>
-#include <sstream>
-#include <iomanip>
 
 #include <cmath>
-#include <limits>
 #include <queue>
 #include <set>
 
@@ -729,95 +725,14 @@ GeometryFeatureBuild fill(const GeometryFeatureSpec& s,
     if (edges.size() > 256)
         throw std::invalid_argument("SURFACE_FILL_BOUNDARY_BUDGET");
     const auto boundary = fill_loop(edges, s.automatic_tolerance ? s.surface.repair_limit : s.surface.tolerance);
-    const auto finish = [&](const TopoDS_Shape& face, auto& history) {
-        GeometryFeatureBuild out;
-        out.shape = face;
-        add(out, derived(s.feature_id, "fill/surface", sources), face, sources);
-        joint_history(out, inputs, history, s.feature_id, "fill");
-        return out;
-    };
-    FillBoundaryFace direct;
-    if (build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::plane, check, direct) ||
-        build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::ruled, check, direct) ||
-        build_fill_boundary_face(boundary, s.surface.tolerance, FillSupport::four_sided, check, direct))
-        return finish(direct.face, direct.history);
-
-    const double limit = s.surface.tolerance;
-    const double refined = std::max(Precision::Confusion(), limit * 0.01);
-    const char* failure = "SURFACE_FILL_FAILED";
-    double best = std::numeric_limits<double>::infinity();
-    std::optional<gp_Pnt> worst_point;
-    std::optional<GeometryFeatureBuild> acceptable;
-    double accepted_error = std::numeric_limits<double>::infinity();
-    const double initial = s.automatic_tolerance ? std::min(limit, 1e-5) : limit;
-    for (const double target : {initial, refined}) {
-        check();
-        try {
-            BRepOffsetAPI_MakeFilling op(3, 15, 3, Standard_False, 1e-8, target, 1e-3, 1e-3, 8, 16);
-            for (const auto& edge : boundary) {
-                check();
-                op.Add(edge, GeomAbs_C0, Standard_True);
-            }
-            op.Build();
-            check();
-            if (op.IsDone() && !op.Shape().IsNull()) {
-                const auto face = TopoDS::Face(op.Shape());
-                double error = op.G0Error(), boundary_error = 0;
-                std::optional<gp_Pnt> point;
-                bool verified = std::isfinite(error);
-                for (const auto& edge : boundary) {
-                    check();
-                    const auto& generated = op.Generated(edge);
-                    if (generated.Extent() != 1 || generated.First().ShapeType() != TopAbs_EDGE) {
-                        verified = false;
-                        break;
-                    }
-                    const auto result = TopoDS::Edge(generated.First());
-                    auto deviation = measure_curve_on_face(edge, result, face);
-                    if (!deviation) {
-                        verified = false;
-                        break;
-                    }
-                    if (deviation->distance > boundary_error) {
-                        boundary_error = deviation->distance;
-                        point = deviation->point;
-                    }
-                }
-                error = std::max(error, boundary_error);
-                if (verified && error <= limit && BRepAlgoAPI_Check(face, false, true).IsValid())
-                    return finish(face, op);
-                if (s.automatic_tolerance && verified && error > limit &&
-                    error <= s.construction_tolerance && error < accepted_error &&
-                    BRepAlgoAPI_Check(face, false, true).IsValid()) {
-                    acceptable = finish(face, op);
-                    accepted_error = error;
-                }
-                if (verified && error > limit && error < best) {
-                    best = error;
-                    worst_point = boundary_error > limit ? point : std::nullopt;
-                }
-                failure = verified && error <= limit
-                              ? "SURFACE_SELF_INTERSECTION_OR_INVALID_RESULT:SURFACE_FILL"
-                              : "SURFACE_FILL_FAILED";
-            }
-        } catch (const Standard_Failure&) {
-            // A failed OCCT approximation can still have a verified direct construction.
-        }
-        if (target == refined)
-            break;
-    }
-    if (acceptable) return std::move(*acceptable);
-    if (std::isfinite(best)) {
-        std::ostringstream message;
-        message << std::setprecision(12) << (s.automatic_tolerance ? "SURFACE_FILL_INPUT_ACCURACY_LIMIT" : "SURFACE_FILL_G0_TOLERANCE_EXCEEDED")
-                << " limit_mm=" << (s.automatic_tolerance ? s.construction_tolerance : limit)
-                << " best_mm=" << best;
-        if (worst_point)
-            message << " point_mm=" << worst_point->X() << "," << worst_point->Y() << ","
-                    << worst_point->Z();
-        throw std::invalid_argument(message.str());
-    }
-    throw std::invalid_argument(failure);
+    const auto target = s.surface.tolerance;
+    auto solution = solve_fill_loop(boundary, target, s.automatic_tolerance ? s.construction_tolerance : target,
+                                   s.automatic_tolerance, check);
+    GeometryFeatureBuild out;
+    out.shape = solution.face;
+    add(out, derived(s.feature_id, "fill/surface", sources), solution.face, sources);
+    joint_history(out, inputs, solution.history, s.feature_id, "fill");
+    return out;
 }
 GeometryFeatureBuild trim(const GeometryFeatureSpec& s,
                           const std::vector<GeometryFeatureBuild>& inputs,

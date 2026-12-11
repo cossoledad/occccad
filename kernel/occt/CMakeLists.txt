@@ -19,6 +19,8 @@ add_library(occccad_occt_kernel STATIC
     src/geometry_feature.cpp
     src/surface_feature.cpp
     src/fill_boundary_face.cpp
+    src/fill_projected_graph.cpp
+    src/fill_solver.cpp
     src/surface_shape_control.cpp
     src/dmu.cpp
     src/measurement.cpp

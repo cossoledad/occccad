@@ -345,7 +345,14 @@ func checkImportedFill(t *testing.T, filename string, file []byte, count int) fl
 	if !slices.Equal(before, snapshot(view)) {
 		t.Fatal("import identities or artifacts changed after redo")
 	}
-	inputs = inputs[count-4:]
+	return checkFillWorkflow(t, f, view, inputs[count-4:], filename)
+}
+
+func checkFillWorkflow(t *testing.T, f exchangeFixture, view workspace.DocumentView, inputs []workspace.GeometricInput, filename string) float64 {
+	t.Helper()
+	count := len(view.Part.Features)
+	var err error
+	applyHistory := func(kind string) { view = f.command(t, view.Document.ID, workspace.CommandRequest{Type: kind}) }
 	req := workspace.CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &workspace.GeometricFeatureDefinition{Kind: "SURFACE_FILL", Inputs: inputs}}}
 	start := time.Now()
 	preview, err := f.h.workspace.PreviewCommand(t.Context(), view.Document.ID, req)
@@ -450,4 +457,91 @@ func checkImportedFill(t *testing.T, filename string, file []byte, count int) fl
 		t.Fatal("historical fill area", historic.Properties)
 	}
 	return area
+}
+
+func TestNativeSplineSideFillThroughRouter(t *testing.T) {
+	f := newExchangeFixture(t)
+	view := f.document(t, "PART", "Interpolated stiffener boundary")
+	create := func(d workspace.GeometricFeatureDefinition) workspace.Feature {
+		view = f.command(t, view.Document.ID, workspace.CommandRequest{Type: "CREATE_GEOMETRY_FEATURE", Feature: &workspace.Feature{Type: "GEOMETRY", Geometry: &d}})
+		return view.Part.Features[len(view.Part.Features)-1]
+	}
+	a, m, b, c := [3]float64{}, [3]float64{0, 100, 0}, [3]float64{0, 70, 100}, [3]float64{20, 0, 0}
+	curve := func(kind string, points ...[3]float64) workspace.Feature {
+		d := workspace.GeometryCurveDefinition{}
+		for i, p := range points {
+			d.Points = append(d.Points, workspace.GeometryControlPoint{ID: strconv.Itoa(i + 1), Position: p})
+		}
+		return create(workspace.GeometricFeatureDefinition{Kind: kind, Curve: &d})
+	}
+	result := func(feat workspace.Feature) workspace.GeometricInput {
+		return workspace.GeometricInput{Kind: "RESULT", FeatureID: feat.ID, ResultID: feat.Result.ID}
+	}
+	spline := curve("SPLINE", a, m, b)
+	sheet := create(workspace.GeometricFeatureDefinition{Kind: "SURFACE_EXTRUDE", Inputs: []workspace.GeometricInput{result(spline)}, Parameters: workspace.GeometryOperationParameters{Direction: [3]float64{1, 0, 0}, Distance: 20}})
+	line := curve("LINE", b, c)
+	inputs := []workspace.GeometricInput{}
+	for local := 1; local <= 4; local++ {
+		sel, err := f.h.workspace.BindPersistentSelection(t.Context(), view.Document.ID, workspace.BindPersistentSelectionRequest{SourceVersionID: view.Document.VersionID, GeometryKey: sheet.Result.GeometryKey, Kind: "EDGE", LocalID: uint64(local)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := sel.CreationEvidence
+		if (e.GeometryType == "BSPLINE" && strings.HasPrefix(sel.Anchor.OutputSlot, "extrude/start/")) || (e.GeometryType == "LINE" && e.Origin == a) {
+			inputs = append(inputs, workspace.GeometricInput{Kind: "TOPOLOGY", Selection: &workspace.FeatureSelection{Selection: sel, SourceVersionID: view.Document.VersionID, SourceFeatureID: sheet.ID}})
+		}
+	}
+	if len(inputs) != 2 {
+		t.Fatalf("expected initial spline and side through A, got %d", len(inputs))
+	}
+	// Use the independent diagonal as the edge for the downstream extruded sewing wall.
+	inputs = append([]workspace.GeometricInput{result(line)}, inputs...)
+	area := checkFillWorkflow(t, f, view, inputs, "native interpolated spline")
+	if math.Abs(area-7098.22) > 1 {
+		t.Fatalf("unexpected native fill area %g", area)
+	}
+	reopened, err := f.h.workspace.GetDocument(t.Context(), view.Document.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parameter string
+	for _, p := range reopened.Part.Parameters {
+		if p.OwnerFeatureID == spline.ID && p.PropertySlot == "geometry:point:2:y" {
+			parameter = p.ParameterID
+		}
+	}
+	if parameter == "" {
+		t.Fatal("missing interpolated point Y parameter")
+	}
+	var before workspace.Feature
+	for _, feat := range reopened.Part.Features {
+		if feat.Geometry != nil && feat.Geometry.Kind == "SURFACE_FILL" {
+			before = feat
+		}
+	}
+	if before.Result == nil {
+		t.Fatal("missing reopened fill")
+	}
+	ref, err := f.h.workspace.BindPersistentSelection(t.Context(), view.Document.ID, workspace.BindPersistentSelectionRequest{
+		SourceVersionID: reopened.Document.VersionID, GeometryKey: before.Result.GeometryKey, Kind: "FACE", LocalID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := f.command(t, view.Document.ID, workspace.CommandRequest{Type: "SET_PARAMETER_VALUE", ParameterID: parameter, Value: 105, Unit: "mm"})
+	resolution, err := f.h.workspace.ResolvePersistentSelection(t.Context(), view.Document.ID, workspace.ResolvePersistentSelectionRequest{Selection: ref, SourceVersionID: reopened.Document.VersionID, TargetVersionID: edited.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+	if err != nil || resolution.Status != modelcore.SelectionResolved || len(resolution.Candidates) != 1 {
+		t.Fatal("lost fill after spline edit", err, resolution.Status)
+	}
+	face := resolution.Candidates[0]
+	measured, err := f.h.workspace.GetTopologyElementPropertiesAtVersion(t.Context(), view.Document.ID, edited.Document.VersionID, face.GeometryKey, "FACE", face.LocalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, ok := measured.Properties["area"].(float64)
+	if !ok || math.Abs(changed-area) < 1 || len(edited.Part.Bodies) == 0 || edited.Part.Bodies[len(edited.Part.Bodies)-1].GeometryKey == "" {
+		t.Fatal("upstream edit did not regenerate the supported sheet and thick solid", changed)
+	}
+	t.Logf("spline fit point Y 100 -> 105 mm; fill area %g -> %g mm2", area, changed)
+
 }

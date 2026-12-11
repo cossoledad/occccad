@@ -1,3 +1,4 @@
+#include <BRepCheck_Analyzer.hxx>
 #include <Adaptor3d_CurveOnSurface.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Curve2d.hxx>
@@ -58,6 +59,17 @@ Handle(Geom_BSplineCurve) polynomial_span(const TopoDS_Edge& edge) {
     return span->IsRational() ? Handle(Geom_BSplineCurve){} : span;
 }
 
+bool smooth_joint(const TopoDS_Edge& before, const TopoDS_Edge& after) {
+    auto tangent = [](const TopoDS_Edge& edge, bool atEnd) {
+        BRepAdaptor_Curve c(edge);
+        const bool rev = edge.Orientation() == TopAbs_REVERSED;
+        auto t = c.DN(atEnd != rev ? c.LastParameter() : c.FirstParameter(), 1);
+        return rev ? -t : t;
+    };
+    const auto a = tangent(before, true), b = tangent(after, false);
+    return a.Magnitude() > Precision::Confusion() && b.Magnitude() > Precision::Confusion() &&
+           a.Angle(b) <= 1e-7;
+}
 Rail make_rail(const Loop& edges, double tolerance) {
     GeomConvert_CompCurveToBSplineCurve join;
     Rail rail;
@@ -76,7 +88,11 @@ Rail make_rail(const Loop& edges, double tolerance) {
             knots(i) = (knots(i) - span->FirstParameter()) /
                        (span->LastParameter() - span->FirstParameter()) * length;
         span->SetKnots(knots);
-        if (!join.Add(span, tolerance, true, false, Geom_BSplineCurve::MaxDegree()))
+        // Match parameter speeds at a smooth subdivision. Remove redundant
+        // knots while retaining the original segment stops for individual trims.
+        const size_t pos = rail.stops.size() - 1;
+        const bool smooth = pos > 0 && smooth_joint(edges[pos - 1], e);
+        if (!join.Add(span, tolerance, true, smooth, smooth ? 0 : Geom_BSplineCurve::MaxDegree()))
             return {};
         rail.curve = join.BSplineCurve();
         if (rail.curve->NbPoles() > 128)
@@ -275,23 +291,29 @@ bool regular_cell(const Handle(Geom_BSplineSurface) & patch, const gp_Vec& u_axi
 
 Handle(Geom_Surface) four_sided_support(const Loop& loop, std::vector<Side>& sides,
                                         const std::function<void()>& check) {
-    if (loop.size() != 4)
+    if (loop.size() < 4 || loop.size() > 32)
+        return {};
+    std::vector<size_t> corners;
+    for (size_t i = 0; i < loop.size(); ++i)
+        if (!smooth_joint(loop[(i + loop.size() - 1) % loop.size()], loop[i]))
+            corners.push_back(i);
+    if (corners.size() != 4)
         return {};
     std::array<Handle(Geom_BSplineCurve), 4> curves;
-    const std::array<gp_Pnt2d, 4> corners{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    const std::array<gp_Pnt2d, 4> uv{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
     for (size_t i = 0; i < 4; ++i) {
-        auto span = polynomial_span(loop[i]);
-        if (span.IsNull() || span->NbPoles() > 32 || span->Degree() > 6)
+        const auto next = (i + 1) % 4;
+        Loop chain;
+        for (size_t j = corners[i]; j != corners[next]; j = (j + 1) % loop.size())
+            chain.push_back(loop[j]);
+        auto rail = make_rail(chain, Precision::Confusion());
+        if (rail.curve.IsNull() || rail.curve->NbPoles() > 32 || rail.curve->Degree() > 6)
             return {};
-        if (loop[i].Orientation() == TopAbs_REVERSED)
-            span->Reverse();
-        auto knots = span->Knots();
-        const auto a = span->FirstParameter(), length = span->LastParameter() - a;
-        for (auto& knot : knots)
-            knot = (knot - a) / length;
-        span->SetKnots(knots);
-        curves[i] = span;
-        sides.push_back({loop[i], corners[i], corners[(i + 1) % 4]});
+        curves[i] = rail.curve;
+        const gp_Vec2d side(uv[i], uv[next]);
+        for (size_t k = 0; k < chain.size(); ++k)
+            sides.push_back({chain[k], uv[i].Translated(side * rail.stops[k]),
+                             uv[i].Translated(side * rail.stops[k + 1])});
     }
     GeomFill_BSplineCurves construct(curves[0], curves[1], curves[2], curves[3],
                                      GeomFill_StretchStyle);
@@ -433,6 +455,28 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
             if (surface.IsNull())
                 return false;
         }
+        std::vector<FillTrim> trims;
+        for (const auto& side : sides) {
+            Handle(Geom2d_Curve) uv;
+            if (support != FillSupport::plane) {
+                double a, b;
+                BRep_Tool::Range(side.source, a, b);
+                uv = side.source.Orientation() == TopAbs_REVERSED
+                         ? parameter_line(side.to, side.from, a, b)
+                         : parameter_line(side.from, side.to, a, b);
+            }
+            trims.push_back({side.source, uv});
+        }
+        return trim_fill_support(surface, trims, tolerance, check, out);
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+bool trim_fill_support(const Handle(Geom_Surface)& surface, const std::vector<FillTrim>& sides,
+                       double tolerance, const std::function<void()>& check, FillBoundaryFace& out) {
+    try {
+        BRep_Builder builder;
         BRepBuilderAPI_MakeWire wire;
         Loop built;
         for (const auto& side : sides) {
@@ -446,11 +490,8 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
                 return false;
             auto edge = make.Edge();
             const bool reverse = side.source.Orientation() == TopAbs_REVERSED;
-            if (support != FillSupport::plane) {
-                auto uv = reverse ? parameter_line(side.to, side.from, a, b)
-                                  : parameter_line(side.from, side.to, a, b);
-                builder.UpdateEdge(edge, uv, surface, TopLoc_Location(), Precision::Confusion());
-            }
+            if (!side.pcurve.IsNull())
+                builder.UpdateEdge(edge, side.pcurve, surface, TopLoc_Location(), Precision::Confusion());
             if (reverse)
                 edge.Reverse();
             wire.Add(edge);
@@ -459,7 +500,7 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
             built.push_back(TopoDS::Edge(wire.Edge().Oriented(side.source.Orientation())));
         }
         BRepBuilderAPI_MakeFace face(surface, wire.Wire(), true);
-        if (!face.IsDone() || !BRepAlgoAPI_Check(face.Face(), false, true).IsValid())
+        if (!face.IsDone())
             return false;
         TopTools_IndexedMapOfShape reachable;
         TopExp::MapShapes(face.Face(), TopAbs_EDGE, reachable);
@@ -473,16 +514,28 @@ bool build_fill_boundary_face(const Loop& loop, double tolerance, FillSupport su
             const auto deviation = measure_curve_on_face(sides[i].source, edge, face.Face());
             if (!deviation || deviation->distance > tolerance)
                 return false;
+            // These are newly built edges and vertices; report the measured
+            // representation error to subsequent sewing and offset algorithms.
+            if (deviation->distance > BRep_Tool::Tolerance(edge)) {
+                builder.UpdateEdge(edge, deviation->distance);
+                builder.UpdateVertex(TopExp::FirstVertex(edge), deviation->distance);
+                builder.UpdateVertex(TopExp::LastVertex(edge), deviation->distance);
+            }
         }
+        if (!BRepCheck_Analyzer(face.Face()).IsValid() ||
+            !BRepAlgoAPI_Check(face.Face(), false, true).IsValid())
+            return false;
+        FillBoundaryFace verified;
         for (size_t i = 0; i < sides.size(); ++i) {
             const auto& src = sides[i].source;
-            out.history.AddGenerated(src, built[i]);
-            out.history.AddGenerated(TopExp::FirstVertex(src, true),
-                                     TopExp::FirstVertex(built[i], true));
-            out.history.AddGenerated(TopExp::LastVertex(src, true),
-                                     TopExp::LastVertex(built[i], true));
+            verified.history.AddGenerated(src, built[i]);
+            verified.history.AddGenerated(TopExp::FirstVertex(src, true),
+                                          TopExp::FirstVertex(built[i], true));
+            verified.history.AddGenerated(TopExp::LastVertex(src, true),
+                                          TopExp::LastVertex(built[i], true));
         }
-        out.face = face.Face();
+        verified.face = face.Face();
+        out = std::move(verified);
         return true;
     } catch (const Standard_Failure&) {
         return false;

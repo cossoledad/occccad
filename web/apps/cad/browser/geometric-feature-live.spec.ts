@@ -491,6 +491,45 @@ for (const [filename, count] of [['issue-4-fill.step',4], ['fill-four-splines.st
  });
 }
 
+test('Fill a native interpolated spline and side edge, then reopen the committed sheet',async({page})=>{
+ await login(page);
+ const v=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let doc=await api.createDocument('PART','Stiffener boundary');
+  const id=doc.document.id;
+  const create=async(name:string,geometry:Record<string,unknown>)=>{
+   doc=await api.command(id,{type:'CREATE_GEOMETRY_FEATURE',feature:{type:'GEOMETRY',name,geometry}});
+   return doc.part!.features.at(-1)!;
+  };
+  const a=[0,0,0],m=[0,100,0],b=[0,70,100],c=[20,0,0];
+  const control=(points:number[][])=>({points:points.map((position,i)=>({id:String(i+1),position}))});
+  const rail=await create('Interpolated rail',{kind:'SPLINE',curve:control([a,m,b])});
+  const sheet=await create('Rail extrusion',{kind:'SURFACE_EXTRUDE',inputs:[{kind:'RESULT',featureId:rail.id,resultId:rail.result!.id}],parameters:{direction:[1,0,0],distance:20}});
+  const diagonal=await create('Diagonal',{kind:'LINE',curve:control([b,c])});
+  const edges=[diagonal],sourceVersionId=doc.document.versionId;
+  for(let localId=1;localId<=4;localId++){
+   const selection=await api.bindTopologySelection(id,{sourceVersionId,geometryKey:sheet.result!.geometryKey,kind:'EDGE',localId});
+   const e=selection.creationEvidence;
+   if((e.geometryType==='BSPLINE' && selection.anchor.outputSlot.startsWith('extrude/start/')) ||
+      (e.geometryType==='LINE' && e.origin?.every(x=>x===0))) {
+    edges.push(await create('Boundary '+e.geometryType,{kind:'EXTRACT',inputs:[{kind:'TOPOLOGY',selection:{selection,sourceVersionId,sourceFeatureId:sheet.id}}]}));
+   }
+  }
+  return {id,edges:edges.map(({id,name})=>({id,name}))};
+ });
+ try{
+  expect(v.edges).toHaveLength(3);
+  await page.goto('/documents/'+v.id);await geometryTab(page);await command(page,'填充');
+  const dialog=page.getByRole('dialog',{name:'填充',exact:true});
+  for(const edge of v.edges)await selectTree(page,edge.id,edge.name);
+  await ready(page,dialog);await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+  await page.reload();
+  const model=await document(page,v.id), fill=model.part.features.at(-1);
+  expect(fill.geometry.kind).toBe('SURFACE_FILL');
+  expect(model.artifacts[fill.result.geometryKey].topology).toMatchObject({faces:1,edges:3,vertices:3});
+ }finally{await page.evaluate(async id=>(await import('/src/api.ts')).restApi.deleteDocument(id),v.id);}
+});
+
 test('Fill locates a measured deviation and accepts a corrected five-edge loop at automatic tolerance',async({page},info)=>{
  await login(page);
  const seed=await page.evaluate(async()=>{

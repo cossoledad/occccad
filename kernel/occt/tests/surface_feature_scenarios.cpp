@@ -168,6 +168,9 @@ TEST(SurfaceFeature, G0FillConnectsUnorderedAndReversedEdgesWithHistory) {
     s.inputs.push_back(edge("branch", {0,0,0}, {-2,0,0}));
     EXPECT_THROW(k.evaluateGeometryFeature(s), std::invalid_argument);
     s.inputs.pop_back();
+    s.inputs.push_back(s.inputs.front());
+    EXPECT_THROW(k.evaluateGeometryFeature(s), std::invalid_argument);
+    s.inputs.pop_back();
     s.inputs.push_back(source_input(k, k.evaluateGeometryFeature(rectangle("second", 20))));
     EXPECT_THROW(k.evaluateGeometryFeature(s), std::invalid_argument);
 }
@@ -284,6 +287,15 @@ TEST(SurfaceFeature, AutomaticAccuracyMeasuredCandidate) {
     EXPECT_EQ(names(cold.evaluateGeometryFeature(s)), first_names);
 
     s = loop(.0004);
+    s.automatic_tolerance = true;
+    try {
+        k.evaluateGeometryFeature(s);
+        FAIL() << "accepted an interior bulge on a near-planar rim";
+    } catch (const std::invalid_argument& error) {
+        EXPECT_STREQ(error.what(), "SURFACE_FILL_EXCESS_INTERIOR_AREA");
+    }
+
+    s = loop(.04);
     s.automatic_tolerance = true;
     try {
         k.evaluateGeometryFeature(s);
