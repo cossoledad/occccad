@@ -23,6 +23,7 @@ type SketchProfileRegionView struct {
 }
 
 type SketchProfileAnalysis struct {
+	Memberships      []SolidMembership         `json:"memberships,omitempty"`
 	RegionViews      []SketchProfileRegionView `json:"regionViews,omitempty"`
 	GeometryVerified bool                      `json:"geometryVerified"`
 	Status           string                    `json:"status"` // EMPTY | OPEN | INVALID | CLOSED
@@ -52,6 +53,7 @@ func projectSketchAnalyses(model PartModel) map[string]SketchProfileAnalysis {
 			result[feature.ID] = analyzeSketchProfile(feature)
 		}
 	}
+	projectMemberships(model, result)
 	return result
 }
 

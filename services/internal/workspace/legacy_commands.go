@@ -658,11 +658,6 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			return "", nil, err
 		}
 		return typeCreateGeometryFeature, createFeaturePayload{Feature: feature, ParameterSources: sources}, nil
-	case "PLACE_FEATURE_TEMPLATE":
-		if documentType != "PART" {
-			break
-		}
-		return typePlaceFeatureTemplate, placeTemplatePayload{Template: request.FeatureTemplate, SketchID: commandEntityID("sketch", request.RequestID), FeatureID: commandEntityID("extrude", request.RequestID), BodyID: request.BodyID, PlaneID: request.DatumPlaneID, Operation: request.Operation, Origin: request.TemplateOrigin}, nil
 	case "CREATE_SOLID_FEATURE":
 		if documentType == "PART" && request.Feature != nil && (request.Feature.Type == "LOFT" || request.Feature.Type == "HOLE" || request.Feature.Type == "SWEEP" || isGeometryBodyFeature(request.Feature.Type)) {
 			var model PartModel
@@ -742,7 +737,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		}
 		feature := Feature{BodyID: request.BodyID, ID: commandEntityID(prefix, request.RequestID), Type: generator,
 			Name: numberedFeatureName(model.Features, generator, label), Profile: request.SketchID, ProfileMemberSlot: request.ProfileMemberSlot, ProfileSelection: request.ProfileSelection,
-			TerminationPlaneID: request.TerminationPlaneID, TerminationPlane: request.TerminationPlane, TerminationSurface: request.TerminationSurface, ThinWall: request.ThinWall, StartOffset: request.StartOffset, EndOffset: request.EndOffset, Length: request.Length, Angle: request.Angle, Extent: request.Extent, Length2: request.Length2, Operation: operation,
+			TerminationPlaneID: request.TerminationPlaneID, TerminationPlane: request.TerminationPlane, TerminationSurface: request.TerminationSurface, ThinWall: request.ThinWall, StartOffset: request.StartOffset, EndOffset: request.EndOffset, Length: request.Length, Angle: request.Angle, Angle2: request.Angle2, Extent: request.Extent, Length2: request.Length2, Operation: operation,
 			AxisEntityID: request.AxisEntityID, AxisReference: request.AxisReference, Reversed: request.Reversed}
 		if err := service.qualifyTerminationPlane(ctx, documentID, &feature); err != nil {
 			return "", nil, err

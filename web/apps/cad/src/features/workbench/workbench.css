@@ -94,6 +94,9 @@
 @media (prefers-reduced-motion: reduce) {
   .workbench-layout *, .workbench-layout *::before, .workbench-layout *::after { transition-duration: 0s !important; }
 }
+.tree-repair-action { pointer-events:auto; align-self:flex-start; cursor:pointer; color:var(--tree-foreground); background:var(--tree-control); border:1px solid var(--tree-guide); font:inherit; border-radius:4px; padding:4px 8px; margin:4px; }
+.tree-repair-action:disabled { opacity:.6; cursor:default; }
+.tree-repair-action span { text-decoration:underline; text-underline-offset:2px; }
 .specification-tree-browser { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .specification-tree-browser .specification-tree { flex: 1; min-height: 0; height: auto; }
 .specification-tree-visibility { margin-left:6px;border:0;background:transparent;padding:3px;color:inherit;opacity:0;cursor:pointer;line-height:1; }
@@ -118,9 +121,6 @@
 .workbench-structure .specification-tree-junction.branch { color: #6c7c8b; }
 .workbench-structure .specification-tree-junction.leaf::before { background: #adbdc9; box-shadow: none; border: 0; }
 
-.cad-failed-body-notice { position: absolute; left: 12px; bottom: 48px; max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 6px; color: #8e4034; background: #f9e9e4; pointer-events: none; }
-.cad-failed-body-notice button { margin-left: 8px; padding: 2px 6px; border: 1px solid currentColor; border-radius: 4px; color: inherit; background: transparent; font: inherit; cursor: pointer; pointer-events: auto; }
-.cad-failed-body-notice button:disabled { opacity: .5; cursor: default; }
 
 /* State backgrounds end with the visible content; long labels still truncate
    within the available panel width, including indentation. */

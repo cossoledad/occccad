@@ -259,6 +259,9 @@ func partFeatureDependencyInputs(view DocumentView, f Feature) []PartDependencyI
 			inputs = append(inputs, PartDependencyInput{Role: "扫掠路径", Kind: "SKETCH_CURVE", SourceID: f.Sweep.Path.SketchID, EntityID: id, State: "DEFINED"})
 		}
 	}
+	if f.HoleGroup != nil {
+		inputs = append(inputs, PartDependencyInput{Role: "动态孔组", Kind: "SKETCH", SourceID: f.HoleGroup.SketchID, State: "DEFINED"})
+	}
 	for _, p := range holePositions(f) {
 		inputs = append(inputs, PartDependencyInput{Role: "孔位", Kind: "SKETCH_POINT", SourceID: p.SketchID, EntityID: p.Reference.EntityID, State: "DEFINED"})
 	}

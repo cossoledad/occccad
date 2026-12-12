@@ -74,6 +74,7 @@ type TreeRowProps={context:object;entry:VisibleTreeNode;start:number;highlighted
 const TreeRow=memo(function TreeRow({render}:TreeRowProps){return render()},(a,b)=>a.context===b.context&&a.entry===b.entry&&a.start===b.start&&a.highlighted===b.highlighted);
 
 export function SpecificationTree(props: {
+  repairAction?: ReactNode;
   documentSessions?: DocumentSessions; hostDocumentId?: string;
   nodes: SpecificationTreeNode[]; selectedKeys: readonly string[]; ancestorHintKeys?: readonly string[];
   selectionToken: string; highlightedKey?: string;highlightedKeys?:string[]; editSession?: EditSession;
@@ -341,5 +342,5 @@ export function SpecificationTree(props: {
       }}/>;
       })}
     </div>
-  </nav></div>;
+  </nav>{props.repairAction}</div>;
 }

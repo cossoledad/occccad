@@ -10,6 +10,7 @@ import (
 )
 
 type ThinWallDefinition struct {
+	Follow     string                `json:"follow,omitempty"`
 	Rib        bool                  `json:"rib,omitempty"`
 	Input      string                `json:"input"` // REGIONS | CHAINS
 	Mode       string                `json:"mode"`  // ONE_SIDED | TWO_SIDED | SYMMETRIC (total thickness)
@@ -62,7 +63,7 @@ func validateThinWall(f Feature) error {
 	if d.Rib && (f.Type != "LINEAR_EXTRUDE" || f.Operation != "ADD" || f.Extent != "TO_NEXT" || d.Input != "CHAINS" || f.StartOffset != 0 || f.EndOffset != 0) {
 		return fmt.Errorf("%w: RIB_REQUIRES_CHAIN_TO_NEXT_MATERIAL", ErrValidation)
 	}
-	if !linearExtrudeFeature(f) || !positiveFinite(d.Thickness) || (d.Input != "REGIONS" && d.Input != "CHAINS") || (d.Mode != "ONE_SIDED" && d.Mode != "TWO_SIDED" && d.Mode != "SYMMETRIC") || (d.Side != "LEFT" && d.Side != "RIGHT") || (d.Join != "MITER" && d.Join != "ROUND") {
+	if (!linearExtrudeFeature(f) && f.Type != "REVOLVE") || !validChainFollow(d.Follow, d.EntityIDs) || !positiveFinite(d.Thickness) || (d.Input != "REGIONS" && d.Input != "CHAINS") || (d.Mode != "ONE_SIDED" && d.Mode != "TWO_SIDED" && d.Mode != "SYMMETRIC") || (d.Side != "LEFT" && d.Side != "RIGHT") || (d.Join != "MITER" && d.Join != "ROUND") {
 		return fmt.Errorf("%w: THIN_DEFINITION_INVALID", ErrValidation)
 	}
 	if d.Mode == "TWO_SIDED" {
@@ -275,7 +276,11 @@ func (s *Service) thinProfileRegions(ctx context.Context, model PartModel, featu
 	}
 	var chains []sketchCurveChain
 	if feature.ThinWall.Input == "CHAINS" {
-		chains, err = sketchCurveChains(sketch, feature.ThinWall.EntityIDs)
+		ids, failure := chainMembers(sketch, feature.ThinWall.EntityIDs, feature.ThinWall.Follow)
+		if failure != nil {
+			return sketch, nil, nil, failure
+		}
+		chains, err = sketchCurveChains(sketch, ids)
 		if err == nil {
 			chains, err = orientCurveChains(chains, feature.ThinWall.Directions)
 		}

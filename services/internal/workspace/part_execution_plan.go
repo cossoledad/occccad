@@ -19,6 +19,7 @@ type partExecutionPlan struct {
 	inputs         map[modelcore.DependencyKey][]modelcore.DependencyKey
 	acceptedStages map[string]string
 	acceptedBodies map[string]string
+	supportChanged map[string]bool
 	priorResults   map[modelcore.DependencyKey]modelcore.NodeResult
 }
 type partExecutionPlanKey struct{}
@@ -62,11 +63,34 @@ func preparePartExecution(ctx context.Context, before, model PartModel, prior *m
 			plan.acceptedStages[f.ID] = f.Result.GeometryKey
 		}
 	}
-	tips := map[string]string{}
-	for _, f := range before.Features {
-		if isBodyFeature(f.Type) && !f.Suppressed {
-			tips[f.BodyID] = f.ID
+	// Suppression or reordering can remove a support edge, leaving no dirty
+	// predecessor in the new graph. Compare the actual stage before each
+	// supported sketch, including a transition to an empty source Body.
+	supportStages := func(features []Feature) (map[string]string, map[string]string, map[string][]string) {
+		stages, tips := map[string]string{}, map[string]string{}
+		order := map[string][]string{}
+		for _, f := range features {
+			if f.Suppressed {
+				continue
+			}
+			if f.Sketch != nil {
+				s := f.Sketch.Support
+				if s.Type == "PLANAR_FACE" && s.PersistentSelection != nil {
+					stages[f.ID] = tips[s.PersistentSelection.SourceBodyID]
+				}
+			}
+			if isBodyFeature(f.Type) {
+				tips[f.BodyID] = f.ID
+				order[f.BodyID] = append(order[f.BodyID], f.ID)
+			}
 		}
+		return stages, tips, order
+	}
+	oldStages, tips, oldOrder := supportStages(before.Features)
+	newStages, _, newOrder := supportStages(model.Features)
+	plan.supportChanged = map[string]bool{}
+	for id, stage := range newStages {
+		plan.supportChanged[id] = stage != oldStages[id]
 	}
 	for _, body := range before.Bodies {
 		if body.GeometryKey != "" {
@@ -86,17 +110,6 @@ func preparePartExecution(ctx context.Context, before, model PartModel, prior *m
 	}
 	// A removed terminal node has no outgoing edge in the candidate DAG.
 	// Compare Body execution membership as well as changed surviving nodes.
-	oldOrder, newOrder := map[string][]string{}, map[string][]string{}
-	for _, f := range before.Features {
-		if isBodyFeature(f.Type) && !f.Suppressed {
-			oldOrder[f.BodyID] = append(oldOrder[f.BodyID], f.ID)
-		}
-	}
-	for _, f := range model.Features {
-		if isBodyFeature(f.Type) && !f.Suppressed {
-			newOrder[f.BodyID] = append(newOrder[f.BodyID], f.ID)
-		}
-	}
 	for _, body := range model.Bodies {
 		if !reflect.DeepEqual(oldOrder[body.ID], newOrder[body.ID]) {
 			plan.bodies[body.ID] = true
@@ -126,7 +139,7 @@ func reusableSketchInputs(ctx context.Context, f Feature) bool {
 		return false
 	}
 	old, ok := p.before[f.ID]
-	if !ok || old.Sketch == nil || !reflect.DeepEqual(old.Sketch.Support, f.Sketch.Support) || !reflect.DeepEqual(old.Sketch.ExternalGeometry, f.Sketch.ExternalGeometry) {
+	if !ok || p.supportChanged[f.ID] || old.Sketch == nil || !reflect.DeepEqual(old.Sketch.Support, f.Sketch.Support) || !reflect.DeepEqual(old.Sketch.ExternalGeometry, f.Sketch.ExternalGeometry) {
 		return false
 	}
 	if f.Sketch.Support.Type == "PLANAR_FACE" && (f.Sketch.Support.DependencySnapshot == nil || f.Sketch.Support.DependencySnapshot.PolicyDigest != modelcore.TopologyNamingPolicyDigest) {
@@ -144,10 +157,8 @@ func reusableSketchInputs(ctx context.Context, f Feature) bool {
 		}
 	}
 	for _, external := range f.Sketch.ExternalGeometry {
-		for _, source := range p.inputs[modelcore.DependencyKey("projection:"+f.ID+"/"+external.ID)] {
-			if p.dirty[source] {
-				return false
-			}
+		if p.dirty[modelcore.DependencyKey("projection:"+f.ID+"/"+external.ID)] {
+			return false
 		}
 	}
 	return true

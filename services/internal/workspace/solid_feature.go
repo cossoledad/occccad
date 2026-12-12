@@ -16,7 +16,7 @@ import (
 )
 
 var profileGenerators = []string{"PAD", "LINEAR_EXTRUDE", "REVOLVE", "SWEEP"}
-var localModifiers = []string{"FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY"}
+var localModifiers = []string{"FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "MERGE_FACES", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY"}
 var geometryBodyKinds = []string{"CYLINDRICAL_WRAP", "THICKEN", "SECTION_SOLID", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE"}
 
 // EditableFeatureKinds supplies the discriminator vocabulary to command clients.
@@ -38,6 +38,9 @@ func isBodyFeature(kind string) bool {
 }
 
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
+	if (f.Type != "REVOLVE" || f.Extent != "TWO_SIDED") && f.Angle2 != 0 || f.Type == "REVOLVE" && f.Length2 != 0 {
+		return fmt.Errorf("%w: INACTIVE_SECOND_LIMIT", ErrValidation)
+	}
 	if err := validateLoftBoundaries(f, earlier); err != nil {
 		return err
 	}
@@ -53,7 +56,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 	if f.Type == "HOLE" {
 		return validateHole(f, earlier)
 	}
-	if f.HoleStandard != "" || len(f.HolePoints) > 0 || f.Thread != nil || f.DrillTipAngle != 0 || f.DepthConvention != "" || f.HolePoint != nil || f.HoleKind != "" || f.RecessDiameter != 0 || f.RecessDepth != 0 || f.CountersinkAngle != 0 || f.Diameter != 0 || f.Depth != 0 {
+	if f.HoleGroup != nil || f.HoleStandard != "" || len(f.HolePoints) > 0 || f.Thread != nil || f.DrillTipAngle != 0 || f.DepthConvention != "" || f.HolePoint != nil || f.HoleKind != "" || f.RecessDiameter != 0 || f.RecessDepth != 0 || f.CountersinkAngle != 0 || f.Diameter != 0 || f.Depth != 0 {
 		return fmt.Errorf("%w: hole parameters require HOLE", ErrValidation)
 	}
 	if associatedExtrudeExtent(f.Extent) {
@@ -141,7 +144,22 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 	if f.Type == "REPLACE_FACE" && len(f.Selections) != 1 {
 		return fmt.Errorf("%w: REPLACE_SINGLE_FACE_REQUIRED", ErrValidation)
 	}
-	if f.FilletMode != "" && (f.Type != "FILLET" || f.FilletMode != "VARIABLE_MIDPOINT" || len(f.Selections) != 1 || f.Selections[0].Selection.ExpectedType != modelcore.PersistentTopologyEdge || !positiveFinite(f.Length2)) {
+	secondary := 0
+	for _, pick := range f.Selections {
+		if pick.SecondaryFillet {
+			secondary++
+		}
+		if f.FilletMode == "TWO_RADII" && pick.Selection.ExpectedType != modelcore.PersistentTopologyEdge {
+			return fmt.Errorf("%w: FILLET_GROUP_INVALID", ErrValidation)
+		}
+	}
+	if f.FilletMode == "TWO_RADII" {
+		if f.Type != "FILLET" || f.Length2 != 0 || !positiveFinite(f.FilletRadius2) || secondary == 0 || secondary >= len(f.Selections) {
+			return fmt.Errorf("%w: FILLET_GROUP_INVALID", ErrValidation)
+		}
+	} else if secondary != 0 || f.FilletRadius2 != 0 {
+		return fmt.Errorf("%w: FILLET_GROUP_INACTIVE", ErrValidation)
+	} else if f.FilletMode != "" && (f.Type != "FILLET" || f.FilletMode != "VARIABLE_MIDPOINT" || len(f.Selections) != 1 || f.Selections[0].Selection.ExpectedType != modelcore.PersistentTopologyEdge || !positiveFinite(f.Length2)) {
 		return fmt.Errorf("%w: FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED", ErrValidation)
 	}
 	if f.Type == "FILLET" && f.FilletMode == "" && f.Length2 != 0 {
@@ -194,8 +212,25 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 	} else if f.SplitParentID != "" {
 		return fmt.Errorf("%w: invalid split parent", ErrValidation)
 	}
+	if f.Type == "MERGE_FACES" {
+		if !((f.MergeScope == "BODY" && len(f.Selections) == 0) || (f.MergeScope == "SELECTED" && len(f.Selections) >= 2)) {
+			return fmt.Errorf("%w: MERGE_FACES_SCOPE_INVALID", ErrValidation)
+		}
+		found := false
+		for _, prior := range earlier {
+			if prior.BodyID == f.BodyID && isBodyFeature(prior.Type) && !prior.Suppressed {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("%w: MERGE_FACES_NO_BODY", ErrValidation)
+		}
+	} else if f.MergeScope != "" {
+		return fmt.Errorf("%w: MERGE_FACES_SCOPE_INVALID", ErrValidation)
+	}
 	if isLocalModifier(f.Type) {
-		if (len(f.Selections) == 0 && f.Type != "SPLIT_BODY") || len(f.Selections) > 128 {
+		if (len(f.Selections) == 0 && f.Type != "SPLIT_BODY" && f.Type != "MERGE_FACES") || len(f.Selections) > 128 {
 			return fmt.Errorf("%w: modifier requires 1..128 selections", ErrValidation)
 		}
 		for _, pick := range f.Selections {
@@ -382,6 +417,8 @@ func editSolidDefinition(model PartModel, current *Feature, replacement Feature,
 			oldValue, newValue = before.Depth, replacement.Depth
 		case "length":
 			oldValue, newValue = before.Length, replacement.Length
+		case "filletRadius2":
+			oldValue, newValue = before.FilletRadius2, replacement.FilletRadius2
 		case "length2":
 			oldValue, newValue = before.Length2, replacement.Length2
 		case "thin:thickness", "thin:thickness2":
@@ -401,6 +438,8 @@ func editSolidDefinition(model PartModel, current *Feature, replacement Feature,
 			oldValue, newValue = before.StartOffset, replacement.StartOffset
 		case "endOffset":
 			oldValue, newValue = before.EndOffset, replacement.EndOffset
+		case "angle2":
+			oldValue, newValue = before.Angle2, replacement.Angle2
 		case "angle":
 			oldValue, newValue = before.Angle, replacement.Angle
 		default:
@@ -582,7 +621,11 @@ func featureParameterExpressions(model PartModel, feature Feature, expressions m
 				return nil, fmt.Errorf("%w: inactive loft boundary magnitude", ErrValidation)
 			}
 			dimension = modelcore.Dimensionless
-		} else if slot == "angle" {
+		} else if slot == "filletRadius2" {
+			if feature.FilletMode != "TWO_RADII" {
+				return nil, fmt.Errorf("%w: FILLET_GROUP_INACTIVE", ErrValidation)
+			}
+		} else if slot == "angle" || slot == "angle2" {
 			dimension = modelcore.AngleDimension
 		} else if slot != "length" && slot != "length2" && slot != "startOffset" && slot != "endOffset" && slot != "thin:thickness" && slot != "thin:thickness2" {
 			found := false
@@ -623,6 +666,11 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 	if index < 0 {
 		return spec, fmt.Errorf("%w: modifier stage missing", ErrValidation)
 	}
+	if feature.Type == "MERGE_FACES" && feature.MergeScope == "BODY" {
+		// Scope is explicit. Losing a selection must never widen to the entire Body.
+		spec.Generator = "MERGE_FACES_BODY"
+		return spec, nil
+	}
 	prefix := model
 	prefix.Features = append([]Feature(nil), model.Features[:index]...)
 	key, err := s.evaluateBodyPrefix(ctx, requestID+"/input/"+feature.ID, prefix, feature.BodyID)
@@ -638,6 +686,10 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 			return spec, fmt.Errorf("%w: %s: %s", ErrValidation, resolution.Status, resolution.DiagnosticCode)
 		}
 		spec.Selections = append(spec.Selections, resolution.Candidates[0].SemanticRef)
+		if pick.SecondaryFillet {
+			spec.SecondaryFilletEdges = append(spec.SecondaryFilletEdges, resolution.Candidates[0].SemanticRef)
+			spec.Length2 = feature.FilletRadius2
+		}
 	}
 	if feature.Type == "DRAFT" && feature.AxisReference != nil {
 		axis, err := s.solidAxisFrame(ctx, requestID+"/pull", prefix, *feature.AxisReference)

@@ -3197,9 +3197,11 @@ export class CadViewportEngine {
   private addSketch(feature: Feature, _includeEntities = true, sourceView = this.view,
     sourceContext?: SolidContext, translation?: Vec3, rotation?: [number, number, number, number], visibleOutsideSketchEdit = true): void {
     const support = feature.sketch?.support;
+    // A blocked support still carries the last frame for repair, never for display or picking.
+    if (feature.evaluationStatus === "BLOCKED" || support?.status === "BLOCKED" || support?.status === "FAILED_SUPPORT") return;
     const datum = sourceView?.datumPlanes?.find((candidate) => candidate.id === support?.datumPlaneId)
       ?? sourceView?.artifact?.visualization.referenceGeometry.datumPlanes?.find((candidate) => candidate.id === support?.datumPlaneId);
-    const facePlane: SketchPlane | undefined = (support?.type === "PLANAR_FACE" || support?.placement) && support.status !== "FAILED_SUPPORT" &&
+    const facePlane: SketchPlane | undefined = (support?.type === "PLANAR_FACE" || support?.placement) &&
       support.origin && support.normal && support.xDirection
       ? { datumPlaneId: support.datumPlaneId??`face:${support.persistentSelection?.anchor.featureId ?? feature.id}`, plane: "CUSTOM",
           origin: support.origin, normal: support.normal, uDirection: support.xDirection }

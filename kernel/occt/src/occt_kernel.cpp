@@ -2713,6 +2713,77 @@ ToolBuild make_loft_envelope(const ProfilePadSpec& spec,const PartRuntimeOptions
     return tool;
 }
 
+// A profile partition can leave several faces on a continuous side even
+// when no Boolean is needed (first feature / new Body). User-authored splits
+// are handled separately and are never simplified by the split operation.
+BodyOperationResult unify_faces(const TopoDS_Shape& input, const std::vector<NamedShape>& named,
+                                const std::string& feature_id, ShapeFacts* facts,
+                                bool automatic, const std::vector<TopoDS_Shape>& selected = {}) {
+    if (facts) facts->check();
+    TopTools_IndexedMapOfShape before;
+    TopExp::MapShapes(input, TopAbs_FACE, before);
+    ShapeUpgrade_UnifySameDomain unify(input, Standard_True, Standard_True, Standard_False);
+    unify.SetSafeInputMode(Standard_True);
+    unify.SetLinearTolerance(Precision::Confusion());
+    unify.SetAngularTolerance(Precision::Angular());
+    if (!selected.empty()) {
+        // Only internal edges of the explicit selection may disappear. Keep
+        // unrelated collinear edge chains and their vertex references intact.
+        TopTools_MapOfShape allowed, affected_vertices;
+        for (const auto& face : selected) allowed.Add(face);
+        TopTools_IndexedDataMapOfShapeListOfShape adjacency;
+        TopExp::MapShapesAndAncestors(input, TopAbs_EDGE, TopAbs_FACE, adjacency);
+        for (int i = 1; i <= adjacency.Extent(); ++i) {
+            const auto& faces = adjacency(i);
+            const auto& edge = adjacency.FindKey(i);
+            if (faces.Extent() != 2 || faces.First().IsSame(faces.Last()) ||
+                !allowed.Contains(faces.First()) || !allowed.Contains(faces.Last())) {
+                unify.KeepShape(edge);
+                continue;
+            }
+            for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next())
+                affected_vertices.Add(it.Current());
+        }
+        for (TopExp_Explorer it(input, TopAbs_VERTEX); it.More(); it.Next())
+            if (!affected_vertices.Contains(it.Current())) unify.KeepShape(it.Current());
+    }
+    unify.Build();
+    if (facts) facts->check();
+    const auto result = unify.Shape();
+    TopTools_IndexedMapOfShape after;
+    TopExp::MapShapes(result, TopAbs_FACE, after);
+    if (after.Extent() >= before.Extent()) {
+        if (!automatic) throw std::invalid_argument("MERGE_FACES_NO_CHANGE");
+        validate_body_solid_set(input, facts);
+        return {input, named, {}, {}, {}, true};
+    }
+    const auto history = unify.History();
+    if (!selected.empty()) {
+        TopoDS_Shape merged;
+        for (const auto& face : selected) {
+            const auto& images = history->Modified(face);
+            if (images.Extent() != 1 || !after.Contains(images.First()) ||
+                (!merged.IsNull() && !merged.IsSame(images.First())))
+                throw std::invalid_argument("MERGE_FACES_NOT_ONE_DOMAIN");
+            merged = images.First();
+        }
+        if (before.Extent() - after.Extent() != static_cast<int>(selected.size()) - 1)
+            throw std::invalid_argument("MERGE_FACES_SCOPE_CHANGED");
+    }
+    validate_body_solid_set(result, facts);
+    if (solid_count(input) != solid_count(result))
+        throw std::invalid_argument("MERGE_FACES_MATERIAL_CHANGED");
+    GProp_GProps old_mass, new_mass;
+    BRepGProp::VolumeProperties(input, old_mass, 1e-10);
+    BRepGProp::VolumeProperties(result, new_mass, 1e-10);
+    if (!std::isfinite(old_mass.Mass()) || !std::isfinite(new_mass.Mass()) ||
+        std::abs(old_mass.Mass() - new_mass.Mass()) > 1e-8 * std::max(1.0, std::abs(old_mass.Mass())))
+        throw std::invalid_argument("MERGE_FACES_MATERIAL_CHANGED");
+    auto mapped = map_named_history(named, history, result);
+    auto derived = complete_boolean_topology_naming(result, mapped, feature_id);
+    return {result, std::move(mapped), std::move(derived), {}, {}, true};
+}
+
 BodyOperationResult apply_body_operation(const TopoDS_Shape& input,
                                          const std::vector<NamedShape>& input_named,
                                          const ToolBuild& tool,
@@ -2840,6 +2911,11 @@ BodyOperationResult apply_body_operation(const TopoDS_Shape& input,
     const auto unify_started = std::chrono::steady_clock::now();
     ShapeUpgrade_UnifySameDomain unifier(result, Standard_True, Standard_True, Standard_False);
     unifier.SetSafeInputMode(Standard_True);
+    // A later material operation must respect deliberately partitioned faces.
+    for (const auto& item : mapped)
+        if (item.ref.output_slot.rfind("PLANE_SPLIT/", 0) == 0 && item.shape.ShapeType() == TopAbs_FACE)
+            for (TopExp_Explorer it(item.shape, TopAbs_EDGE); it.More(); it.Next())
+                unifier.KeepShape(it.Current());
     unifier.Build();
     mapped = map_named_history(mapped, unifier.History(), unifier.Shape());
     if (facts) {
@@ -4219,6 +4295,11 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
     BRepBuilderAPI_Copy copy(upstream, Standard_True, Standard_False);
     const auto input = copy.Shape();
     const auto named = map_named_shapes(upstream_named, copy, input);
+    if (spec.generator == "MERGE_FACES_BODY") {
+        if (input.IsNull() || !spec.selections.empty())
+            throw std::invalid_argument("MERGE_FACES_SCOPE_INVALID");
+        return unify_faces(input, named, spec.feature_id, facts, false);
+    }
     if (input.IsNull() || spec.selections.empty() || spec.selections.size() > 128)
         throw std::invalid_argument("INVALID_MODIFIER_INPUT");
     std::vector<TopoDS_Shape> selected;
@@ -4237,6 +4318,11 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         if (std::none_of(selected.begin(), selected.end(),
                          [&](const auto& shape) { return shape.IsSame(matches.front()); }))
             selected.push_back(matches.front());
+    }
+    if (spec.generator == "MERGE_FACES") {
+        if (selected.size() < 2 || selected.size() != spec.selections.size())
+            throw std::invalid_argument("MERGE_FACES_SCOPE_INVALID");
+        return unify_faces(input, named, spec.feature_id, facts, false, selected);
     }
     const auto finish = [&](auto& algorithm, const std::vector<NamedShape>* copied_sources =
                                                  nullptr) -> BodyOperationResult {
@@ -4366,13 +4452,35 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             return ref_key(source->ref);
         };
         std::sort(selected.begin(), selected.end(), [&](const auto& a, const auto& b) { return semantic_key(a) < semantic_key(b); });
-        const bool variable = spec.second_length != 0;
+        const bool grouped = !spec.secondary_fillet_edges.empty();
+        std::vector<TopoDS_Shape> secondary;
+        const auto is_secondary = [&](const TopoDS_Shape& edge) {
+            return std::any_of(secondary.begin(), secondary.end(),
+                               [&](const auto& item) { return item.IsSame(edge); });
+        };
+        if (grouped) {
+            validate_positive(spec.second_length, "second group fillet radius");
+            if (selected.size() != spec.selections.size() ||
+                spec.secondary_fillet_edges.size() >= selected.size())
+                throw std::invalid_argument("FILLET_GROUP_INVALID");
+            for (const auto& ref : spec.secondary_fillet_edges) {
+                const SemanticTopologyRef key{ref.feature_id, ref.output_slot, ref.source_ids};
+                const auto match = std::find_if(named.begin(), named.end(),
+                    [&](const auto& item) { return same_ref(item.ref, key); });
+                if (match == named.end() || is_secondary(match->shape) ||
+                    std::none_of(selected.begin(), selected.end(),
+                        [&](const auto& item) { return item.IsSame(match->shape); }))
+                    throw std::invalid_argument("FILLET_GROUP_INVALID");
+                secondary.push_back(match->shape);
+            }
+        }
+        const bool variable = !grouped && spec.second_length != 0;
         if (variable) {
             validate_positive(spec.second_length, "fillet midpoint radius");
             if (selected.size() != 1 || BRep_Tool::IsClosed(selected.front()))
                 throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
         }
-        if (!variable)
+        if (!variable && !grouped)
             try {
                 auto corner = planar_bevel_corner_fillets(input, selected, spec.pad_length);
                 if (corner.IsDone())
@@ -4383,6 +4491,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             }
         BRepBuilderAPI_Copy attempt(input, Standard_True, Standard_False);
         BRepFilletAPI_MakeFillet algorithm(attempt.Shape());
+        std::map<int, bool> contour_groups;
         for (const auto& shape : selected) {
             auto edge = TopoDS::Edge(attempt.ModifiedShape(shape));
             if (variable) {
@@ -4393,6 +4502,16 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                 algorithm.Add(law, edge);
                 if (algorithm.NbContours() != 1 || algorithm.NbEdges(1) != 1)
                     throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
+            } else if (grouped) {
+                const bool second = is_secondary(shape);
+                if (!algorithm.Contour(edge))
+                    algorithm.Add(second ? spec.second_length : spec.pad_length, edge);
+                const auto contour = algorithm.Contour(edge);
+                if (!contour)
+                    throw std::invalid_argument("FILLET_GROUP_INVALID");
+                const auto [entry, inserted] = contour_groups.emplace(contour, second);
+                if (!inserted && entry->second != second)
+                    throw std::invalid_argument("FILLET_GROUP_CONTOUR_CONFLICT");
             } else if (!algorithm.Contour(edge))
                 algorithm.Add(spec.pad_length, edge);
         }
@@ -4422,6 +4541,8 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             const auto copied_sources = map_named_shapes(named, attempt, attempt.Shape());
             return finish(composed, &copied_sources);
         }
+        // Single-radius recovery would discard the second group.
+        if (grouped) throw std::invalid_argument("FILLET_GROUP_BUILD_FAILED");
         if (variable) throw std::invalid_argument("FILLET_VARIABLE_BUILD_FAILED");
         for (int i = 1; i <= algorithm.NbFaultyContours(); ++i)
             std::clog << "fillet stage=generic contour_status="
@@ -4940,6 +5061,7 @@ struct OcctKernel::Impl {
         bool validated = false;
         size_t charge = 0;
         bool restored_from_brep = false;
+        std::optional<bool> continuation_roundtrip = std::nullopt;
     };
 
     // Checkpoints own immutable shapes and true history. OCCT operations remain
@@ -5026,7 +5148,19 @@ struct OcctKernel::Impl {
         if (data.empty()) throw std::invalid_argument("B-Rep data must not be empty");
         const auto id = make_geometry_id(data.data(), data.size());
         auto resident = shapes.find(id);
+        // Reading a gp_Dir can normalize the last bit of an existing
+        // chamfer plane. Never propagate that change into descendant B-Rep
+        // and Naming digests. Check only accepted continuation inputs, once
+        // per resident geometry. A rejected checkpoint uses full replay.
+        const auto verify = [&](StoredGeometry& stored) {
+            if (!frozen) return;
+            if (!stored.continuation_roundtrip.has_value())
+                stored.continuation_roundtrip = write_brep(stored.shape) == data;
+            if (!*stored.continuation_roundtrip)
+                throw std::invalid_argument("PART_CONTINUATION_BREP_ROUNDTRIP");
+        };
         if (resident != shapes.end() && (!frozen || resident->second.restored_from_brep)) {
+            verify(resident->second);
             resident->second.used = ++clock;
             return id;
         }
@@ -5046,6 +5180,7 @@ struct OcctKernel::Impl {
             resident = shapes.find(id);
         }
         resident->second.restored_from_brep = true;
+        verify(resident->second);
         return id;
     }
 
@@ -5614,7 +5749,8 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
             const bool pattern_output=spec.generator=="PATTERN_RESULT";
             const bool modifier = spec.generator == "FILLET" || spec.generator == "CHAMFER" ||
                                   spec.generator == "DRAFT" || spec.generator == "SHELL" || spec.generator == "SPLIT_FACE" ||
-                                  spec.generator == "DELETE_FACE" || spec.generator == "REPLACE_FACE";
+                                  spec.generator == "DELETE_FACE" || spec.generator == "REPLACE_FACE" ||
+                                  spec.generator == "MERGE_FACES" || spec.generator == "MERGE_FACES_BODY";
             if(!modifier && !split_owner && !split_output && spec.generator!="SOLID_PATTERN" && spec.generator!="BOOLEAN")++stats.generator_calls;
             if (modifier || split_owner) {
                 tool.feature_id = spec.feature_id;
@@ -5843,7 +5979,10 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                 : split_owner ? split_body_stage(result,live_named,spec,live_named)
                 : split_output ? split_body_stage(tool.shape,tool.named,spec,tool.region_named)
                 : modifier ? apply_local_modifier(result, live_named, spec, &facts)
-                           : apply_body_operation(result, live_named, tool, spec.body_operation, spec.generator == "LOFT", &facts);
+                : result.IsNull() && (spec.generator == "LINEAR_EXTRUDE" || spec.generator == "REVOLVE" || spec.generator.empty()) &&
+                  (spec.body_operation.empty() || spec.body_operation == "ADD" || spec.body_operation == "NEW_BODY")
+                    ? unify_faces(tool.shape, tool.named, spec.feature_id, &facts, true)
+                    : apply_body_operation(result, live_named, tool, spec.body_operation, spec.generator == "LOFT", &facts);
             stats.body_operation_ms += std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-operation_started).count();
             result = operation.shape;
             result_validated=operation.validated;

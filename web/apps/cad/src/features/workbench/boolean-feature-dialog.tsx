@@ -125,7 +125,7 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
     definition.booleanResult=resultMode==='EXPLICIT'?{mode:'EXPLICIT',regions:[...new Map(resolved.flatMap(r=>r.cell?[r.cell.reference]:[]).map(ref=>[ref.cellDigest,ref])).values()]}:undefined;
     const input: Record<string, unknown> | undefined = valid && resultReady ? initial ? { type: "EDIT_FEATURE", targetId: initial.id, expectedFeatureDigest: digest, feature: definition, requestId: intent.current } : { type: "CREATE_BOOLEAN_FEATURE", bodyId: target, operation, tools, keepTools: keep, booleanResult:definition.booleanResult, requestId: intent.current } : undefined;
     const preview = useFeaturePreview(view.document.id, view.document.versionId, input, operation, (artifact,op)=>{if(resultMode==='ALL')onPreview(artifact,op);else onPreview();});
-    const feedback=useFeatureDialogFeedback(error??analysisError??preview.notificationFailure??(!analysisPending&&analysis&&!retained.length?"至少保留一个结果区域":undefined),"布尔运算",undefined,preview.repairRequired,analysisError?()=>setAnalysisRetry(n=>n+1):preview.notificationFailure?preview.retry:undefined);
+    const feedback=useFeatureDialogFeedback(error??analysisError??preview.notificationFailure,"布尔运算",undefined,preview.repairRequired,analysisError?()=>setAnalysisRetry(n=>n+1):preview.notificationFailure?preview.retry:undefined);
     const apply = async () => { if (!input || !preview.ready || committing)
         return; setCommitting(true); try {
         await onApply({ ...input, previewId: (await preview.ensure()).previewId });
@@ -157,6 +157,14 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
        const mode=value as 'ALL'|'EXPLICIT';setResultMode(mode);onPreview();
        setReplacingRegion(undefined);if(mode==='EXPLICIT'){initializeAll.current=!analysis;if(analysis)setRetained(analysis.regions.filter(c=>c.eligible).map(c=>c.reference));setRole('regions')}else{initializeAll.current=false;setRole(undefined);callbacks.current.onInputArtifacts(originalInputs.current);}
    }}/></CommandField>
+   {resultMode==='EXPLICIT'&&analysis&&!failedRegions.length&&<CommandField label="批量选择" width="content">
+    {(["全部保留","反选"] as const).map(mode=><Button size="small" key={mode} onClick={()=>{
+      const selected=new Set(resolved.map(r=>r.cell?.reference.cellDigest));
+      setRetained(analysis.regions.filter(c=>c.eligible&&(mode==="全部保留"||!selected.has(c.reference.cellDigest))).map(c=>c.reference));
+      setReplacingRegion(undefined);setFocusId(undefined);setIsolateId(undefined);setRole("regions");
+    }}>{mode}</Button>)}
+    {!analysisPending&&!retained.length&&<small role="status">至少保留一个结果区域</small>}
+   </CommandField>}
    {resultMode==='EXPLICIT'&&<FeaturePickField label="结果区域" mode="multiple" active={role==='regions'} onActivate={()=>{setReplacing(undefined);setReplacingRegion(undefined);setRole('regions')}} onClear={retained.length?()=>setRetained([]):undefined}
       items={[
         ...failedRegions.map(index=>({key:`missing:${index}`,value:`失效区域 ${index+1}`,error:true,detail:resolved[index].status==='AMBIGUOUS'?'无法唯一对应':analysis?.regions.some(c=>matchBooleanRegion(retained[index],[{...c,eligible:true}]).status==='RESOLVED')?'不属于当前运算结果':'原区域已不存在',active:replacingRegion===index,onActivate:()=>{setReplacing(undefined);setReplacingRegion(index);setRole('regions')},onClear:()=>setRetained(previous=>previous.filter((_,i)=>i!==index))})),

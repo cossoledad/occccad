@@ -144,7 +144,7 @@ func TestHoleLifecycleThroughRouter(t *testing.T) {
 	suppressed := true
 	apply(workspace.CommandRequest{Type: "SET_FEATURE_SUPPRESSION", TargetID: sourceBase.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, view.StructureTree, sourceBase.ID), Suppressed: &suppressed})
 	if saved(location).Sketch.Support.Status != "FAILED_SUPPORT" || saved(hole.ID).EvaluationStatus != "BLOCKED" || saved(chamfer.ID).EvaluationStatus != "BLOCKED" {
-		t.Fatal("support failure not isolated")
+		t.Fatal("support failure not isolated", saved(location).Sketch.Support.Status, saved(hole.ID).EvaluationStatus, saved(hole.ID).Diagnostic, saved(chamfer.ID).EvaluationStatus, saved(chamfer.ID).Diagnostic)
 	}
 	apply(workspace.CommandRequest{Type: "REASSIGN_SKETCH_SUPPORT", SketchID: location, VersionID: view.Document.VersionID, DatumPlaneID: top.ID})
 	if saved(hole.ID).EvaluationStatus != "" || saved(chamfer.ID).EvaluationStatus != "" {

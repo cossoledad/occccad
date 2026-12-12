@@ -7,7 +7,7 @@ import type { DocumentStructureNode, DocumentView, Feature, Selection, Selection
 import type { SpecificationTreeNode } from "./specification-tree";
 
 export function isSolidFeature(feature: Feature): boolean {
-  return ["CYLINDRICAL_WRAP","SECTION_SOLID","MOVE_PLANAR_FACE","RESIZE_BORE","THICKEN","CLOSE_SURFACE","SWEEP", "HOLE", "SOLID_PATTERN", "PAD", "LINEAR_EXTRUDE", "REVOLVE", "IMPORT_BODY", "BOOLEAN", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY", "PATTERN_RESULT", "SPLIT_RESULT", "LOFT"].includes(feature.type.toUpperCase());
+  return ["CYLINDRICAL_WRAP","SECTION_SOLID","MOVE_PLANAR_FACE","RESIZE_BORE","THICKEN","CLOSE_SURFACE","SWEEP", "HOLE", "SOLID_PATTERN", "PAD", "LINEAR_EXTRUDE", "REVOLVE", "IMPORT_BODY", "BOOLEAN", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE","MERGE_FACES", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY", "PATTERN_RESULT", "SPLIT_RESULT", "LOFT"].includes(feature.type.toUpperCase());
 }
 
 export function findStructureEntity(node: DocumentStructureNode | undefined, entityID: string): DocumentStructureNode | undefined {
@@ -53,9 +53,11 @@ function mapStructureNode(node: DocumentStructureNode, view: DocumentView, editi
   const currentSelection=structureSelection(node,view);
   const contribution=currentSelection?.geometryKey?view.artifacts?.[currentSelection.geometryKey]?.visualization?.featureContributions?.[node.entityId??""]:undefined;
   const contributionStatus=contribution==="NO_CURRENT_CONTRIBUTION"?"无当前几何贡献":contribution==="MAPPING_MISSING"?"拓扑关联缺失":undefined;
+  const failedChild = node.kind === "BODY" ? node.children?.find(child=>child.evaluationStatus==="FAILED")
+    ?? node.children?.find(child=>child.evaluationStatus==="BLOCKED") : undefined;
   const outputStatus = node.consumed ? "已用于布尔" : featureStatus??contributionStatus;
   return { key: node.id, title: displayName,
-    icon: treeNodeIcon(node,outputStatus,iconFeature), kind: node.kind,
+    icon: treeNodeIcon(failedChild ? {...node, evaluationStatus:failedChild.evaluationStatus} : node,outputStatus,iconFeature), kind: node.kind,
     axis:node.axis, parameterAlias:node.parameterAlias, entityId: node.entityId, documentId: node.documentId, documentType: node.documentType, instancePath: node.instancePath,
     ownerDocumentId: node.ownerDocumentId, bodyId: node.bodyId, presentationRole: node.presentationRole,
     definitionVisible: node.localVisible, localVisible: node.localVisible, visibilityMode: node.visibilityMode,

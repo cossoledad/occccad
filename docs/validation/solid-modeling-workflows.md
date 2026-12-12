@@ -60,7 +60,6 @@
 | 中空渐扩流道。两站相距 30 mm，外半径 5、10 mm，内半径 3、6 mm。比较逐站绑定内外轮廓的一步工序，与外侧使用姿态导向、内侧沿同一脊线切除的两步工序 | 净体积等于两截锥体积差；把末端内半径改为 5 mm，撤销、重做、重开分别恢复相应体积和同一 Body | Router `TestGuidedHollowDuctThroughRouter`；单工序带内孔版本 `TestHollowLoftLoopBindingThroughRouter`，内核 `HollowReducerPreservesPassageAndColdNaming` |
 | 导入铸件。30×20×10 mm 毛坯带圆柱凸台，删凸台修复安装面，再把安装面换到倾斜基准 | 修补后 6000 mm³，换面后 4980 mm³；对比恒半径与中点变半径边，检查独立脱模方向及无效方向诊断 | 原生 BREP `ImportedCastingHealReplaceDraftAndVariableRounds`，实际命令改参 `TestFinishMountingSeatThroughRouter` |
 | 螺旋槽轴。在参考圆创建螺旋线，沿线扫掠切槽，再在半径 10 mm 圆柱上包覆 6×4 mm 标记并径向刻深 1 mm | 螺旋切槽沿轴去料；包覆去料量 22.8 mm³，裁切边保留草图来源 | 原生 `CylindricalWrapAndHelicalShaft`、Router 包覆深度改参 `TestCylindricalEngravingThroughRouter`；浏览器 `helical shaft path and variable section solid use exact workbench previews` 检查螺旋线、截面选择、预览与提交 |
-| 可复用隔套和垫块。把草图与拉伸放到另一基准面坐标，独立修改尺寸 | 半径 4/2 mm、长 6 mm 隔套随新草图半径改参，撤销一次放置同时移除草图和拉伸。跨零件导出、导入 8×5 mm 轮廓并拉伸 6 mm，得到 240 mm³ | Router `TestPortableProfileTemplateThroughRouter`；浏览器 `profile template exports a pad and places an editable copy in another Part` |
 
 ## 抑制、分割与冷重建
 

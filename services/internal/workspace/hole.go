@@ -23,17 +23,21 @@ func validateHole(f Feature, earlier map[string]Feature) error {
 	if f.HoleStandard != "" && metricClearanceDiameters[f.HoleStandard] == 0 {
 		return fmt.Errorf("%w: HOLE_STANDARD_UNKNOWN", ErrValidation)
 	}
-	if err := validateHolePositionSet(f); err != nil {
+	if group := f.HoleGroup; group != nil {
+		if len(holePositions(f)) != 0 || (group.Kind != "POINT" && group.Kind != "CIRCLE") || earlier[group.SketchID].Sketch == nil {
+			return fmt.Errorf("%w: HOLE_GROUP_INVALID", ErrValidation)
+		}
+	} else if err := validateHolePositionSet(f); err != nil {
 		return err
 	}
 	if err := validateHoleEngineering(f); err != nil {
 		return err
 	}
+	if f.Sketch != nil || f.ProfileMemberSlot != nil || f.KeepTools || f.Operation != "REMOVE" || f.Profile != "" || f.ProfileSelection != nil || f.NeutralPlane != nil || f.NeutralPlaneID != "" || f.AxisEntityID != "" || len(f.Tools) > 0 || len(f.Selections) > 0 || len(f.Sections) > 0 || f.Pattern != nil || (f.Extent != "BLIND" && f.Extent != "THROUGH_ALL" && f.Extent != "TO_PLANE") {
+		return fmt.Errorf("%w: HOLE_DEFINITION_INVALID", ErrValidation)
+	}
 	for _, position := range holePositions(f) {
 		p := &position
-		if f.Sketch != nil || f.ProfileMemberSlot != nil || f.KeepTools || f.Operation != "REMOVE" || f.Profile != "" || f.ProfileSelection != nil || f.NeutralPlane != nil || f.NeutralPlaneID != "" || f.AxisEntityID != "" || len(f.Tools) > 0 || len(f.Selections) > 0 || len(f.Sections) > 0 || f.Pattern != nil || (f.Extent != "BLIND" && f.Extent != "THROUGH_ALL" && f.Extent != "TO_PLANE") {
-			return fmt.Errorf("%w: HOLE_DEFINITION_INVALID", ErrValidation)
-		}
 		if p.Geometry != nil {
 			if !validSolidPoint(*p) || f.HoleDirection == nil {
 				return fmt.Errorf("%w: HOLE_POINT_AND_DIRECTION_REQUIRED", ErrValidation)
@@ -78,6 +82,10 @@ func validHoleReference(p PatternPointReference) bool {
 // Structural identity remains valid after point deletion. Resolution is separate
 // so a legal sketch edit can leave an inspectable, explicitly repairable Hole.
 func (s *Service) holePointState(ctx context.Context, requestID string, model PartModel, f Feature) FeatureInputResolution {
+	f, err := resolveHoleGroup(model, f)
+	if err != nil {
+		return FeatureInputResolution{Status: modelcore.SelectionMissing, DiagnosticCode: "HOLE_GROUP_UNRESOLVED", Diagnostic: err.Error()}
+	}
 	if len(holePositions(f)) == 0 {
 		return singleHolePointState(model, f)
 	}

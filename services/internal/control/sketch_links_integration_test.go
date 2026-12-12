@@ -168,6 +168,12 @@ func TestPlanarCellInspectionThroughRouter(t *testing.T) {
 				body := v.Part.Features[len(v.Part.Features)-1].BodyID
 				for _, b := range v.Part.Bodies {
 					if b.ID == body {
+						if tc.name == "oblique" && len(ids) == 2 {
+							topology := v.Artifacts[b.GeometryKey].Topology
+							if p6TopologyCount(t, topology, "faces") != 6 || p6TopologyCount(t, topology, "edges") != 12 {
+								t.Fatal("partition seam survived in first extrusion", topology)
+							}
+						}
 						return measuredArtifactVolume(t, v.Artifacts[b.GeometryKey])
 					}
 				}
@@ -299,4 +305,174 @@ func TestSmartReferenceDimensionsThroughRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(5)
+}
+
+func TestSolidDynamicGroupsAndAngularLimits(t *testing.T) {
+	service, _, _, _, _ := featureAssociationRuntimeService(t)
+	for _, scenario := range []string{"holes", "revolution", "thin", "sweep", "groups"} {
+		t.Run(scenario, func(t *testing.T) {
+			view, err := service.CreateDocument(t.Context(), workspace.CreateDocumentRequest{ActorID: p6Actor, Type: "PART", Name: "Solid limits " + scenario})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seq := 0
+			prepare := func(r workspace.CommandRequest) workspace.CommandRequest {
+				seq++
+				r.ActorID = p6Actor
+				r.VersionID = view.Document.VersionID
+				r.RequestID = fmt.Sprintf("%s-solid-%d", view.Document.ID, seq)
+				return r
+			}
+			apply := func(r workspace.CommandRequest) {
+				t.Helper()
+				view, err = service.ApplyCommand(t.Context(), view.Document.ID, prepare(r))
+				if err != nil {
+					t.Fatal(r.Type, err)
+				}
+			}
+			volume := func(want float64) {
+				t.Helper()
+				if got := measuredArtifactVolume(t, activeBodyArtifact(t, view)); math.Abs(got-want) > 1e-5 {
+					t.Fatal("volume", got, want)
+				}
+			}
+			apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+			id := view.Part.Features[0].ID
+			edit := func(ops ...workspace.SketchOperation) workspace.CommandRequest {
+				return workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: id, Operations: ops}
+			}
+			p := func(x, y float64) *workspace.SketchPoint2 { return &workspace.SketchPoint2{X: x, Y: y} }
+			add := func(e workspace.SketchEntity) workspace.SketchOperation {
+				return workspace.SketchOperation{Type: "ADD_ENTITY", Entity: &e}
+			}
+			if scenario == "groups" {
+				apply(edit(workspace.SketchOperation{Type: "ADD_RECTANGLE", First: p(-10, -10), Second: p(10, 10)}))
+				apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: id, Generator: "LINEAR_EXTRUDE", Length: 20, Operation: "ADD"})
+				pick := func(x float64) workspace.FeatureSelection {
+					sel := findP7TopologyPick(t, service, view, "EDGE", func(q workspace.TopologyElementProperties, s modelcore.PersistentSelection) bool {
+						return strings.HasPrefix(s.Anchor.OutputSlot, "VERTICAL_FROM_PROFILE_ENDPOINTS/") && topologyCentersNear(queriedTopologyCenter(t, q), [3]float64{x, x, 10})
+					})
+					return workspace.FeatureSelection{Selection: sel.Selection, SourceVersionID: sel.SourceVersionID, SecondaryFillet: x < 0}
+				}
+				f := workspace.Feature{Type: "FILLET", BodyID: view.Part.ActiveBodyID, Length: 1, FilletMode: "TWO_RADII", FilletRadius2: 3, Selections: []workspace.FeatureSelection{pick(-10), pick(10)}}
+				req := prepare(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &f})
+				check := func(r float64) float64 { return 8000 - 20*(1+r*r)*(1-math.Pi/4) }
+				preview, err := service.PreviewCommand(workspace.WithColdEvaluation(t.Context()), view.Document.ID, req)
+				if err != nil || preview.Artifact == nil || math.Abs(measuredArtifactVolume(t, preview.Artifact)-check(3)) > 1e-5 {
+					t.Fatal("grouped fillet cold preview", err)
+				}
+				req.PreviewID = preview.PreviewID
+				view, err = service.ApplyCommand(t.Context(), view.Document.ID, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				volume(check(3))
+				f = view.Part.Features[2]
+				f.FilletRadius2 = 2
+				f.Selections = []workspace.FeatureSelection{f.Selections[1], f.Selections[0]}
+				apply(workspace.CommandRequest{Type: "EDIT_FEATURE", TargetID: f.ID, Feature: &f, ExpectedFeatureDigest: findP6FeatureDigest(t, view.StructureTree, f.ID)})
+				volume(check(2))
+				apply(workspace.CommandRequest{Type: "UNDO"})
+				volume(check(3))
+				return
+			}
+			if scenario == "sweep" {
+				apply(edit(add(workspace.SketchEntity{Kind: "LINE", ID: "seed", Role: "PROFILE", Start: p(0, 0), End: p(10, 0)})))
+				path := id
+				apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "YZ"})
+				id = view.Part.Features[1].ID
+				apply(edit(add(workspace.SketchEntity{Kind: "CIRCLE", ID: "circle", Role: "PROFILE", Center: p(0, 0), Radius: 1})))
+				apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &workspace.Feature{Type: "SWEEP", Profile: id, BodyID: view.Part.ActiveBodyID, Operation: "ADD", Sweep: &workspace.SweepDefinition{Path: workspace.CurveChainReference{SketchID: path, EntityIDs: []string{"seed"}, Follow: "CONTINUOUS"}, FrameMode: "CORRECTED_FRENET", CornerMode: "MITER"}}})
+				volume(10 * math.Pi)
+				id = path
+				extension := func(name string, y float64) workspace.CommandRequest {
+					return edit(add(workspace.SketchEntity{Kind: "LINE", ID: name, Role: "PROFILE", Start: p(10, 0), End: p(10, y)}),
+						workspace.SketchOperation{Type: "ADD_CONSTRAINT", Constraint: &workspace.SketchConstraint{ID: "join-" + name, Kind: "COINCIDENT", References: []workspace.SketchGeometryRef{{Target: "ENTITY", EntityID: "seed", SubElement: "END"}, {Target: "ENTITY", EntityID: name, SubElement: "START"}}}})
+				}
+				apply(extension("elbow", 10))
+				volume(20 * math.Pi)
+				if m := view.SketchAnalyses[path].Memberships; len(m) != 1 || !slices.Equal(m[0].IDs, []string{"seed", "elbow"}) {
+					t.Fatal("ordered dynamic members", m)
+				}
+				apply(extension("branch", -5))
+				if f := view.Part.Features[2]; f.EvaluationStatus != "FAILED" || !strings.Contains(f.Diagnostic, "CURVE_CHAIN_BRANCH") {
+					t.Fatal(f.EvaluationStatus, f.Diagnostic)
+				}
+				apply(workspace.CommandRequest{Type: "UNDO"})
+				volume(20 * math.Pi)
+				apply(edit(workspace.SketchOperation{Type: "DELETE_ENTITIES", EntityIDs: []string{"elbow"}}))
+				volume(10 * math.Pi)
+				return
+			}
+			if scenario != "holes" {
+				axis := add(workspace.SketchEntity{Kind: "LINE", ID: "axis", Role: "CONSTRUCTION", Start: p(0, 0), End: p(10, 0)})
+				req := workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "REVOLVE", SketchID: id, Operation: "ADD", Angle: 60, Angle2: 30, AxisEntityID: "axis", Extent: "TWO_SIDED"}
+				if scenario == "thin" {
+					apply(edit(axis, add(workspace.SketchEntity{Kind: "LINE", ID: "wall", Role: "PROFILE", Start: p(1, 5), End: p(5, 5)})))
+					req.ThinWall = &workspace.ThinWallDefinition{Input: "CHAINS", EntityIDs: []string{"wall"}, Follow: "CONTINUOUS", Mode: "SYMMETRIC", Side: "LEFT", Join: "MITER", Thickness: 2}
+					req.Extent = "SYMMETRIC"
+					req.Angle = 90
+					req.Angle2 = 0
+				} else {
+					apply(edit(axis, workspace.SketchOperation{Type: "ADD_RECTANGLE", First: p(1, 4), Second: p(5, 6)}))
+				}
+				apply(req)
+				volume(20 * math.Pi)
+				if scenario == "revolution" {
+					f := view.Part.Features[1]
+					update := func() workspace.CommandRequest {
+						return workspace.CommandRequest{Type: "EDIT_FEATURE", Feature: &f, TargetID: f.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, view.StructureTree, f.ID)}
+					}
+					f.Angle2 = 320
+					if _, err := service.PreviewCommand(t.Context(), view.Document.ID, prepare(update())); err == nil {
+						t.Fatal("angle sum > 360 accepted")
+					}
+					f.Angle2 = 120
+					apply(update())
+					volume(40 * math.Pi)
+					f.Extent = "SYMMETRIC"
+					f.Angle2 = 0
+					apply(update())
+					volume(40 * math.Pi / 3)
+					for _, param := range view.Part.Parameters {
+						if param.OwnerFeatureID == f.ID && param.PropertySlot == "angle2" {
+							t.Fatal("inactive angle retained")
+						}
+					}
+				}
+				return
+			}
+			apply(edit(workspace.SketchOperation{Type: "ADD_RECTANGLE", First: p(0, 0), Second: p(20, 10)}))
+			apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: id, Generator: "LINEAR_EXTRUDE", Length: 4, Operation: "ADD"})
+			apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+			id = view.Part.Features[2].ID
+			point := func(name string, x float64) workspace.SketchOperation {
+				return add(workspace.SketchEntity{Kind: "POINT", ID: name, Role: "PROFILE", Point: p(x, 5)})
+			}
+			apply(edit(point("first", 5)))
+			apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &workspace.Feature{Type: "HOLE", BodyID: view.Part.ActiveBodyID, Operation: "REMOVE", Extent: "THROUGH_ALL", Diameter: 2, HoleGroup: &workspace.HoleGroup{SketchID: id, Kind: "POINT"}}})
+			volume(800 - 4*math.Pi)
+			change := func(r workspace.CommandRequest, added, removed []string, broken bool) {
+				t.Helper()
+				r.AnalyzeSketchPreview = true
+				preview, err := service.PreviewCommand(t.Context(), view.Document.ID, prepare(r))
+				if err != nil || len(preview.MemberChanges) != 1 || !slices.Equal(preview.MemberChanges[0].Added, added) || !slices.Equal(preview.MemberChanges[0].Removed, removed) || (len(preview.RepairRequired) > 0) != broken {
+					t.Fatal(err, preview.MemberChanges, preview.RepairRequired)
+				}
+				if !broken {
+					apply(r)
+				}
+			}
+			change(edit(point("second", 15)), []string{"second"}, nil, false)
+			volume(800 - 8*math.Pi)
+			remove := func(name string) workspace.CommandRequest {
+				return edit(workspace.SketchOperation{Type: "DELETE_ENTITIES", EntityIDs: []string{name}})
+			}
+			change(remove("first"), nil, []string{"first"}, false)
+			volume(800 - 4*math.Pi)
+			change(remove("second"), nil, []string{"second"}, true)
+			apply(workspace.CommandRequest{Type: "UNDO"})
+			volume(800 - 8*math.Pi)
+		})
+	}
 }

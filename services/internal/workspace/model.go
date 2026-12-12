@@ -510,6 +510,7 @@ type FeatureStageRef struct {
 }
 
 type FeatureSelection struct {
+	SecondaryFillet bool                          `json:"secondaryFillet,omitempty"`
 	Selection       modelcore.PersistentSelection `json:"selection"`
 	SourceVersionID string                        `json:"sourceVersionId"`
 	SourceFeatureID string                        `json:"sourceFeatureId,omitempty"`
@@ -539,10 +540,13 @@ type Feature struct {
 	LoftStart          *LoftBoundaryDefinition `json:"loftStart,omitempty"`
 	LoftEnd            *LoftBoundaryDefinition `json:"loftEnd,omitempty"`
 	Sweep              *SweepDefinition        `json:"sweep,omitempty"`
+	FilletRadius2      float64                 `json:"filletRadius2,omitempty"`
+	MergeScope         string                  `json:"mergeScope,omitempty"`
 	FilletMode         string                  `json:"filletMode,omitempty"`
 	ChamferMode        string                  `json:"chamferMode,omitempty"`
 	HoleStandard       string                  `json:"holeStandard,omitempty"`
 	HoleDirection      *GeometricInput         `json:"holeDirection,omitempty"`
+	HoleGroup          *HoleGroup              `json:"holeGroup,omitempty"`
 	HolePoints         []PatternPointReference `json:"holePoints,omitempty"`
 	DrillTipAngle      float64                 `json:"drillTipAngle,omitempty"`
 	DepthConvention    string                  `json:"depthConvention,omitempty"`
@@ -592,6 +596,7 @@ type Feature struct {
 	Sketch             *SketchFeature          `json:"sketch,omitempty"`
 	Profile            string                  `json:"profile,omitempty"`
 	Length             float64                 `json:"length,omitempty"`
+	Angle2             float64                 `json:"angle2,omitempty"`
 	Angle              float64                 `json:"angle,omitempty"`
 	Operation          string                  `json:"operation,omitempty"`
 	AxisReference      *GeometricInput         `json:"axisReference,omitempty"`
@@ -1275,8 +1280,6 @@ type DeleteNodeTarget struct {
 type CommandRequest struct {
 	SketchPlacement            *SketchPlacement             `json:"sketchPlacement,omitempty"`
 	AnalyzeSketchPreview       bool                         `json:"analyzeSketchPreview,omitempty"`
-	FeatureTemplate            *ProfileFeatureTemplate      `json:"featureTemplate,omitempty"`
-	TemplateOrigin             SketchPoint2                 `json:"templateOrigin,omitzero"`
 	SketchOwnerKind            string                       `json:"sketchOwnerKind,omitempty"`
 	GeometricalSetID           string                       `json:"geometricalSetId,omitempty"`
 	ReferenceConstruction      *ReferenceConstruction       `json:"referenceConstruction,omitempty"`
@@ -1345,6 +1348,7 @@ type CommandRequest struct {
 	SketchID                   string                `json:"sketchId,omitempty"`
 	Operations                 []SketchOperation     `json:"operations,omitempty"`
 	Length                     float64               `json:"length,omitempty"`
+	Angle2                     float64               `json:"angle2,omitempty"`
 	Angle                      float64               `json:"angle,omitempty"`
 	Generator                  string                `json:"generator,omitempty"`
 	Operation                  string                `json:"operation,omitempty"`
@@ -1432,6 +1436,8 @@ type FeaturePreviewIssue struct {
 }
 
 type CommandPreview struct {
+	ResolvedMembers      []string                             `json:"resolvedMembers,omitempty"`
+	MemberChanges        []SolidMemberChange                  `json:"memberChanges,omitempty"`
 	SuppressionIssues    []SuppressionIssue                   `json:"suppressionIssues,omitempty"`
 	ReplacementView      *DocumentView                        `json:"replacementView,omitempty"`
 	RepairRequired       []FeaturePreviewIssue                `json:"repairRequired,omitempty"`

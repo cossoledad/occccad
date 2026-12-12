@@ -15,7 +15,7 @@ import (
 // Plane/all-through termination is geometric, not driven by the stored finite length.
 func featureHasDrivingLength(feature Feature) bool {
 	if isLocalModifier(feature.Type) {
-		return feature.Type != "DRAFT" && feature.Type != "REPLACE_FACE" && feature.Type != "DELETE_FACE" && feature.Type != "SPLIT_FACE" && feature.Type != "SPLIT_BODY"
+		return feature.Type != "DRAFT" && feature.Type != "REPLACE_FACE" && feature.Type != "MERGE_FACES" && feature.Type != "DELETE_FACE" && feature.Type != "SPLIT_FACE" && feature.Type != "SPLIT_BODY"
 	}
 	return (feature.Type == "PAD" || feature.Type == "LINEAR_EXTRUDE") && !associatedExtrudeExtent(feature.Extent) && feature.Extent != "THROUGH_ALL"
 }
@@ -104,7 +104,12 @@ func ensureFeatureParameters(model *PartModel) {
 		if strings.ToUpper(feature.Type) == "REVOLVE" || feature.Type == "DRAFT" || feature.ChamferMode == "DISTANCE_ANGLE" {
 			add(feature.ID, "angle", "Angle", "deg", feature.Angle, modelcore.AngleDimension, false)
 		}
-		if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
+		if feature.FilletMode == "TWO_RADII" {
+			add(feature.ID, "filletRadius2", "Second radius", "mm", feature.FilletRadius2, modelcore.LengthDimension, false)
+		}
+		if feature.Type == "REVOLVE" && feature.Extent == "TWO_SIDED" {
+			add(feature.ID, "angle2", "Second angle", "deg", feature.Angle2, modelcore.AngleDimension, false)
+		} else if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
 			add(feature.ID, "length2", "Second length", "mm", feature.Length2, modelcore.LengthDimension, false)
 		}
 		if feature.Sketch != nil {
@@ -528,13 +533,24 @@ func validateAndResolvePartParameters(model *PartModel) error {
 				return fmt.Errorf("%w: extrude length must evaluate to a positive finite value", ErrValidation)
 			}
 		}
+		if feature.FilletMode == "TWO_RADII" {
+			feature.FilletRadius2, err = quantityInDisplayUnit(values["parameter:"+feature.ID+":filletRadius2"], "mm")
+			if err != nil || !positiveFinite(feature.FilletRadius2) {
+				return fmt.Errorf("%w: FILLET_GROUP_INVALID", ErrValidation)
+			}
+		}
 		if feature.Type == "REVOLVE" || feature.Type == "DRAFT" || feature.ChamferMode == "DISTANCE_ANGLE" {
 			feature.Angle, err = quantityInDisplayUnit(values["parameter:"+feature.ID+":angle"], "deg")
 			if err != nil || !positiveFinite(feature.Angle) || feature.Angle > 360 || feature.ChamferMode == "DISTANCE_ANGLE" && feature.Angle >= 90 {
 				return fmt.Errorf("%w: invalid revolve angle", ErrValidation)
 			}
 		}
-		if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
+		if feature.Type == "REVOLVE" && feature.Extent == "TWO_SIDED" {
+			feature.Angle2, err = quantityInDisplayUnit(values["parameter:"+feature.ID+":angle2"], "deg")
+			if err != nil || !positiveFinite(feature.Angle2) || feature.Angle+feature.Angle2 > 360+1e-10 {
+				return fmt.Errorf("%w: REVOLVE_SECOND_ANGLE_INVALID", ErrValidation)
+			}
+		} else if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
 			feature.Length2 = values["parameter:"+feature.ID+":length2"].SIValue * 1000
 			if !positiveFinite(feature.Length2) {
 				return fmt.Errorf("%w: invalid second length", ErrValidation)
@@ -1006,6 +1022,9 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 		if feature.Type == "HOLE" {
 			if feature.HoleDirection != nil {
 				edges = append(edges, modelcore.DependencyEdge{Source: solidReferenceDependency(*feature.HoleDirection), Target: key, Kind: modelcore.ReadGeometry})
+			}
+			if feature.HoleGroup != nil {
+				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + feature.HoleGroup.SketchID), Target: key, Kind: modelcore.ReadGeometry})
 			}
 			for _, p := range holePositions(feature) {
 				if p.Geometry != nil {

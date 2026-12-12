@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import {createServer} from "vite";
 const server=await createServer({server:{middlewareMode:true},appType:"custom",logLevel:"silent"});
 try {
- const {patternEntityStatus,pickedPatternCenter,sketchPatternDefaultReferences,patternAxisPick,patternReferencePick,patternReferenceName}=await server.ssrLoadModule("/src/features/workbench/pattern-selection.ts");
+ const {parseSkippedSlots,patternEntityStatus,pickedPatternCenter,sketchPatternDefaultReferences,patternAxisPick,patternReferencePick,patternReferenceName}=await server.ssrLoadModule("/src/features/workbench/pattern-selection.ts");
+ assert.deepEqual(parseSkippedSlots("4 - 7， 1, 5",true),[1,4,5,6,7]);
+ assert.deepEqual(parseSkippedSlots("0,254-255",false),[0,254,255]);
+ for(const text of ["0","3-1","4-999999999999","-1","2,,3"])assert.throws(()=>parseSkippedSlots(text,true));
  const {selectedSketch,sketchPick}=await server.ssrLoadModule("/src/features/workbench/feature-picking.ts");
  const {referencePropertyRows}=await server.ssrLoadModule("/src/features/workbench/reference-properties.ts");
  const {featureSelectionHit}=await server.ssrLoadModule("/src/cad/interaction/feature-selection.ts");

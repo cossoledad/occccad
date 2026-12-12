@@ -819,6 +819,9 @@ message ProfilePadSpec {
     Vec3 draft_pull_direction = 55;
     uint32 pattern_path_count = 54; // includes skipped stations and the seed
     bool rib = 52;
+    // Subset of selections. When present, second_length is the radius of these
+    // edges, not the midpoint radius of a single variable-radius fillet.
+    repeated SemanticTopologyRef secondary_fillet_edges = 56;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
 
 

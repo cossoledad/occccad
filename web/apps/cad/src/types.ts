@@ -102,10 +102,12 @@ export type AssemblyComponentDof = {
   freedoms: AssemblyBodyFreedom[];
 };
 export type CommandPreview = {
+  resolvedMembers?:string[];
   replacementView?:DocumentView;
   propertyAppearances?:PropertyAppearanceProjection[];
   expiresAt?: string;
  suppressionIssues?:{featureId:string;name:string;status:string;diagnostic:string;inputs?:{featureId:string;name:string;role:string;outputSlot?:string}[]}[];
+ memberChanges?:{featureId:string;name:string;role:string;added?:string[];removed?:string[]}[];
  repairRequired?:{featureId:string;name:string;diagnostic:string}[];referenceGeometry?:ReferenceGeometry;parameterCandidates?:ParameterDefinition[];
   sketchCandidates?: Array<{visualization?:VisualizationManifest;profile?:SketchProfileAnalysis;featureId:string;entities:SketchEntity[];solve:SketchFeature["solve"]}>;
   evaluationOutcome?: "DEFINITION_ONLY";
@@ -171,7 +173,8 @@ export type DocumentProperties = {
 
 export type PatternDefinition = { directionReference?:SketchGeometryRef; reversed?:boolean; centerReference?:{sketchId?:string;axisEntityId?:string;reference:SketchGeometryRef}; axisEntityId?:string; id:string; kind:"LINEAR"|"CIRCULAR"|"MIRROR"|"GRID"|"PATH"|"REFERENCE"|"FOLLOW"; secondCount?:number;secondSpacing?:number; mirrorPlaneId?:string; mirrorPlane?:NonNullable<Feature["selections"]>[number]; distribution:"FIXED_STEP"|"TOTAL_SPAN"|"FULL_CIRCLE"; count:number; spacing?:number; angle?:number; phase?:number; origin:Vec3; direction:Vec3; skippedSlots?:number[]; suppressed?:boolean };
 export type SketchPattern = PatternDefinition & {name?:string;entityIds:string[]};
-export type ThinWallDefinition={rib?:boolean;input:"REGIONS"|"CHAINS";mode:"ONE_SIDED"|"TWO_SIDED"|"SYMMETRIC";side:"LEFT"|"RIGHT";join:"MITER"|"ROUND";thickness:number;thickness2?:number;entityIds?:string[];reversed?:boolean;directions?:Array<{entityId:string;reversed?:boolean}>};
+export type ChainFollow="CONTINUOUS"|"TANGENT";
+export type ThinWallDefinition={follow?:ChainFollow;rib?:boolean;input:"REGIONS"|"CHAINS";mode:"ONE_SIDED"|"TWO_SIDED"|"SYMMETRIC";side:"LEFT"|"RIGHT";join:"MITER"|"ROUND";thickness:number;thickness2?:number;entityIds?:string[];reversed?:boolean;directions?:Array<{entityId:string;reversed?:boolean}>};
 export type LoftBoundaryDefinition={condition:"NORMAL"|"DIRECTION"|"G1"|"G2";magnitude:number;direction?:GeometricInput;directionEntityId?:string;reversed?:boolean;supports?:NonNullable<Feature["selections"]>};
 export type GeometryResultReference={featureId:string;resultId:string};
 export type GeometricInput={kind:"RESULT"|"TOPOLOGY"|"SKETCH"|"PLANE"|"DATUM"|"POINT";datum?:DatumReference;point?:{sketchId?:string;axisEntityId?:string;reference:SketchGeometryRef};featureId?:string;resultId?:string;entityIds?:string[];selection?:NonNullable<Feature["selections"]>[number];planeId?:string;reversed?:boolean};
@@ -186,12 +189,13 @@ export type Feature = {
  importedAppearance?:SurfaceAppearance;appearance?:SurfaceAppearance;
  geometricalSetId?:string;geometry?:GeometricFeatureDefinition;result?:{id:string;domain:"POINT_SET"|"WIRE_SET"|"SHEET_SET"|"SOLID_SET"|"MIXED_SET";geometryKey:string};
  loftStart?:LoftBoundaryDefinition;loftEnd?:LoftBoundaryDefinition;
- sweep?:{path:{geometry?:GeometricInput;sketchId:string;entityIds:string[];direction?:{entityId:string;reversed:boolean};reversed?:boolean};frameMode:"CORRECTED_FRENET"|"FRENET";cornerMode:"MITER"|"G1_ONLY"};
- filletMode?:"VARIABLE_MIDPOINT";
+ sweep?:{path:{follow?:ChainFollow;geometry?:GeometricInput;sketchId:string;entityIds:string[];direction?:{entityId:string;reversed:boolean};reversed?:boolean};frameMode:"CORRECTED_FRENET"|"FRENET";cornerMode:"MITER"|"G1_ONLY"};
+ mergeScope?:"SELECTED"|"BODY";
+ filletMode?:"VARIABLE_MIDPOINT"|"TWO_RADII";filletRadius2?:number;
  chamferMode?:"TWO_DISTANCES"|"DISTANCE_ANGLE";
  thinWall?:ThinWallDefinition;
  order?:number;
- holeDirection?:GeometricInput; holePoints?:SolidPointReference[];drillTipAngle?:number;depthConvention?:"CYLINDER"|"TIP";thread?:{mode:"ANNOTATION";designation:string;hand:"RIGHT"|"LEFT";majorDiameter:number;pitch:number;depth:number};
+ holeGroup?:{sketchId:string;kind:"POINT"|"CIRCLE"};holeDirection?:GeometricInput; holePoints?:SolidPointReference[];drillTipAngle?:number;depthConvention?:"CYLINDER"|"TIP";thread?:{mode:"ANNOTATION";designation:string;hand:"RIGHT"|"LEFT";majorDiameter:number;pitch:number;depth:number};
  holePoint?:SolidPointReference;diameter?:number;depth?:number;holeStandard?:string; holeKind?:"SIMPLE"|"COUNTERBORE"|"COUNTERSINK";recessDiameter?:number;recessDepth?:number;countersinkAngle?:number;
  terminationPlaneId?:string;terminationPlane?:NonNullable<Feature["selections"]>[number];
  terminationSurface?:NonNullable<Feature["selections"]>[number];startOffset?:number;endOffset?:number;
@@ -202,7 +206,7 @@ export type Feature = {
   diagnostic?: string;
   sections?:{sketchId:string;bore?:{loopId:string;seamEntityId:string;seamAngle?:number;reversed?:boolean};memberSlot?:number;reversed?:boolean;seamEntityId?:string;seamAngle?:number;correspondenceResolved?:boolean;point?:SolidPointReference}[];
   ruled?:boolean;
-  selections?:{selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
+  selections?:{secondaryFillet?:boolean;selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
   neutralPlaneId?:string;
   neutralPlane?: NonNullable<Feature["selections"]>[number];
   extent?: "FINITE"|"TWO_SIDED"|"SYMMETRIC"|"THROUGH_ALL"|"TO_PLANE"|"TO_NEXT"|"TO_SURFACE"|"BLIND";
@@ -218,12 +222,13 @@ export type Feature = {
   splitKeepSide?: "POSITIVE"|"NEGATIVE";
   splitBodyId?: string;
   splitParentId?: string;
-  type: "GEOMETRY" | "CYLINDRICAL_WRAP" | "SECTION_SOLID" | "THICKEN" | "MOVE_PLANAR_FACE" | "RESIZE_BORE" | "CLOSE_SURFACE" | "SWEEP" | "SKETCH_PATTERN" | "SOLID_PATTERN" | "SKETCH" | "sketch" | "PAD" | "pad" | "LINEAR_EXTRUDE" | "REVOLVE" | "IMPORT_BODY" | "BOOLEAN" | "FILLET" | "CHAMFER" | "DRAFT" | "SHELL" | "SPLIT_BODY" | "SPLIT_RESULT" | "PATTERN_RESULT" | "DELETE_FACE" | "REPLACE_FACE" | "SPLIT_FACE" | "LOFT" | "HOLE";
+  type: "GEOMETRY" | "CYLINDRICAL_WRAP" | "SECTION_SOLID" | "THICKEN" | "MOVE_PLANAR_FACE" | "RESIZE_BORE" | "CLOSE_SURFACE" | "SWEEP" | "SKETCH_PATTERN" | "SOLID_PATTERN" | "SKETCH" | "sketch" | "PAD" | "pad" | "LINEAR_EXTRUDE" | "REVOLVE" | "IMPORT_BODY" | "BOOLEAN" | "FILLET" | "CHAMFER" | "DRAFT" | "SHELL" | "SPLIT_BODY" | "SPLIT_RESULT" | "PATTERN_RESULT" | "DELETE_FACE" | "MERGE_FACES" | "REPLACE_FACE" | "SPLIT_FACE" | "LOFT" | "HOLE";
   name?: string;
   plane?: PlaneName | "CUSTOM";
   sketch?: SketchFeature;
   profile?: string;
   length?: number;
+  angle2?: number;
   angle?: number;
   axisEntityId?: string;
   axisReference?:GeometricInput;
@@ -490,6 +495,7 @@ export type DocumentStructureNode = {
 };
 
 export type SketchProfileAnalysis = {
+  memberships?:{featureId:string;name:string;role:string;ids?:string[];diagnostic?:string}[];
   geometryVerified?: boolean;
   status: "EMPTY" | "OPEN" | "INVALID" | "CLOSED";
   regionCount: number;

@@ -20,6 +20,11 @@ try {
   materials:{sectionLine(){},surface:()=>new THREE.MeshBasicMaterial({side:THREE.DoubleSide}),edge:()=>new THREE.LineBasicMaterial(),topologyPoint:()=>new THREE.PointsMaterial(),point:()=>new THREE.PointsMaterial()},refreshSceneGround(){},addVisualPrimitives(){},addAssemblyConstraintMarkers(){},updateCameraClipping(){},invalidate(){}});
   return e;
  }
+ const unavailable=engine();
+ for(const status of ["FAILED_SUPPORT","BLOCKED"]){
+  unavailable.addSketch({id:"lost",type:"SKETCH",sketch:{support:{type:"PLANAR_FACE",status,origin:[0,0,0],normal:[0,0,1],xDirection:[1,0,0]},entities:[],constraints:[]}},false,view);
+ }
+ assert.equal(unavailable.helpers.children.length,0,"failed and blocked supports cannot create display or pick groups");
  const e=engine();e.renderPart(view);assert.equal(e.solidBindings.size,2);e.content.updateMatrixWorld(true);
  for(const [x,id] of [[.2,"a"],[10.2,"b"]]) {
   const pick=e.selectionIndex.pick(new THREE.Raycaster(new THREE.Vector3(x,.2,2),new THREE.Vector3(0,0,-1)));

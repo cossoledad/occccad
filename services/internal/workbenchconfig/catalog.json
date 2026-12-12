@@ -692,6 +692,46 @@
       "implementation": "form"
     },
     {
+      "id": "part.merge_faces",
+      "name": "合并面",
+      "helpText": "合并相邻同域面，移除多余分割边",
+      "iconKey": "merge-faces",
+      "repeatable": false,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "form"
+    },
+    {
       "id": "part.shell",
       "name": "抽壳",
       "helpText": "移除所选面并创建恒定厚度壳体。",
@@ -775,46 +815,6 @@
       "id": "part.loft",
       "name": "放样",
       "helpText": "按有序闭合截面创建实体放样。",
-      "iconKey": "loft",
-      "repeatable": false,
-      "visibleWhen": {
-        "all": [
-          {
-            "fact": "targetType",
-            "equals": "PART"
-          },
-          {
-            "fact": "sketchActive",
-            "equals": false
-          }
-        ]
-      },
-      "enabledWhen": {
-        "all": [
-          {
-            "fact": "targetType",
-            "equals": "PART"
-          },
-          {
-            "fact": "canEdit",
-            "equals": true
-          },
-          {
-            "fact": "busy",
-            "equals": false
-          },
-          {
-            "fact": "sketchActive",
-            "equals": false
-          }
-        ]
-      },
-      "implementation": "form"
-    },
-    {
-      "id": "part.feature-template",
-      "name": "特征模板",
-      "helpText": "在基准面放置可编辑的轮廓拉伸",
       "iconKey": "loft",
       "repeatable": false,
       "visibleWhen": {
@@ -7444,6 +7444,11 @@
           "order": 78
         },
         {
+          "commandId": "part.merge_faces",
+          "groupKey": "primary",
+          "order": 79
+        },
+        {
           "commandId": "part.shell",
           "groupKey": "primary",
           "order": 90
@@ -7467,11 +7472,6 @@
           "commandId": "geometry.cylindrical-wrap",
           "groupKey": "primary",
           "order": 106
-        },
-        {
-          "commandId": "part.feature-template",
-          "groupKey": "primary",
-          "order": 107
         },
         {
           "commandId": "part.pattern.linear",

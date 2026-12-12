@@ -1,5 +1,22 @@
 import type { PatternDefinition, SelectionItem, SketchEntity, SketchFeature } from "../../types";
 
+// Slot numbers are formal pattern inputs. Keep dormant slots when the count
+// shrinks, and bound every range before expanding it.
+export function parseSkippedSlots(text:string,protectSeed:boolean):number[]{
+ if(!text.trim())return [];
+ if(text.length>2048)throw new Error("跳过范围过长");
+ const ids=new Set<number>();
+ for(const token of text.split(/[,，]/)){
+  const match=/^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(token);
+  if(!match)throw new Error("请输入槽位或连续范围，例如 2, 5-8");
+  const first=Number(match[1]),last=Number(match[2]??match[1]);
+  if(first>last||last>=256)throw new Error("槽位范围应在 0 到 255 之间并递增");
+  if(protectSeed&&first===0)throw new Error("实体阵列不能跳过种子");
+  for(let i=first;i<=last;i++)ids.add(i);
+ }
+ return [...ids].sort((a,b)=>a-b);
+}
+
 export function patternEntityStatus(sketch:SketchFeature,entity:SketchEntity):string {
   const source=entity.sourceEntityId??entity.id;
   const component=sketch.solve.components?.find(component=>component.entityIds.includes(entity.id))??sketch.solve.components?.find(component=>component.entityIds.includes(source));

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 
@@ -189,5 +190,89 @@ func TestThinThicknessExpressionAndModeParameterLifecycle(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("mode edit discarded driving formula")
+	}
+}
+
+func TestDynamicChainMembershipAndSweepStart(t *testing.T) {
+	p := func(x, y float64) *SketchPoint2 { return &SketchPoint2{x, y} }
+	line := func(id string, a, b *SketchPoint2) SketchEntity {
+		return SketchEntity{ID: id, Kind: "LINE", Role: "PROFILE", Start: a, End: b}
+	}
+	s := Feature{ID: "sketch", Sketch: &SketchFeature{Entities: []SketchEntity{
+		line("seed", p(0, 0), p(10, 0)), line("extension", p(10, 0), p(20, 0)), line("branch", p(10, 0), p(10, 5)), line("cross", p(5, -2), p(5, 2)),
+	}}}
+	join := func(a, b string) {
+		s.Sketch.Constraints = append(s.Sketch.Constraints, SketchConstraint{Kind: "COINCIDENT", References: []SketchGeometryRef{cornerRef(a, "END"), cornerRef(b, "START")}})
+	}
+	check := func(mode string, want ...string) {
+		t.Helper()
+		got, err := chainMembers(s, []string{"seed"}, mode)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatal(mode, got, err)
+		}
+	}
+	check("CONTINUOUS", "seed")
+	join("seed", "extension")
+	check("CONTINUOUS", "extension", "seed")
+	check("", "seed")
+	f := Feature{Type: "SWEEP", Sweep: &SweepDefinition{Path: CurveChainReference{SketchID: s.ID, EntityIDs: []string{"seed"}, Follow: "CONTINUOUS"}}}
+	if err := resolveSweepDirection(PartModel{Features: []Feature{s}}, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Sweep.Path.Direction.EntityID != "seed" {
+		t.Fatal("direction lost")
+	}
+	join("seed", "branch")
+	if _, err := chainMembers(s, []string{"seed"}, "CONTINUOUS"); err == nil {
+		t.Fatal("ambiguous branch accepted")
+	}
+	check("TANGENT", "extension", "seed")
+	s.Sketch.Entities[2].Role = "CONSTRUCTION"
+	check("CONTINUOUS", "extension", "seed")
+	s.Sketch.Entities[1].Suppressed = true
+	check("CONTINUOUS", "seed")
+	s.Sketch.Entities = append(s.Sketch.Entities, line("prefix", p(-10, 0), p(0, 0)))
+	join("prefix", "seed")
+	if _, _, err := sweepChain(PartModel{Features: []Feature{s}}, f); err == nil {
+		t.Fatal("moving sweep start accepted")
+	}
+	s.Sketch.Entities[0].Role = "CONSTRUCTION"
+	if _, err := chainMembers(s, []string{"seed"}, "CONTINUOUS"); err == nil {
+		t.Fatal("seed lost")
+	}
+}
+
+func TestDynamicHoleCirclesAndCoincidence(t *testing.T) {
+	group := HoleGroup{SketchID: "s", Kind: "CIRCLE"}
+	a := SketchEntity{Kind: "CIRCLE", ID: "a", Role: "PROFILE", Center: &SketchPoint2{}, Radius: 1}
+	b := a
+	b.ID = "b"
+	b.Radius = 2
+	s := Feature{ID: "s", Sketch: &SketchFeature{Entities: []SketchEntity{a, b}}}
+	if _, err := groupPositions(s, group); err == nil {
+		t.Fatal("coincident centers")
+	}
+	s.Sketch.Entities[0].Role = "CONSTRUCTION"
+	refs, err := groupPositions(s, group)
+	if err != nil || len(refs) != 1 || refs[0].Reference.EntityID != "b" || refs[0].Reference.SubElement != "CENTER" {
+		t.Fatal(refs, err)
+	}
+	s.Sketch.Entities[1].SourceEntityID = "external"
+	if _, err := groupPositions(s, group); err == nil {
+		t.Fatal("adopted projected center")
+	}
+}
+
+func TestRevolveExtentKeepsAxisAndSide(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		f := Feature{Type: "REVOLVE", Extent: "TWO_SIDED", Angle: 30, Angle2: 90, Reversed: reverse}
+		origin, u, n, span, err := revolveFrame(f, [2]float64{0, 2}, [2]float64{1, 2}, [3]float64{1, 0, 0}, [3]float64{1, 0, 0}, [3]float64{0, 0, 1})
+		side := 1.0
+		if reverse {
+			side = -1
+		}
+		if err != nil || math.Abs(span-2*math.Pi/3) > 1e-10 || math.Abs(origin[1]-2) > 1e-10 || math.Abs(origin[2]-2*side) > 1e-10 || math.Abs(n[1]-side) > 1e-10 || u[0] != 1 {
+			t.Fatal(origin, u, n, span, err)
+		}
 	}
 }

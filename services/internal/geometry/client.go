@@ -129,6 +129,7 @@ type ProfilePad struct {
 	PatternPlacements                                   []PatternPlacement
 	Sections                                            []LoftSection
 	Ruled                                               bool
+	SecondaryFilletEdges                                []modelcore.SemanticTopologyRef
 	Selections                                          []modelcore.SemanticTopologyRef
 	DraftPullDirection                                  [3]float64
 	NeutralOrigin, NeutralNormal                        [3]float64
@@ -188,6 +189,9 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		}
 		for _, tool := range pad.Tools {
 			value.Tools = append(value.Tools, &workerv1.BodyToolInput{Brep: artifactProto(tool.BRep), Naming: artifactProto(tool.Naming), BodyId: tool.BodyID, FeatureId: tool.FeatureID})
+		}
+		for _, ref := range pad.SecondaryFilletEdges {
+			value.SecondaryFilletEdges = append(value.SecondaryFilletEdges, &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs})
 		}
 		for _, ref := range pad.Selections {
 			value.Selections = append(value.Selections, &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs})

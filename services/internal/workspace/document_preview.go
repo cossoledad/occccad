@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/occccad/occccad/internal/geometry"
@@ -105,6 +106,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			return CommandPreview{}, err
 		}
 		finish()
+		var membership []SolidMemberChange
 		// Sketch drawing needs a solved sketch candidate, not a new Body mesh.
 		// Real consumers of an edited profile remain dirty and use normal preview.
 		if prepared.command.TypeURI == typeEditSketch && (executionPlan(ctx) != nil || request.AnalyzeSketchPreview) {
@@ -123,7 +125,11 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				if err := json.Unmarshal(prepared.command.Payload, &edit); err != nil {
 					return CommandPreview{}, err
 				}
+				membership, affected = memberChanges(beforeModel, model, edit.SketchID)
 				for _, consumer := range model.Features {
+					if consumer.ThinWall != nil && consumer.ThinWall.Follow != "" && slices.ContainsFunc(affected, func(issue FeaturePreviewIssue) bool { return issue.FeatureID == consumer.ID }) {
+						continue
+					}
 					if consumer.Suppressed || consumer.Profile != edit.SketchID || !isSolidGenerator(consumer.Type) {
 						continue
 					}
@@ -156,7 +162,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 					payloadDigest: modelcore.ValueDigest(prepared.command.Payload), intentPayload: prepared.command.Payload, nextJSON: nextJSON, changes: previewChanges,
 					expiresAt: time.Now().Add(interactionCandidateTTL)})
 				return CommandPreview{PreviewID: previewID, BaseVersionID: prepared.headRevision, BaseSequence: prepared.headSequence, ModelHash: canonicalModelHash(nextJSON),
-					RepairRequired: affected, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
+					MemberChanges: membership, RepairRequired: affected, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
 			}
 		}
 		if _, broken := firstUnresolvedExternal(model); broken {
@@ -202,7 +208,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		} else {
 			geometryKey, err = service.evaluateBodyPrefix(ctx, "preview/"+prepared.requestID, model, bodyID, true)
 			if err != nil && prepared.command.TypeURI == typeEditFeature && (errors.Is(err, ErrValidation) || status.Code(err) == codes.InvalidArgument) {
-				// A valid Hole or solid pattern edit can remove a downstream role. Preview the exact target
+				// A valid solid feature edit can remove a downstream role. Preview the exact target
 				// stage and report the real blocker; commit still evaluates the full model.
 				var payload editFeaturePayload
 				if parseErr := json.Unmarshal(prepared.command.Payload, &payload); parseErr != nil {
@@ -210,7 +216,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				}
 				matches := featureFailurePattern.FindAllStringSubmatch(err.Error(), -1)
 				for i, f := range model.Features {
-					if f.ID != payload.FeatureID || (f.Type != "HOLE" && f.Type != "SOLID_PATTERN") {
+					if f.ID != payload.FeatureID || (!isBodyFeature(f.Type) || f.Type == "IMPORT_BODY") {
 						continue
 					}
 					if len(matches) > 0 {
@@ -352,8 +358,20 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				earlier[f.ID] = f
 			}
 		}
+		var resolvedMembers []string
+		if id, _, resolve := memberResolver(definition); resolve != nil {
+			for _, source := range model.Features {
+				if source.ID == id {
+					resolvedMembers, err = resolve(source)
+					if err != nil {
+						return CommandPreview{}, err
+					}
+					break
+				}
+			}
+		}
 		return CommandPreview{
-			RepairRequired: repairRequired, LoftSections: loftSections, LoftConnections: loftConnections,
+			ResolvedMembers: resolvedMembers, MemberChanges: membership, RepairRequired: repairRequired, LoftSections: loftSections, LoftConnections: loftConnections,
 			ReferenceGeometry: datumPreviewReferences(prepared.command, model), ParameterCandidates: parameterPreviewCandidates(prepared.command, model),
 			PreviewID: previewID, BaseVersionID: prepared.headRevision,
 			BaseSequence: prepared.headSequence, ModelHash: modelHash, Artifact: &artifact,

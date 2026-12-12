@@ -1605,6 +1605,14 @@
         }
       ]
     },
+    "merge-faces": {
+      "family": "solid",
+      "elements": [
+        { "tag": "path", "attributes": { "d": "M2 5h16v10H2Z", "className": "icon-face" } },
+        { "tag": "path", "attributes": { "d": "M2 5h16v10H2ZM10 5v2m0 6v2" } },
+        { "tag": "path", "attributes": { "d": "M4 10h4L6 8m2 2-2 2m10-2h-4l2-2m-2 2 2 2", "className": "icon-operation" } }
+      ]
+    },
     "shell": {
       "family": "solid",
       "elements": [

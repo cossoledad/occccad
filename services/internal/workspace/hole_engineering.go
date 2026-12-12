@@ -72,6 +72,10 @@ func holeCylinderDepth(f Feature) float64 {
 }
 func (s *Service) holeInput(ctx context.Context, requestID string, model PartModel, f Feature) (geometry.ProfilePad, error) {
 	var result geometry.ProfilePad
+	f, err := resolveHoleGroup(model, f)
+	if err != nil {
+		return result, err
+	}
 	var direction *datumFrame
 	if f.HoleDirection != nil {
 		frame, _, err := s.geometryReferenceFrame(ctx, requestID+"/direction", model, *f.HoleDirection)

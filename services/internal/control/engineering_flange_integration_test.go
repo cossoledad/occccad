@@ -75,6 +75,45 @@ func TestEngineeringFlangeThroughRouter(t *testing.T) {
 							measure(16000)
 						}
 					}
+					// The explicit split must survive until a separate feature
+					// removes it. Each scope uses the same input stage.
+					checkFaces := func(n uint64) {
+						t.Helper()
+						topology := activeBodyArtifact(t, view).Topology
+						if p6TopologyCount(t, topology, "faces") != n {
+							t.Fatal("unexpected merge result", topology)
+						}
+						measure(16000)
+					}
+					checkFaces(7)
+					for _, scope := range []string{"SELECTED", "BODY"} {
+						merge := workspace.Feature{Type: "MERGE_FACES", MergeScope: scope, BodyID: base.BodyID}
+						if scope == "SELECTED" {
+							for _, side := range []string{"/POSITIVE", "/NEGATIVE"} {
+								m := findP7TopologyPick(t, service, view, "FACE", func(_ workspace.TopologyElementProperties, p modelcore.PersistentSelection) bool {
+									return p.Anchor.FeatureID == id && strings.HasSuffix(p.Anchor.OutputSlot, side)
+								})
+								merge.Selections = append(merge.Selections, workspace.FeatureSelection{Selection: m.Selection, SourceVersionID: m.SourceVersionID})
+							}
+						}
+						r := workspace.CommandRequest{ActorID: p6Actor, RequestID: fmt.Sprintf("%s-flange-%d", view.Document.ID, seq+1), Type: "CREATE_MODIFY_FEATURE", Feature: &merge}
+						preview, err := service.PreviewCommand(t.Context(), view.Document.ID, r)
+						if err != nil || preview.Artifact == nil || p6TopologyCount(t, preview.Artifact.Topology, "faces") != 6 {
+							t.Fatal(scope, "merge preview failed", err)
+						}
+						r.PreviewID = preview.PreviewID
+						apply(r)
+						if last().MergeScope != scope || last().EvaluationStatus != "" {
+							t.Fatal("scope or evaluation lost", last().Diagnostic)
+						}
+						checkFaces(6)
+						apply(workspace.CommandRequest{Type: "UNDO"})
+						checkFaces(7)
+						apply(workspace.CommandRequest{Type: "REDO"})
+						checkFaces(6)
+						apply(workspace.CommandRequest{Type: "UNDO"})
+						checkFaces(7)
+					}
 					return
 				}
 				f.Type = "CHAMFER"

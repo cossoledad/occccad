@@ -3,11 +3,12 @@ import {sketchEntityPoint} from './sketch-geometry';
 
 export function sketchRoles(f:Feature,id:string){
  const roles:string[]=[];
- if(f.profile===id)roles.push(f.profileSelection?.mode==='REGIONS'?'指定区域':'整体轮廓');
+ if(f.profile===id)roles.push(f.thinWall?.input==='CHAINS'?(f.thinWall.follow?'动态线链':'指定线链'):f.profileSelection?.mode==='REGIONS'?'指定区域':'整体轮廓');
  if(f.sections?.some(s=>s.sketchId===id))roles.push('放样截面');
- if(f.sweep?.path.sketchId===id)roles.push('扫掠路径');
+ if(f.sweep?.path.sketchId===id)roles.push(f.sweep.path.follow?'动态扫掠路径':'扫掠路径');
  if(f.pattern?.layoutFeatureId===id||f.pattern?.path?.featureId===id||f.pattern?.centerReference?.sketchId===id||f.pattern?.axisReference?.featureId===id)roles.push('阵列布局');
  if(f.axisReference?.featureId===id||f.axisEntityId?.startsWith('SKETCH_LINE:'+id+':'))roles.push('旋转轴');
+ if(f.holeGroup?.sketchId===id)roles.push(f.holeGroup.kind==='POINT'?'动态孔组 · 定位点':'动态孔组 · 圆心');
  if(f.holePoint?.sketchId===id||f.holePoints?.some(p=>p.sketchId===id))roles.push('孔位');
  return roles;
 }

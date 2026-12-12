@@ -77,6 +77,9 @@ func bodyModel(m PartModel, id string) PartModel {
 	needed := map[string]bool{}
 	for _, f := range m.Features {
 		if f.BodyID == id {
+			if f.HoleGroup != nil {
+				needed[f.HoleGroup.SketchID] = true
+			}
 			for _, p := range holePositions(f) {
 				if p.SketchID != "" {
 					needed[p.SketchID] = true

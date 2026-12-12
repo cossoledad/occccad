@@ -1878,6 +1878,12 @@ public:
                     pad.selections.push_back({ref.feature_id(),
                                               ref.output_slot(),
                                               {ref.source_ids().begin(), ref.source_ids().end()}});
+                if (input.secondary_fillet_edges_size() > 128 ||
+                    (input.secondary_fillet_edges_size() && input.generator() != "FILLET"))
+                    throw std::invalid_argument("FILLET_GROUP_INVALID");
+                for (const auto& ref : input.secondary_fillet_edges())
+                    pad.secondary_fillet_edges.push_back({ref.feature_id(), ref.output_slot(),
+                        {ref.source_ids().begin(), ref.source_ids().end()}});
                 pad.neutral_origin = {input.neutral_origin().x(), input.neutral_origin().y(),
                                       input.neutral_origin().z()};
                 pad.draft_pull_direction = {input.draft_pull_direction().x(),input.draft_pull_direction().y(),input.draft_pull_direction().z()};

@@ -7,6 +7,7 @@ import (
 )
 
 type CurveChainReference struct {
+	Follow    string               `json:"follow,omitempty"`
 	Geometry  *GeometricInput      `json:"geometry,omitempty"`
 	SketchID  string               `json:"sketchId"`
 	EntityIDs []string             `json:"entityIds"`
@@ -30,7 +31,12 @@ func sweepChain(model PartModel, f Feature) (Feature, sketchCurveChain, error) {
 			break
 		}
 	}
-	chains, err := sketchCurveChains(source, f.Sweep.Path.EntityIDs)
+	path := f.Sweep.Path
+	ids, err := chainMembers(source, path.EntityIDs, path.Follow)
+	if err != nil {
+		return source, sketchCurveChain{}, err
+	}
+	chains, err := sketchCurveChains(source, ids)
 	if err != nil {
 		return source, sketchCurveChain{}, err
 	}
@@ -47,11 +53,24 @@ func sweepChain(model PartModel, f Feature) (Feature, sketchCurveChain, error) {
 	if f.Sweep.Path.Reversed {
 		c = reverseCurveChain(c)
 	}
+	if path.Follow != "" {
+		if c.Closed {
+			return source, sketchCurveChain{}, fmt.Errorf("%w: SWEEP_DYNAMIC_PATH_CLOSED", ErrValidation)
+		}
+		if c.Curves[0].EntityID != path.EntityIDs[0] {
+			return source, sketchCurveChain{}, fmt.Errorf("%w: SWEEP_START_CHANGED", ErrValidation)
+		}
+	}
 	return source, c, nil
 }
 func resolveSweepDirection(model PartModel, f *Feature) error {
 	if f.Type != "SWEEP" {
 		return nil
+	}
+	if f.Sweep != nil && f.Sweep.Path.Follow != "" && f.Sweep.Path.Direction == nil && len(f.Sweep.Path.EntityIDs) == 1 {
+		copy := *f.Sweep
+		copy.Path.Direction = &CurveChainDirection{EntityID: copy.Path.EntityIDs[0]}
+		f.Sweep = &copy
 	}
 	if f.Sweep != nil && f.Sweep.Path.Geometry != nil {
 		return nil
@@ -78,6 +97,9 @@ func validateSweep(f Feature, earlier map[string]Feature) error {
 	}
 	if f.Sweep == nil || (f.Sweep.FrameMode != "CORRECTED_FRENET" && f.Sweep.FrameMode != "FRENET") || (f.Sweep.CornerMode != "MITER" && f.Sweep.CornerMode != "G1_ONLY") {
 		return fmt.Errorf("%w: SWEEP_DEFINITION_INVALID", ErrValidation)
+	}
+	if p := f.Sweep.Path; !validChainFollow(p.Follow, p.EntityIDs) || p.Follow != "" && (p.Direction == nil || p.Direction.EntityID != p.EntityIDs[0]) {
+		return fmt.Errorf("%w: CHAIN_FOLLOW_INVALID", ErrValidation)
 	}
 	if input := f.Sweep.Path.Geometry; input != nil {
 		if f.Sweep.Path.SketchID != "" || len(f.Sweep.Path.EntityIDs) != 0 || f.Sweep.Path.Direction != nil || (input.Kind != "RESULT" && input.Kind != "TOPOLOGY") {

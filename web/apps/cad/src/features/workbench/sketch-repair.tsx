@@ -122,7 +122,7 @@ export function SketchRepair(props:SketchReviewProps){
  },[inspect,region,issue,target,sketch,solved,visible,port.analysis]);
  const seed=port.selected[0];
  const chain=seed&&sketchChain(sketch,seed,"continuous");
- const relevant=port.dependents.filter(f=>!region||f.profileSelection?.mode!=='REGIONS'||f.profileSelection.regionIds?.includes(region.id));
+ const relevant=port.dependents.filter(f=>!region||f.profile!==feature.id||f.profileSelection?.mode!=='REGIONS'||f.profileSelection.regionIds?.includes(region.id));
  const blocked=solved&&(solved.solve.status==='CONFLICTING'||solved.solve.definitionStatus==='UNRESOLVED');
  const firstOpening=issues.findIndex(i=>i.code==='OPEN_ENDPOINT'&&issue?.entityIds.some(id=>i.entityIds.includes(id)));
  return <div className="sk-review">
@@ -162,7 +162,11 @@ export function SketchRepair(props:SketchReviewProps){
    <div>橙色为原图，绿色为候选 · 自由度 {sketch.solve.definitionStatus==='UNRESOLVED'?'待确定':sketch.solve.degreesOfFreedom} → {blocked?'待确定':solved.solve.degreesOfFreedom}</div>
    <div>可用区域 {solved.profile?.regionCount??'待核验'} · 轮廓问题 {solved.profile?.issues.length??'待核验'}</div>
    {blocked&&<div role="alert">该修复会产生约束冲突或无法求解，请调整选择。</div>}
-   {candidate.preview.repairRequired?.map(f=><div key={f.featureId} role="alert">{f.name} 将无法更新，请检查引用的轮廓。</div>)}
+   {candidate.preview.memberChanges?.map(change=><div key={change.featureId}>{change.name} · {change.role}
+    {change.added?.length?` 新增 ${change.added.map(id=>solved.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
+    {change.removed?.length?` 移除 ${change.removed.map(id=>sketch.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
+   </div>)}
+   {candidate.preview.repairRequired?.map(f=><div key={f.featureId} role="alert">{f.name} 将无法更新，请检查{port.dependents.find(d=>d.id===f.featureId)?.holeGroup?"定位草图与孔位":"轮廓或路径"}。</div>)}
    <Space><Button type="primary" disabled={!canEdit||!!blocked} loading={busy} onClick={()=>void apply()}>应用{candidate.repair.label}</Button><Button disabled={busy} onClick={reset}>取消预览</Button></Space>
   </>}
   {cells.length>1&&<Button size="small" onClick={()=>setVisible(visible.length?[]:cells.map(c=>c.id))}>{visible.length?'清除填色':'显示全部区域'}</Button>}
@@ -181,11 +185,13 @@ export function SketchRepair(props:SketchReviewProps){
   {port.dependents.length>0&&<strong>{region?'使用此区域的特征':'使用此草图的特征'}</strong>}
   {region&&!relevant.length&&<span>此区域尚未被使用</span>}
   {relevant.map(f=>{
+   const membership=port.analysis?.memberships?.find(m=>m.featureId===f.id);
    const missing=f.profileSelection?.mode==='REGIONS'&&/PROFILE_REGION_(MISSING|AMBIGUOUS)/.test(f.diagnostic??'');
    const open=f.diagnostic?.includes('PROFILE_HOLE_OPEN');
    return <div key={f.id} className="sk-row">
-    <button type="button" className="sk-link" title="在结构树中定位" onClick={()=>port.showFeature(f)}>{f.name||'关联特征'}</button><small>{sketchRoles(f,feature.id).join(' · ')}</small>
+    <button type="button" className="sk-link" title="在结构树中定位" onClick={()=>port.showFeature(f)}>{f.name||'关联特征'}</button><small>{sketchRoles(f,feature.id).join(' · ')}{membership&&!membership.diagnostic?' · '+(membership.ids?.length??0)+' 项':''}</small>
     <Tag color={open||missing||f.evaluationStatus==='FAILED'?'error':undefined}>{open?'等待修复内孔':missing?'原区域已失效':f.suppressed?'已停用':f.evaluationStatus==='FAILED'?'更新失败':f.evaluationStatus==='BLOCKED'?'等待上游恢复':f.profileSelection?.mode==='REGIONS'?'引用指定区域':'引用草图'}</Tag>
+    {membership?.diagnostic&&<small role="alert">{membership.diagnostic.includes('BRANCH')?'存在分叉，请改用逐条选择或指定唯一相切链':membership.diagnostic.includes('COINCIDENT')?'孔位重合，请分开或移除重复定位点':membership.diagnostic.includes('SWEEP_START')?'路径起点已改变，请检查截面与首段':membership.role==='孔位'?'请补充定位点或轮廓圆':'请检查基准曲线与连接'}</small>}
     {missing&&<Button size="small" disabled={!canEdit||busy||!port.analysis?.geometryVerified} onClick={()=>port.reselect(f)}>结束草图并重选区域</Button>}
    </div>;
   })}

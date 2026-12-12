@@ -32,7 +32,7 @@ import (
 
 const geometryValidationPolicy = "occccad.geometry.brep-valid.v1"
 
-const evaluatorVersion = "part-sketch-profile-v104-occt-fb4a17b508257b7fd375ead67d019146"
+const evaluatorVersion = "part-sketch-profile-v106-occt-fb4a17b508257b7fd375ead67d019146"
 
 // Representation changes qualify newly evaluated artifacts independently of
 // the semantic Naming policy, exact shape identity and dependency manifest.
@@ -1384,7 +1384,7 @@ func visualizationManifest(model PartModel) VisualizationManifest {
 		Primitives:        []VisualPrimitive{},
 	}
 	for _, feature := range visualizationSketchFeatures(model) {
-		if feature.Sketch == nil || feature.Sketch.Support.Status == "FAILED_SUPPORT" || feature.Sketch.Support.Status == "BLOCKED" {
+		if feature.Sketch == nil || feature.EvaluationStatus == "BLOCKED" || feature.Sketch.Support.Status == "FAILED_SUPPORT" || feature.Sketch.Support.Status == "BLOCKED" {
 			continue
 		}
 		plane := strings.ToUpper(feature.Sketch.Support.Plane)
@@ -1973,7 +1973,7 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			spec.InputFeatureID = bodyTipFeatureID
 			solidFeatures = append(solidFeatures, spec)
 			bodyTipFeatureID = feature.ID
-		case "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "REPLACE_FACE", "SPLIT_FACE":
+		case "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "MERGE_FACES", "REPLACE_FACE", "SPLIT_FACE":
 			if bodyTipFeatureID == "" {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: MODIFIER_STOCK_MISSING: 目标 Body 在此特征前没有可用实体", feature.ID)
 			}
@@ -2115,6 +2115,14 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 					return "", fmt.Errorf("%w: FAILED_SUPPORT: sketch %s support frame is unavailable", ErrValidation, sketch.ID)
 				}
 			}
+			extent := feature.Extent
+			if generator == "REVOLVE" && (extent == "SYMMETRIC" || extent == "TWO_SIDED") {
+				planeOrigin, planeU, planeNormal, angle, err = revolveFrame(feature, axisStart, axisEnd, planeOrigin, planeU, planeNormal)
+				if err != nil {
+					return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+				}
+				extent = "FINITE"
+			}
 			var endOrigin, endNormal [3]float64
 			if feature.Extent == "TO_PLANE" {
 				endOrigin, endNormal, err = service.resolveReferencedPlane(ctx, reqID, fullModel, feature.ID, feature.TerminationPlaneID, feature.TerminationPlane)
@@ -2137,7 +2145,7 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 				InputFeatureID: bodyTipFeatureID, ProfileFeatureID: sketch.ID, Rib: feature.ThinWall != nil && feature.ThinWall.Rib,
 				StartOffset: feature.StartOffset, EndOffset: feature.EndOffset, TerminationSurface: endSurface, Tools: terminationTools, ProfileOrigins: origins, SweepPath: sweepPath,
 				TerminationOrigin: endOrigin, TerminationNormal: endNormal,
-				Regions: regions, Length: feature.Length, Extent: feature.Extent, Length2: feature.Length2,
+				Regions: regions, Length: feature.Length, Extent: extent, Length2: feature.Length2,
 				Plane: plane, BodyOperation: operation, Generator: generator, RevolveAngle: angle,
 				AxisStart: axisStart, AxisEnd: axisEnd, Reversed: feature.Reversed,
 				PlaneOrigin: planeOrigin, PlaneNormal: planeNormal, PlaneUDirection: planeU})

@@ -3206,6 +3206,52 @@ TopoDS_Shape loft_shape(OcctKernel& kernel, const GeometryId& id) {
     return shape;
 }
 }  // namespace
+TEST(GeometryExchange, MergeImportedFacesRespectsSelectionAndMaterial) {
+    OcctKernel kernel;
+    const auto left = BRepPrimAPI_MakeBox(10, 20, 5).Shape();
+    const auto right = BRepPrimAPI_MakeBox(gp_Pnt(10, 0, 0), 10, 20, 5).Shape();
+    const auto casting = BRepAlgoAPI_Fuse(left, right).Shape();
+    std::ostringstream stream;
+    BRepTools::Write(casting, stream);
+    const auto data = stream.str();
+    const std::vector<uint8_t> bytes(data.begin(), data.end());
+    auto seed = imported_box_seed(kernel, bytes);
+    const auto original = kernel.evaluateProfilePadsWithHistory({}, bytes, &seed);
+    ASSERT_EQ(kernel.getTopology(original.geometry_id).faces.size(), 10U);
+    ProfilePadSpec merge;
+    merge.feature_id = "merge";
+    merge.body_id = seed.body_id;
+    merge.input_feature_id = seed.feature_id;
+    merge.generator = "MERGE_FACES";
+    std::vector<FeatureTopologyRef> bottom;
+    for (const auto& out : original.feature_results.back().semantic_outputs) {
+        if (out.topology_type != PersistentTopologyType::face ||
+            std::abs(out.evidence.direction.z) < .99) continue;
+        const auto& ref = out.semantic_ref;
+        (out.evidence.origin.z > 4 ? merge.selections : bottom)
+            .push_back({ref.feature_id, ref.output_slot, ref.source_ids});
+    }
+    ASSERT_EQ(merge.selections.size(), 2U);
+    ASSERT_EQ(bottom.size(), 2U);
+    const auto local = kernel.evaluateProfilePadsWithHistory({merge}, bytes, &seed);
+    EXPECT_EQ(kernel.getTopology(local.geometry_id).faces.size(), 9U);
+    EXPECT_NEAR(kernel.getVolume(local.geometry_id), 2000, 1e-6);
+    const auto& history = local.feature_results.back().topology_history;
+    EXPECT_TRUE(std::any_of(history.lineage.begin(), history.lineage.end(), [](const auto& row) {
+        return row.result.output_slot.rfind("MERGED_FROM/", 0) == 0;
+    }));
+    merge.selections.back() = bottom.front();
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({merge}, bytes, &seed), std::exception);
+    merge.selections.clear();
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({merge}, bytes, &seed), std::exception);
+    merge.generator = "MERGE_FACES_BODY";
+    const auto full = kernel.evaluateProfilePadsWithHistory({merge}, bytes, &seed);
+    EXPECT_EQ(kernel.getTopology(full.geometry_id).faces.size(), 6U);
+    EXPECT_EQ(kernel.getTopology(full.geometry_id).edges.size(), 12U);
+    EXPECT_NEAR(kernel.getVolume(full.geometry_id), 2000, 1e-6);
+    EXPECT_EQ(kernel.getTopology(original.geometry_id).faces.size(), 10U);
+}
+
 TEST(GeometryExchange, ImportedCastingHealReplaceDraftAndVariableRounds) {
     OcctKernel kernel;
     const auto block = BRepPrimAPI_MakeBox(30, 20, 10).Shape();

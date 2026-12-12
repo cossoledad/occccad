@@ -68,6 +68,9 @@ func featureInputs(f Feature) []featureInput {
 			add("THIN_CHAIN", f.Profile, id, f.ProfileMemberSlot)
 		}
 	}
+	if f.HoleGroup != nil {
+		add("POSITION", f.HoleGroup.SketchID, "", nil)
+	}
 	for _, p := range holePositions(f) {
 		if p.Geometry != nil {
 			appendGeometryReferenceInput(&out, "POSITION", *p.Geometry)

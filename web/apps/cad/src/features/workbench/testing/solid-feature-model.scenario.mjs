@@ -3,6 +3,12 @@ import { createServer } from "vite";
 const server = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
 try {
   const {booleanInputStages, booleanDefinitionReady, solidParameterEdit, solidGeneratorParameters,pickLoftSection} = await server.ssrLoadModule("/src/features/workbench/solid-feature-model.ts");
+  assert.equal(solidParameterEdit("angle2","0.5rad","","in").value,90/Math.PI);
+  const {resumeSolidSketchDraft}=await server.ssrLoadModule("/src/features/workbench/solid-sketch-workflow.ts");
+  const resume=(feature,inputRole)=>resumeSolidSketchDraft({created:true,sketchId:"new",draft:{feature,inputRole,quantities:{angle2:"alpha"}}},{part:{features:[{id:"new",sketch:{}}]}}).feature;
+  assert.deepEqual(resume({type:"HOLE",holePoint:{sketchId:"old"}},"HOLE_GROUP").holeGroup,{kind:"POINT",sketchId:"new"});
+  assert.deepEqual(resume({type:"LOFT",sections:[{sketchId:"one"}]},"LOFT_SECTION").sections,[{sketchId:"one"},{sketchId:"new"}]);
+  assert.deepEqual(resume({type:"REVOLVE",thinWall:{input:"CHAINS",entityIds:["seed"],follow:"TANGENT"}}).thinWall.entityIds,[]);
   const pattern={id:"frames",type:"SKETCH_PATTERN",pattern:{count:6,skippedSlots:[1,4]}};
   let sections=pickLoftSection([],pattern);
   sections=pickLoftSection(sections,pattern);

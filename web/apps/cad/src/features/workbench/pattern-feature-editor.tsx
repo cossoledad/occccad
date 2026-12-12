@@ -17,7 +17,7 @@ import { patternRangeEnds, patternSourceCandidates, selectedSketch, selectedAxis
 import { parameterSourceText, parseParameterSource } from "./parameter-editor";
 import {ParameterReferenceInput} from './parameter-reference-input';
 import { useFeaturePreview } from "./use-feature-preview";
-import { pickedPatternCenter } from "./pattern-selection";
+import { parseSkippedSlots,pickedPatternCenter } from "./pattern-selection";
 import { api } from "../../api/client";
 import {objectName,selectionName} from "../../cad/presentation/engineering-text";
 import {patternAxisPick,patternReferencePick,patternReferenceName} from "./pattern-selection";
@@ -201,7 +201,8 @@ export function PatternFeatureEditor({ view, feature, digest, insertion, unit, o
       candidate[slot]=value.value*scale;
     }
     if(!Number.isInteger(candidate.count)||candidate.count<1||candidate.count>256)throw new CommandInputError("数量应为 1–256 的整数（包含种子）");
-    candidate.skippedSlots=skipped.trim()?skipped.split(",").map(value=>{if(!/^\d+$/.test(value.trim()))throw new CommandInputError("跳过槽位应为整数，以逗号分隔");return Number(value);}):[];
+    try{candidate.skippedSlots=parseSkippedSlots(skipped,draft.type==="SOLID_PATTERN")}
+    catch(cause){throw new CommandInputError((cause as Error).message)}
     const completeSource=internal ? entityIds.length>0 : seeds.length>0 &&
       seeds.every(seed=>upstream.some(f=>f.id===seed.source.featureId&&!f.suppressed));
     const firstAxis=!!(candidate.axisEntityId||candidate.axisReference);
@@ -254,7 +255,7 @@ export function PatternFeatureEditor({ view, feature, digest, insertion, unit, o
       {!mirror&&<>
       {!layout&&<Select value={pattern.distribution} options={[{value:"FIXED_STEP",label:"固定步距"},{value:"TOTAL_SPAN",label:"总跨度均布"},...(pattern.kind==="CIRCULAR"?[{value:"FULL_CIRCLE",label:"整圆均布"}]:[])]} onChange={value=>update({distribution:value as PatternDefinition["distribution"]})}/>}
       {([pattern.kind==="REFERENCE"||pattern.kind==="FOLLOW"?null:"count",pattern.kind==="GRID"?"secondCount":null,pattern.kind==="GRID"?"secondSpacing":null,pattern.kind==="LINEAR"||pattern.kind==="GRID"?"spacing":layout||pattern.distribution==="FULL_CIRCLE"?null:"angle",(internal||draft.type==="SKETCH_PATTERN")&&pattern.kind==="CIRCULAR"?"phase":null] as const).filter(x=>x!==null).map(slot=><CommandField actions={<ContextInputSource view={view} binding={boundSlot(slot)}/>} key={slot} label={<>{({count:"数量",secondCount:"第二方向数量",secondSpacing:`第二方向间距 (${unit})`,spacing:`间距 / 跨度 (${unit})`,angle:"角度 (deg)",phase:"相位 (deg)"})[slot]}</>} width="expression"><ParameterReferenceInput disabled={!!boundSlot(slot)} value={text[slot]} onChange={value=>setText(t=>({...t,[slot]:value}))} parameters={view.part?.parameters??[]} excludeId={view.part?.parameters?.find(p=>p.ownerFeatureId===feature.id&&p.propertySlot===`pattern:${slot}`)?.parameterId} unit={slot==='spacing'||slot==='secondSpacing'?unit:undefined}/></CommandField>)}
-      <CommandField  label={<>跳过槽位（从 0 开始）</>} width="expression"><Input value={skipped} onChange={e=>setSkipped(e.target.value)}/></CommandField>
+      <CommandField  label={<>跳过槽位（从 0 开始）</>} width="expression"><Input placeholder="如 2, 5-8" allowClear value={skipped} onChange={e=>setSkipped(e.target.value)}/></CommandField>
       {pattern.kind!=="REFERENCE"&&pattern.kind!=="FOLLOW"&&<CommandField label="反向" width="option"><Switch aria-label="反向" checked={!!pattern.reversed} onChange={reversed=>update({reversed})}/></CommandField>}</>}
     </fieldset>
 
