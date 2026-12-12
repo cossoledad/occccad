@@ -1939,6 +1939,85 @@ test('sketch display points, construction, dimensions and theme remain readable 
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);expect(errors).toEqual([]);
 });
 
+test('drawn crossing close to a distinct endpoint snaps to both lines',async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const doc=await api.createDocument('PART','Drawn crossing');
+  const id=doc.document.id,v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  return {id,sketch:v.part!.features.at(-1)!.id};
+ });
+ await enterLiveSketch(page,seed);
+ const draw=async(a:number[],b:number[],count:number)=>{
+  await openSketchCommand(page,'直线');
+  await clickReadySketchWorld(page,[...a,0]);await clickReadySketchWorld(page,[...b,0]);
+  await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(count);
+  await settleLiveSketch(page);
+ };
+ await draw([15,30],[105,30],1);
+ await draw([42,26],[42,75],2);
+ const [horizontal,vertical]=(await sketchView(page,seed.id)).s.entities;
+ await openSketchCommand(page,'点');
+ const hint=page.locator('.sketch-snap-hint');
+ const endpoint=await worldScreen(page,[vertical.start.x,vertical.start.y,0]);
+ const hit=await worldScreen(page,[vertical.start.x,horizontal.start.y,0]);
+ expect(Math.abs(hit.y-endpoint.y)).toBeLessThan(13);
+ expect(Math.abs(hit.y-endpoint.y)).toBeGreaterThan(8);
+ await page.mouse.move(endpoint.x,endpoint.y);
+ await expect(hint).toHaveAttribute('data-snap-kind','ENDPOINT');
+ await page.mouse.move(hit.x,hit.y);
+ await expect(hint).toHaveAttribute('data-snap-kind','INTERSECTION',{timeout:3000});
+ await page.screenshot({path:testInfo.outputPath('drawn-crossing.png')});
+ await page.mouse.click(hit.x,hit.y);
+ await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);
+ const saved=(await sketchView(page,seed.id)).s;
+ expect(saved.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT').map((c:any)=>c.references[1].entityId).sort()).toEqual([horizontal.id,vertical.id].sort());
+});
+
+test('badge owns clicks over a line and double click reveals its constraint in the tree',async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const doc=await api.createDocument('PART','Badge picking');
+  const id=doc.document.id;let v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketch=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[
+   {type:'ADD_ENTITY',entity:{id:'across',kind:'LINE',role:'PROFILE',start:{x:20,y:30},end:{x:100,y:30}}},
+   {type:'ADD_ENTITY',entity:{id:'behind',kind:'LINE',role:'PROFILE',start:{x:35,y:5},end:{x:100,y:70}}},
+   {type:'ADD_CONSTRAINT',constraint:{id:'level',kind:'HORIZONTAL',references:[{target:'ENTITY',entityId:'across',subElement:'WHOLE'}]}}
+  ]});
+  return {id,sketch,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);
+ const group=page.getByRole('treeitem').filter({hasText:'Geometric Constraints'});
+ if(await group.getAttribute('aria-expanded')==='true')await group.getByRole('button',{name:'折叠'}).click();
+ const row=page.getByRole('treeitem').filter({hasText:'Horizontal.1'});
+ await expect(row).toHaveCount(0);
+ const p=await page.evaluate(()=>{
+  const e=(window as any).__cameraEngine,r=e.renderer.domElement.getBoundingClientRect();
+  let answer:any;
+  e.helpers.traverseVisible((o:any)=>{
+   if(o.userData.constraintId!=='level'||!o.isPoints)return;
+   const pt=e.camera.position.clone().fromBufferAttribute(o.geometry.getAttribute('position'),0).applyMatrix4(o.matrixWorld).project(e.camera);
+   const x=(pt.x+1)*r.width/2,y=(1-pt.y)*r.height/2;
+   answer={x:x+r.x,y:y+r.y,behind:e.sketchEntitySelectionAt(x,y)?.entityId,hover:e.hitTest(x,y)?.constraintId};
+  });
+  return answer;
+ });
+ expect(p).toMatchObject({behind:'behind',hover:'level'});
+ await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);
+ const selected=()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().selection});
+ await expect.poll(selected,{timeout:3000}).toMatchObject({kind:'sketch-constraint',constraintId:'level'});
+ await expect(row).toHaveCount(0);
+ await page.getByRole('button',{name:'收起模型结构',exact:true}).click();
+ await expect(page.getByRole('button',{name:'展开模型结构',exact:true})).toBeVisible();
+ await page.mouse.dblclick(p.x,p.y);
+ await expect(row).toHaveAttribute('aria-selected','true',{timeout:3000});
+ await expect(row).toBeInViewport();
+ await page.screenshot({path:testInfo.outputPath('constraint-revealed.png')});
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+});
+
 test('sketch snap feedback distinguishes crossings, endpoints and axes and commits their supports',async({page},testInfo)=>{
  await login(page);
  const seed=await page.evaluate(async()=>{

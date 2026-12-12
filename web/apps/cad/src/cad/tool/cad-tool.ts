@@ -25,6 +25,8 @@ import {SketchCreationPreview} from '../sketch/sketch-creation-preview';
 
 import {sketchCommitResultUnknown,type SketchCommandAction} from "./sketch-command-session";
 
+type ConstraintSelection=Extract<SelectionItem,{kind:"sketch-constraint"}>;
+
 export type ToolViewportPort = {
   assemblySelection?:(selection:SelectionItem,remainder?:readonly SelectionItem[])=>{selection:SelectionItem;reference:AssemblyGeometryRef}|undefined;
   sketchPoint(x: number, y: number, refresh?:()=>void): Vec2 | null;
@@ -56,11 +58,12 @@ export type ToolViewportPort = {
   measureDimension(kind: ConstraintKind, references: readonly SketchGeometryRef[], angleSector?:SketchConstraint["angleSector"]): number | undefined;
   requestDimensionCreation(kind: ConstraintKind, references: readonly SketchGeometryRef[], value: number,
     unit: "mm" | "deg", labelPosition: Vec2, x: number, y: number, angleSector?:SketchConstraint["angleSector"]): void;
-  beginDimensionDrag(x: number, y: number): boolean;
+  beginDimensionDrag(x: number, y: number, selection: ConstraintSelection): boolean;
+  revealSketchConstraint(selection:ConstraintSelection):void;
   updateDimensionDrag(x: number, y: number): void;
   finishDimensionDrag(): void;
   cancelDimensionDrag(): void;
-  editDimensionAt(x: number, y: number): boolean;
+  editDimensionAt(x: number, y: number, selection: ConstraintSelection): boolean;
   clearReferencePreview(): void;
   clearReferenceHover?():void;
   clearInteractionSelection?():void;
@@ -132,8 +135,8 @@ export class SelectTool implements CadTool {
   readonly id = "select";
   private deletionPending=false;
   private deletionGeneration=0;
-  private dimensionPointer?: { id: number; x: number; y: number; moved: boolean; lastTarget?:Vec2 };
-  private lastDimensionClick?: { x: number; y: number; at: number };
+  private annotationPointer?: { selection:ConstraintSelection; scope?:string; dimension:boolean; id: number; x: number; y: number; moved: boolean; lastTarget?:Vec2 };
+  private lastAnnotationClick?: { key:string; x: number; y: number; at: number };
   private sketchPointPointer?:PointDrag;
   private stopPointDrag(context:ToolContext) {
     this.sketchPointPointer?.abort.abort();
@@ -250,10 +253,21 @@ export class SelectTool implements CadTool {
     if (context.viewport.isFeatureSelectionActive?.()) return InputResult.Ignored;
     if (event.button !== 0 || event.state.buttons.middle || event.state.buttons.right) return InputResult.Ignored;
     if (this.entityDrag?.released || this.sketchPointPointer) return InputResult.Consumed;
-    if (context.viewport.beginDimensionDrag(event.x, event.y)) {
-      this.dimensionPointer = { id: event.pointerId, x: event.x, y: event.y, moved: false };return InputResult.Capture;
+    if(event.state.modifiers?.ctrl||event.state.modifiers?.meta||event.state.modifiers?.shift){
+      this.lastAnnotationClick=undefined;
+      return InputResult.Ignored;
     }
-    if(event.state.modifiers?.ctrl||event.state.modifiers?.meta||event.state.modifiers?.shift)return InputResult.Ignored;
+    // Use the same filtered hit as hover. A visible badge owns the gesture
+    // before either the edit-point or whole-entity drag lookup can run.
+    const picked=context.viewport.hasActiveSketch()?context.viewport.selectionAt(event.x,event.y):null;
+    if(picked?.kind==="sketch-constraint") {
+      const dimension=context.viewport.beginDimensionDrag(event.x,event.y,picked);
+      if(!dimension)context.viewport.retainSelections([picked],"selection");
+      this.annotationPointer={selection:picked,dimension,scope:this.sketchGestureScope(context),
+        id:event.pointerId,x:event.x,y:event.y,moved:false};
+      return InputResult.Capture;
+    }
+    this.lastAnnotationClick=undefined;
     if(this.entityDrag)this.stopEntityDrag(context);
     const reference=context.viewport.sketchReferenceAt(event.x,event.y,"EDIT_POINT"),pointerBaseline=context.viewport.sketchPlacementPoint(event.x,event.y);
     const entity=context.viewport.currentSketchEntities?.().find(entity=>entity.id===reference?.entityId);
@@ -277,7 +291,7 @@ export class SelectTool implements CadTool {
         reference.subElement==="CONTROL"&&index!==undefined?splineEditablePoints(entity)[index]:
         ["START","END"].includes(reference.subElement)?(()=>{const point=sketchEntityPoint(entity,reference.subElement as "START"|"END");return point?{x:point[0],y:point[1]}:undefined;})():undefined;
       if(original){const baseline:Vec2=[original.x,original.y];this.sketchPointPointer={id:event.pointerId,entity,abort:new AbortController(),reference,point:baseline,baseline,pointerBaseline:[...pointerBaseline],x:event.x,y:event.y,moved:false,scopeKey:this.sketchGestureScope(context)};
-        const selection=context.viewport.selectionAt(event.x,event.y);if(selection)context.viewport.retainSelections([selection],"selection");return InputResult.Capture;}
+        if(picked)context.viewport.retainSelections([picked],"selection");return InputResult.Capture;}
     }
     return InputResult.Ignored;
   }
@@ -287,7 +301,7 @@ export class SelectTool implements CadTool {
       return InputResult.Consumed;
     }
     if(event.pointerId===this.sketchPointPointer?.id){this.updateSketchPointGesture(event,context);return InputResult.Consumed;}
-    if (event.pointerId !== this.dimensionPointer?.id) {
+    if (event.pointerId !== this.annotationPointer?.id) {
       if (context.viewport.hasActiveSketch() && !event.state.buttons.left && !event.state.buttons.middle && !event.state.buttons.right) {
         const control = context.viewport.sketchReferenceAt?.(event.x,event.y,"EDIT_POINT",undefined,ref=>ref.subElement==="CONTROL");
         if (control) context.viewport.showReferencePreview?.(control);
@@ -295,8 +309,11 @@ export class SelectTool implements CadTool {
       }
       return InputResult.Ignored;
     }
-    if (Math.hypot(event.x - this.dimensionPointer.x, event.y - this.dimensionPointer.y) >= 3) this.dimensionPointer.moved = true;
-    context.viewport.updateDimensionDrag(event.x, event.y);this.dimensionPointer.lastTarget=[event.x,event.y];
+    if (Math.hypot(event.x - this.annotationPointer.x, event.y - this.annotationPointer.y) >= 3) this.annotationPointer.moved = true;
+    if(this.annotationPointer.dimension){
+      context.viewport.updateDimensionDrag(event.x,event.y);
+      this.annotationPointer.lastTarget=[event.x,event.y];
+    }
     return InputResult.Consumed;
   }
   pointerUp(event: CadPointerEvent, context: ToolContext): InputResult {
@@ -307,30 +324,43 @@ export class SelectTool implements CadTool {
       if(drag.moved)context.viewport.commitSketchOperations([pointDragOperation(drag)]);
       return InputResult.ReleaseCapture;
     }
-    if (event.pointerId !== this.dimensionPointer?.id || event.button !== 0) return InputResult.Ignored;
-    const gesture = this.dimensionPointer; this.dimensionPointer = undefined;
-    if(gesture.moved&&(!gesture.lastTarget||gesture.lastTarget[0]!==event.x||gesture.lastTarget[1]!==event.y))context.viewport.updateDimensionDrag(event.x,event.y);context.viewport.finishDimensionDrag();
-    if (!gesture.moved) {
-      const at = Number(event.originalEvent.timeStamp) || Date.now();
-      const previous = this.lastDimensionClick;
-      if (previous && at - previous.at <= 450 && Math.hypot(event.x - previous.x, event.y - previous.y) <= 6) {
-        this.lastDimensionClick = undefined;
-        context.viewport.editDimensionAt(event.x, event.y);
-      } else this.lastDimensionClick = { x: event.x, y: event.y, at };
-    } else this.lastDimensionClick = undefined;
+    if (event.pointerId !== this.annotationPointer?.id || event.button !== 0) return InputResult.Ignored;
+    const gesture = this.annotationPointer; this.annotationPointer = undefined;
+    const {selection,dimension,scope}=gesture;
+    if(scope!==this.sketchGestureScope(context)){
+      if(dimension)context.viewport.cancelDimensionDrag();
+      this.lastAnnotationClick=undefined;
+      return InputResult.ReleaseCapture;
+    }
+    gesture.moved ||= Math.hypot(event.x-gesture.x,event.y-gesture.y)>=3;
+    if(dimension){
+      if(gesture.moved&&(!gesture.lastTarget||gesture.lastTarget[0]!==event.x||gesture.lastTarget[1]!==event.y))context.viewport.updateDimensionDrag(event.x,event.y);
+      context.viewport.finishDimensionDrag();
+    }
+    const previous=this.lastAnnotationClick;
+    this.lastAnnotationClick=undefined;
+    if(!gesture.moved){
+      const at=Number(event.originalEvent?.timeStamp)||Date.now();
+      const key=JSON.stringify([scope,selection.featureId,selection.constraintId]);
+      if(previous?.key===key && at-previous.at<=450 && Math.hypot(event.x-previous.x,event.y-previous.y)<=6){
+        context.viewport.revealSketchConstraint(selection);
+        if(dimension)context.viewport.editDimensionAt(event.x,event.y,selection);
+      } else this.lastAnnotationClick={key,x:event.x,y:event.y,at};
+    }
     return InputResult.ReleaseCapture;
   }
   pointerCancel(event: CadPointerEvent, context: ToolContext): InputResult {
     if(event.pointerId===this.entityDrag?.id){this.stopEntityDrag(context);return InputResult.Consumed;}
     if(event.pointerId===this.sketchPointPointer?.id){this.stopPointDrag(context);return InputResult.Consumed;}
-    if (event.pointerId !== this.dimensionPointer?.id) return InputResult.Ignored;
-    this.dimensionPointer = undefined; this.lastDimensionClick = undefined; context.viewport.cancelDimensionDrag();
+    if (event.pointerId !== this.annotationPointer?.id) return InputResult.Ignored;
+    if(this.annotationPointer.dimension)context.viewport.cancelDimensionDrag();
+    this.annotationPointer = undefined; this.lastAnnotationClick = undefined;
     return InputResult.Consumed;
   }
   keyDown(event:CadKeyboardEvent,context:ToolContext):InputResult {
     if(context.viewport.isFeatureSelectionActive?.())return InputResult.Ignored;
     if(event.editableTarget||!context.viewport.hasActiveSketch())return InputResult.Ignored;
-    if(event.key==="Escape"&&(this.sketchPointPointer||this.dimensionPointer||this.entityDrag)){this.cancel(context);return InputResult.Consumed;}
+    if(event.key==="Escape"&&(this.sketchPointPointer||this.annotationPointer||this.entityDrag)){this.cancel(context);return InputResult.Consumed;}
     if((event.state?.modifiers.ctrl||event.state?.modifiers.meta)&&event.key.toLowerCase()==="c")return copySketchSelection(context)?InputResult.Consumed:InputResult.Ignored;
     if((event.state?.modifiers.ctrl||event.state?.modifiers.meta)&&event.key.toLowerCase()==="x"){
       const entities=localSketchSelection(context.viewport.currentSelections?.()??[],context);if(!entities.length||!copySketchSelection(context))return InputResult.Ignored;
@@ -360,7 +390,7 @@ export class SelectTool implements CadTool {
     }
     return InputResult.Ignored;
   }
-  cancel(context: ToolContext): void { this.stopEntityDrag(context);this.deletionGeneration++;this.dimensionPointer = undefined;this.stopPointDrag(context); this.lastDimensionClick = undefined;context.viewport.cancelDimensionDrag(); }
+  cancel(context: ToolContext): void { this.stopEntityDrag(context);this.deletionGeneration++;this.annotationPointer = undefined;this.stopPointDrag(context); this.lastAnnotationClick = undefined;context.viewport.cancelDimensionDrag(); }
 }
 
 export class ProjectExternalGeometrySketchTool implements CadTool {

@@ -1,14 +1,15 @@
 import {registerDocumentState,type DocumentSessions} from '../../cad/document/document-session';
 import type {DocumentStructureNode,DocumentView} from '../../types';
 
-export type TreeRevealIntent={documentId:string;entityId:string;occurrence?:string;kind?:string;expandTarget?:boolean;reason:'CREATE'|'EDIT'|'LOCATE'|'ACTIVATE'};
+export type TreeRevealIntent={documentId:string;entityId:string;ownerEntityId?:string;occurrence?:string;kind?:string;expandTarget?:boolean;reason:'CREATE'|'EDIT'|'LOCATE'|'ACTIVATE'};
 export const treeRevealState=registerDocumentState<{sequence:number;intent?:TreeRevealIntent}>('workbench.tree.reveal');
 export function requestTreeReveal(sessions:DocumentSessions,host:string,intent:TreeRevealIntent){const previous=sessions.read(host,treeRevealState);sessions.write(host,treeRevealState,{sequence:(previous?.sequence??0)+1,intent})}
 
-type RevealNode={key:string;kind?:string;documentId?:string;entityId?:string;instancePath?:{canonical:string};children?:RevealNode[]};
+type RevealNode={key:string;kind?:string;documentId?:string;entityId?:string;ownerEntityId?:string;instancePath?:{canonical:string};children?:RevealNode[]};
 export function treeRevealPath(nodes:RevealNode[],intent:TreeRevealIntent):string[]|undefined {
  for(const node of nodes){
-  if(node.entityId===intent.entityId&&node.documentId===intent.documentId&&(!intent.kind||node.kind===intent.kind)&&(intent.occurrence===undefined||(node.instancePath?.canonical??'')===intent.occurrence))return [node.key];
+  if(node.entityId===intent.entityId&&node.documentId===intent.documentId&&
+     (!intent.ownerEntityId||node.ownerEntityId===intent.ownerEntityId)&&(!intent.kind||node.kind===intent.kind)&&(intent.occurrence===undefined||(node.instancePath?.canonical??'')===intent.occurrence))return [node.key];
   const nested=node.children&&treeRevealPath(node.children,intent);if(nested)return [node.key,...nested];
  }
 }

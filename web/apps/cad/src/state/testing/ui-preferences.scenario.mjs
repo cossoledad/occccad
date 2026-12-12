@@ -25,6 +25,13 @@ try {
   assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["ENDPOINT","GRID"]}},16).captureSettings.sketch,["ENDPOINT","GRID"]);
   assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["CURVE"]}},17).captureSettings.sketch,["CURVE","AXIS"]);
   assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["CURVE"]}},18).captureSettings.sketch,["CURVE"]);
+  const legacy=["GRID","ORIGIN","POINT","ENDPOINT","CENTER","MIDPOINT","CURVE"];
+  const migratedSnaps=(sketch,version)=>migrateUIPreferences({captureSettings:{sketch}},version).captureSettings.sketch;
+  assert.deepEqual(migratedSnaps(legacy,8),defaults.captureSettings.sketch);
+  assert(migratedSnaps([...legacy,"AXIS"],18).includes("INTERSECTION"));
+  const optedOut=ALL_CAPTURE_SETTINGS.sketch.filter(kind=>kind!=="INTERSECTION");
+  assert.deepEqual(migratedSnaps(optedOut,18),optedOut);
+  assert.deepEqual(migratedSnaps([...legacy,"AXIS"],19),[...legacy,"AXIS"]);
   const explicit = migrateUIPreferences(prior,17);
   assert.equal(explicit.showAllSketchConstraints,false);
   assert.equal(explicit.gridVisibility.sketch,true);

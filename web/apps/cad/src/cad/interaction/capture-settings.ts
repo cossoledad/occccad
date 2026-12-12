@@ -20,6 +20,10 @@ export const ALL_CAPTURE_SETTINGS: CaptureSettings = {
   sketch: [...SKETCH_SNAP_KINDS],
 };
 
+export const POINT_CAPTURE_SETTINGS: CaptureSettings = {
+  enabled:true, selection:["POINT"], sketch:["GRID","ORIGIN","POINT","ENDPOINT","CENTER","MIDPOINT","INTERSECTION"],
+};
+
 export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   ...ALL_CAPTURE_SETTINGS,
   sketch: SKETCH_SNAP_KINDS.filter(kind => kind !== "GRID"),

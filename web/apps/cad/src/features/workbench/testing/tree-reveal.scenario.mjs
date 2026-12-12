@@ -7,6 +7,11 @@ try{
  assert.deepEqual(treeRevealPath(nodes,{documentId:'part',entityId:'same',occurrence:'b'}),['root','b']);
  assert.deepEqual(treeRevealPath(nodes,{documentId:'part',entityId:'p',kind:'PARAMETER',occurrence:'a'}),['root','a','a:p']);
  assert.equal(treeRevealPath(nodes,{documentId:'another',entityId:'same'}),undefined);
+ const badges=['first','other'].map(ownerEntityId=>({key:ownerEntityId,ownerEntityId,kind:'SKETCH_CONSTRAINT',documentId:'part',entityId:'same',instancePath:{canonical:'a'}}));
+ const intent={documentId:'part',ownerEntityId:'other',entityId:'same',kind:'SKETCH_CONSTRAINT',occurrence:'a'};
+ assert.deepEqual(treeRevealPath(badges,intent),['other']);
+ assert.equal(treeRevealPath(badges,{...intent,occurrence:'b'}),undefined);
+ assert.equal(treeRevealPath(badges,{...intent,ownerEntityId:'absent'}),undefined);
  assert.deepEqual(revealExpansion(['root','manual','old-auto'],['root','old-auto'],['root','new','target']),{expanded:['manual','root','new'],automatic:['root','new']});
  assert.deepEqual(revealExpansion(['manual'],[],['root','instance'],true),{expanded:['manual','root','instance'],automatic:['root','instance']});
  const before={document:{id:'doc'},structureTree:{id:'root',kind:'PART',documentId:'doc',entityId:'doc',children:[]}};

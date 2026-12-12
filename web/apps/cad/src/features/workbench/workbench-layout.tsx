@@ -5,15 +5,15 @@ import { MIN_STRUCTURE_TREE_WIDTH, MAX_STRUCTURE_TREE_WIDTH, useUIPreferences } 
 
 type WorkbenchLayoutProps = {
   commands: ReactNode; tree: ReactNode; inspector: ReactNode; children: ReactNode; status: ReactNode;
+  treeOpen:boolean; onTreeChange:(open:boolean)=>void;
   inspectorOpen: boolean; onInspectorChange: (open: boolean) => void;lightScene?:boolean;
 };
 
 /** Presentation and panel lifecycle only. Model/command ownership stays in Workbench. */
 export function WorkbenchLayout({ commands, tree, inspector, children, status,
-  inspectorOpen, onInspectorChange,lightScene=false }: WorkbenchLayoutProps) {
+  treeOpen, onTreeChange, inspectorOpen, onInspectorChange,lightScene=false }: WorkbenchLayoutProps) {
   const width = useUIPreferences((state) => state.structureTreeWidth);
   const setWidth = useUIPreferences((state) => state.setStructureTreeWidth);
-  const [treeOpen, setTreeOpen] = useState(true);
   const treeId = useId();
   const inspectorId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -82,7 +82,7 @@ export function WorkbenchLayout({ commands, tree, inspector, children, status,
           aria-description={`当前宽度 ${Math.round(panelWidth)} 像素。点击收起；拖动或使用左右方向键调整宽度。`}
           onClick={(event) => {
             if (event.detail !== 0 && suppressClick.current) { suppressClick.current = false; return; }
-            setTreeOpen(false);
+            onTreeChange(false);
           }}
           onKeyDown={(event) => {
             if (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) return;
@@ -112,7 +112,7 @@ export function WorkbenchLayout({ commands, tree, inspector, children, status,
       </aside>
       <main className="workbench-stage"><section className="viewport-frame" aria-label="三维视口">{children}
         {!treeOpen && <Button className="workbench-tree-restore" icon={<MenuUnfoldOutlined />}
-          aria-label="展开模型结构" aria-expanded={false} aria-controls={treeId} onClick={() => setTreeOpen(true)} />}
+          aria-label="展开模型结构" aria-expanded={false} aria-controls={treeId} onClick={() => onTreeChange(true)} />}
         {!inspectorOpen && <Button className="workbench-inspector-toggle" icon={<MenuFoldOutlined />}
           aria-label="展开属性面板" title="属性与历史" aria-expanded={false} aria-controls={inspectorId}
           onClick={() => onInspectorChange(true)} />}

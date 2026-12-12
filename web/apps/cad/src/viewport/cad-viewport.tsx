@@ -105,6 +105,7 @@ type Props = {
   solidDisplay: SolidDisplaySettings;
   treeVisibilityOverrides: TreeVisibilityOverrides;
   onSelectionsChange: (selections: SelectionItem[]) => void;
+  onRevealSketchConstraint: (selection:Extract<SelectionItem,{kind:"sketch-constraint"}>)=>void;
   onPreselectionChange: (selection: Selection) => void;
   onSketchOperations: (featureID: string, operations: SketchOperation[],intent?:SketchCommitIntent) => Promise<SketchCommitResult>;
   onDimensionOperations: (featureID:string,operations:SketchOperation[],intent?:SketchCommitIntent)=>Promise<unknown>;
@@ -157,6 +158,7 @@ export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadView
     if (!host.current) return;
     const instance = new CadViewportEngine(host.current, {
       selectionsChanged: (selections) => callbacks.current.onSelectionsChange(selections),
+      revealSketchConstraint: selection=>callbacks.current.onRevealSketchConstraint(selection),
       preselectionChanged: (selection) => callbacks.current.onPreselectionChange(selection),
       sketchOperations: async (featureID, operations,intent) => {const result=await callbacks.current.onSketchOperations(featureID, operations,intent);return result?inputDisplay(result,callbacks.current):result},
       sketchCommandChanged:state=>{setSketchCommand(state);callbacks.current.onSketchCommandStateChange?.(state);},

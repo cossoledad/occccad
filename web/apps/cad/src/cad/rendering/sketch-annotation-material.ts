@@ -5,7 +5,7 @@ import type { SketchColors } from "./sketch-colors";
 export type SketchAnnotationIssue = "CONFLICTING" | "REDUNDANT";
 type AnnotationRole = "constraint" | "generated" | "dimension" | "reference" | "preview";
 
-export const SKETCH_BADGE_SIZE = 22;
+export const SKETCH_BADGE_SIZE = 20;
 const iconMasks = new Map<string, THREE.CanvasTexture>();
 
 /** Rasterize the shared 20-unit icon artwork once into a neutral opacity mask. */
@@ -124,7 +124,7 @@ export class SketchAnnotationMaterial extends THREE.ShaderMaterial {
     this.uniforms.uInk.value.setHex(issueColor ?? (badge ? undefined : accent) ?? ink);
     this.uniforms.uFill.value.setHex(colors.annotationFill);
     this.uniforms.uBorder.value.setHex(accent ?? issueColor ?? colors.annotationBorder);
-    this.uniforms.uBorderWidth.value = accent === undefined ? 1 : 2;
+    this.uniforms.uBorderWidth.value = accent === undefined ? .6 : 1.6;
     this.uniforms.uOpacity.value = inactive && accent === undefined ? .72 : 1;
     this.depthTest = inactive;
   }

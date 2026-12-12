@@ -65,6 +65,15 @@ function offerLineCrossings(lines: SnapLine[], pixels: (point: Vec2) => number, 
   }
 }
 
+// Use the same rule for analytic lines and Worker crossings. At a shared
+// vertex keep the existing point identity. Nearby but distinct points must
+// not mask the crossing when the cursor is closer to it.
+export function preferSketchCrossing(current:SketchSnapResult|undefined, distancePixels:number):boolean {
+  if (!current || ["AXIS","GRID","CURVE","MIDPOINT"].includes(current.kind)) return true;
+  const tie = current.kind==="INTERSECTION" ? 0 : 0.5;
+  return distancePixels + tie < current.distancePixels;
+}
+
 export function resolveSketchSnap(raw: Vec2, entities: SketchEntity[], pixelsPerUnit: number,
   gridSpacing = 10, thresholdPixels = 11,
   enabled: readonly SketchSnapCaptureKind[] = DEFAULT_CAPTURE_SETTINGS.sketch,
@@ -148,7 +157,9 @@ export function resolveSketchSnap(raw: Vec2, entities: SketchEntity[], pixelsPer
     offer(grid, "GRID", 100, undefined, undefined, 8);
   }
   candidates.sort((left, right) => right.priority - left.priority || left.distancePixels - right.distancePixels);
-  const best = candidates[0];
+  let best = candidates[0];
+  const crossing = candidates.find(candidate=>candidate.kind==="INTERSECTION");
+  if (crossing && preferSketchCrossing(best,crossing.distancePixels)) best=crossing;
   if (!best) return undefined;
   const result: SketchSnapResult = { point: best.point, kind: best.kind, distancePixels: best.distancePixels };
   if (best.axis) result.axis = best.axis;

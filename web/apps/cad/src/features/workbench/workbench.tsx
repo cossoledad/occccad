@@ -348,6 +348,7 @@ export function Workbench() {
 	const assemblyInteractionID = useRef<string>(randomUUID());
   const assemblyPreviewActor = useRef<ReturnType<typeof createAssemblyPreviewActor> | undefined>(undefined);
   const [assemblyPreviewSnapshot, setAssemblyPreviewSnapshot] = useState(() => createAssemblyPreviewActor().getSnapshot());
+  const [treeOpen,setTreeOpen]=useState(true);
   const inspectorOpen = useUIPreferences((state) => state.inspectorOpen);
   const setInspectorOpen = useUIPreferences((state) => state.setInspectorOpen);
   const treeVisibilityOverrides = useUIPreferences((state) => state.treeVisibilityOverrides);
@@ -1850,7 +1851,7 @@ onToggleConstruction:(node)=>{
       const m=updated.product?.kinematics?.mechanisms.find(v=>v.id===input.mechanismId);motionSources.current=m?[...new Set([...(input.sourceMechanismIds??[]),m.id])]:[];const poses=m?prepared.instancePoses.map(v=>({instanceId:v.instanceId,...(m.poses?.[v.instanceId]??{translation:v.translation,rotation:v.rotation})})):(updated.product?.instances??[]).map(v=>({instanceId:v.id,translation:v.translation,rotation:v.rotation??[0,0,0,1] as [number,number,number,number]}));setMotionAcceptedFrame(poses);setMechanismDefinition(m);setMotionPosePreview(undefined);setMotionDisplay(undefined);await refresh(updated);
       return {view:updated,baseRevisionId:input.baseRevisionId,mechanism:m,instancePoses:poses}
     }} onApply={async motionApply=>{const updated=await motionMutation.mutateAsync(()=>api.command(view.document.id,{type:"APPLY_MOTION_FRAME",versionId:view.document.versionId,motionApply}));setMotionAcceptedFrame((updated.product?.instances??[]).map(v=>({instanceId:v.id,translation:v.translation,rotation:v.rotation??[0,0,0,1]})));setMechanismDefinition(undefined);setMotionPosePreview(undefined);setMotionDisplay(undefined);store.setSelections([]);await refresh(updated)}} onPlayback={setMotionDisplay} onHighlight={store.setSelections} onClose={()=>{replaceRouteQuery(params=>{for(const key of ["application","mechanismId","mechanismSources","applicationRevision"])params.delete(key)});motionSources.current=[];setMotionAcceptedFrame(undefined);setMotionSession(undefined);setMechanismDefinition(undefined);setMotionPosePreview(undefined);setMotionDisplay(undefined);store.setSelections([])}}/>}
-    <WorkbenchLayout
+    <WorkbenchLayout treeOpen={treeOpen} onTreeChange={setTreeOpen}
       inspectorOpen={inspectorOpen} onInspectorChange={setInspectorOpen} lightScene={sceneBackgroundIsLight(sceneSettings)}
 
       commands={<WorkbenchCommands documentSessions={documentSessions} hostDocumentId={documentID} toolbars={visibleToolbars} workbench={activeWorkbench} catalog={toolbarCatalog.data} tabs={activeTabs} />}
@@ -1944,6 +1945,15 @@ onToggleConstruction:(node)=>{
           sketchPlane={motionDisplay?undefined:store.sketchPlane} activeSketchID={motionDisplay?undefined:store.activeSketchID} activeToolID={motionDisplay?"select":store.activeToolID} navigationProfile={navigationProfile} catiaRotationSphereVisible={catiaRotationSphereVisible}
           propertyPreview={objectPreview} sceneSettings={sceneSettings} gridVisibility={{...gridVisibility,scene:true}} referenceVisibility={referenceVisibility} solidDisplay={solidDisplay}
           datumPreview={datumPreview} curveInputs={curveInputs} featureSelection={featureSelection} featureInputArtifacts={viewportInputs} featureInputBoundary={inputBoundary} preferredLengthUnit={lengthUnit} captureSettings={captureSettings} onSelectionsChange={store.setSelections} onPreselectionChange={store.setPreselection} onSketchOperations={editSketch} onDimensionOperations={editSketch} onSketchIntersections={(id,input,signal)=>api.sketchIntersections(id,input,signal)} onSketchPreview={(featureId,operations,signal)=>{if(!editingView||store.activeSketchID!==featureId)return Promise.reject(new Error("草图预览上下文已结束"));if(historicalSketchId&&activeInstancePath&&!contextScopeForView(editingView))return Promise.reject(new Error("关联输入尚未就绪"));return api.previewCommand(editingView.document.id,commandForView(editingView,{type:"EDIT_SKETCH",versionId:editingView.document.versionId,sketchId:featureId,operations}),signal);}} onSketchReceiptCheck={async receipt=>{const updated=await command.mutateAsync(()=>api.command(receipt.ownerDocumentId,{...(receipt.intent.context??commandForView(editingView!,{})),type:"EDIT_SKETCH",versionId:receipt.intent.baseVersionId,sketchId:receipt.featureId,operations:receipt.operations,requestId:receipt.intent.requestId}));await refresh(updated);return updated;}}
+          onRevealSketchConstraint={selection=>{
+            const owner=selection.ownerDocumentId??selection.documentId;
+            if(!owner||selection.featureId!==store.activeSketchID)return;
+            setTreeOpen(true);
+            requestTreeReveal(documentSessions,documentID,{
+              documentId:owner,ownerEntityId:selection.featureId,entityId:selection.constraintId,kind:"SKETCH_CONSTRAINT",
+              occurrence:selection.occurrencePath??"",reason:"LOCATE",
+            });
+          }}
           onSketchReceiptChange={setSketchReceipt} onSketchCommandStateChange={setSketchCommandState} onToolUseComplete={store.completeToolUse} onActiveToolChange={id=>{setPublicationChoice(undefined);store.setActiveTool(id)}}
 		  onAssemblyConstraint={(toolKind, references,groupMembers) => {
             const issue = references.flatMap((reference) => {

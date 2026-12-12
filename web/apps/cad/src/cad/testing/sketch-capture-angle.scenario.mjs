@@ -23,6 +23,12 @@ try{
   assert.equal(resolve([20,25],['INTERSECTION'],[across,{...upright,suppressed:true}]),undefined);
   assert.equal(resolve([20,25],['INTERSECTION'],[across,{...upright,end:{x:20,y:24}}]),undefined);
   assert.equal(resolve([20,25],undefined,[across,{...upright,end:{x:20,y:25}}]).kind,'ENDPOINT');
+  const nearby={...upright,start:{x:20,y:25-10/scale}};
+  for(const pair of [[nearby,across],[across,nearby]]){
+   assert.equal(resolve([20,25-1/scale],undefined,pair).kind,'INTERSECTION','distinct endpoint cannot mask the closer crossing');
+   assert.equal(resolve([20,25-9/scale],undefined,pair).kind,'ENDPOINT');
+   assert.equal(resolve([20,25-5/scale],undefined,pair).kind,'ENDPOINT','equal distance retains the existing point');
+  }
   assert.equal(resolve([0,25]).intersection.references.find(r=>!r.entityId).target,'SKETCH_Y_AXIS');
   assert.equal(resolve([0,25],['INTERSECTION']),undefined);
   assert.equal(resolve([0,0]).kind,'ORIGIN');

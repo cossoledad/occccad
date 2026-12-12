@@ -396,6 +396,10 @@ try {
   assert.equal(additivePick, true);
 
   let dimensionDragUpdates=0,dimensionDragFinished=0,dimensionEdits=0;
+  const revealed=[];
+  let annotation={kind:"sketch-constraint",featureId:"sketch",constraintId:"length"};
+  viewport.selectionAt=()=>annotation;
+  viewport.revealSketchConstraint=selection=>revealed.push(selection.constraintId);
   viewport.beginDimensionDrag=()=>true;
   viewport.updateDimensionDrag=()=>{dimensionDragUpdates+=1;};
   viewport.finishDimensionDrag=()=>{dimensionDragFinished+=1;};
@@ -415,6 +419,22 @@ try {
   assert.equal(dimensionEdits,1);
   viewport.beginDimensionDrag=()=>false;
   viewport.editDimensionAt=()=>false;
+  assert.deepEqual(revealed,["length"]);
+  const oldRetain=viewport.retainSelections;
+  viewport.retainSelections=()=>{};
+  const clickBadge=(id,time)=>{
+    annotation={...annotation,constraintId:id};
+    assert.equal(dimensionSelector.pointerDown(firstClickDown,context),"capture");
+    dimensionSelector.pointerUp({...pointer(8,8,"up"),originalEvent:{timeStamp:time}},context);
+  };
+  clickBadge("horizontal",400);clickBadge("parallel",500);
+  assert.deepEqual(revealed,["length"],"two different overlapping badges never form a double click");
+  clickBadge("parallel",600);
+  assert.deepEqual(revealed,["length","parallel"]);
+  assert.equal(dimensionEdits,1);
+  assert.equal(dimensionDragFinished,3,"badge gestures do not finish dimension drags");
+  viewport.retainSelections=oldRetain;
+  viewport.selectionAt=()=>null;
 
   const {AssemblyConstraintTool,AssemblyMoveTool,assemblyGeometryRef}=await server.ssrLoadModule("/src/cad/tool/cad-tool.ts");
   assert.deepEqual(assemblyGeometryRef({kind:"edge",id:"edge",instanceId:"a",geometryKey:"g",topologyId:7}),

@@ -4,7 +4,7 @@ import { DEFAULT_GRID_VISIBILITY, normalizeGridVisibility, type GridVisibility, 
 import { normalizePanelPosition, type PanelPosition } from "../utils/panel-position";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { ALL_CAPTURE_SETTINGS, DEFAULT_CAPTURE_SETTINGS, normalizeCaptureSettings, type CaptureSettings,
+import { ALL_CAPTURE_SETTINGS, DEFAULT_CAPTURE_SETTINGS, POINT_CAPTURE_SETTINGS, normalizeCaptureSettings, type CaptureSettings,
   type SelectionCaptureKind, type SketchSnapCaptureKind } from "../cad/interaction/capture-settings";
 import type { NavigationProfileID } from "../cad/navigation/navigation-profile";
 import { migrateTreeVisibilityOverrides, type TreeVisibilityOverrides } from "../cad/interaction/tree-visibility";
@@ -117,6 +117,13 @@ export function migrateUIPreferences(persisted:unknown,version:number) {
     if (version < 18 && captureSettings.sketch.includes("CURVE") && !captureSettings.sketch.includes("AXIS")) {
       captureSettings.sketch.push("AXIS");
     }
+    // Older installs persisted every then-available snap, with AXIS appended
+    // last by v18. Match that order only, not a modern explicit opt-out.
+    if (version < 19) {
+      const legacy=["GRID","ORIGIN","POINT","ENDPOINT","CENTER","MIDPOINT","CURVE","AXIS"];
+      if (captureSettings.sketch.length===legacy.length && legacy.every((kind,i)=>kind===captureSettings.sketch[i]))
+        captureSettings.sketch.push("INTERSECTION");
+    }
     // v16 stored defaults even when the user never visited the sketch settings.
     // Preserve custom snap filters and the independently configured scene grid.
     if (version < 17) {
@@ -185,8 +192,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
     sketch: state.captureSettings.sketch.includes(kind)
       ? state.captureSettings.sketch.filter((item) => item !== kind) : [...state.captureSettings.sketch, kind] } })),
   captureAll: () => set({ captureSettings: structuredClone(ALL_CAPTURE_SETTINGS) }),
-  capturePointsOnly: () => set({ captureSettings: { enabled: true, selection: ["POINT"],
-    sketch: ["GRID", "ORIGIN", "POINT", "ENDPOINT", "CENTER", "MIDPOINT"] } }),
+  capturePointsOnly: () => set({ captureSettings: structuredClone(POINT_CAPTURE_SETTINGS) }),
   setDisplayLengthUnit: (displayLengthUnit) => set({ displayLengthUnit }),
   setDocumentLengthUnit: (documentID, unit) => set((state) => {
     const documentLengthUnits = { ...state.documentLengthUnits };
@@ -195,7 +201,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   }),
 }), {
   name: "occccad.ui-preferences.v1",
-  version: 18,
+  version: 19,
   migrate: migrateUIPreferences,
   partialize: (state) => ({ sceneSettings:state.sceneSettings,creationDefaults:state.creationDefaults, sketchLabelPositions:state.sketchLabelPositions, gridVisibility:state.gridVisibility, referenceVisibility: state.referenceVisibility, solidDisplay: state.solidDisplay, commandDialogPositions: state.commandDialogPositions, inspectorOpen: state.inspectorOpen, toolbarLayouts: state.toolbarLayouts,
     treeVisibilityOverrides: state.treeVisibilityOverrides, structureTreeWidth: state.structureTreeWidth,

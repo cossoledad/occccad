@@ -3,7 +3,7 @@ import {CommandDialog} from "../../cad/overlay/floating-panel";
 import {Button,Checkbox,ColorPicker,Input,InputNumber,Menu,Radio,Select,Space,Typography} from "antd";
 import {useState} from "react";
 import {CaptureSettingsPanel} from "../../cad/overlay/capture-settings-panel";
-import {ALL_CAPTURE_SETTINGS,DEFAULT_CAPTURE_SETTINGS} from "../../cad/interaction/capture-settings";
+import {ALL_CAPTURE_SETTINGS,DEFAULT_CAPTURE_SETTINGS,POINT_CAPTURE_SETTINGS} from "../../cad/interaction/capture-settings";
 import {DEFAULT_SCENE_SETTINGS,type SceneMetrics} from "../../cad/rendering/scene-settings";
 import {DEFAULT_REFERENCE_VISIBILITY,DEFAULT_SOLID_DISPLAY,DEFAULT_GRID_VISIBILITY} from "../../cad/rendering/display-settings";
 import {useUIPreferences,type DisplayLengthUnit} from "../../state/ui-preferences";
@@ -49,7 +49,7 @@ export function GlobalOptionsDialog({draft,patch,close,activeDocumentID,metrics}
    <Typography.Title level={5}>鼠标操作</Typography.Title>
    <Select aria-label="鼠标操作模式" value={draft.navigationProfile} onChange={navigationProfile=>patch({navigationProfile})} options={[{value:"default",label:"occccad"},{value:"catia",label:"3DEXPERIENCE CATIA"},{value:"solidworks",label:"SOLIDWORKS"}]}/>
    {draft.navigationProfile==="catia"&&<Checkbox checked={draft.catiaRotationSphereVisible} onChange={e=>patch({catiaRotationSphereVisible:e.target.checked})}>显示旋转球</Checkbox>}
-   <CaptureSettingsPanel settings={draft.captureSettings} onEnabledChange={enabled=>patch({captureSettings:{...draft.captureSettings,enabled}})} onSelectionToggle={kind=>patch({captureSettings:{...draft.captureSettings,selection:draft.captureSettings.selection.includes(kind)?draft.captureSettings.selection.filter(k=>k!==kind):[...draft.captureSettings.selection,kind]}})} onSketchToggle={kind=>patch({captureSettings:{...draft.captureSettings,sketch:draft.captureSettings.sketch.includes(kind)?draft.captureSettings.sketch.filter(k=>k!==kind):[...draft.captureSettings.sketch,kind]}})} onAll={()=>patch({captureSettings:structuredClone(ALL_CAPTURE_SETTINGS)})} onPointsOnly={()=>patch({captureSettings:{enabled:true,selection:["POINT"],sketch:["GRID","ORIGIN","POINT","ENDPOINT","CENTER","MIDPOINT"]}})}/>
+   <CaptureSettingsPanel settings={draft.captureSettings} onEnabledChange={enabled=>patch({captureSettings:{...draft.captureSettings,enabled}})} onSelectionToggle={kind=>patch({captureSettings:{...draft.captureSettings,selection:draft.captureSettings.selection.includes(kind)?draft.captureSettings.selection.filter(k=>k!==kind):[...draft.captureSettings.selection,kind]}})} onSketchToggle={kind=>patch({captureSettings:{...draft.captureSettings,sketch:draft.captureSettings.sketch.includes(kind)?draft.captureSettings.sketch.filter(k=>k!==kind):[...draft.captureSettings.sketch,kind]}})} onAll={()=>patch({captureSettings:structuredClone(ALL_CAPTURE_SETTINGS)})} onPointsOnly={()=>patch({captureSettings:structuredClone(POINT_CAPTURE_SETTINGS)})}/>
   </Space>}
   {page==="units"&&<Space orientation="vertical" className="global-options-fields">
    <CommandField label="默认长度单位" width="enum"><Select aria-label="默认长度单位" value={draft.displayLengthUnit} options={units} onChange={displayLengthUnit=>patch({displayLengthUnit:displayLengthUnit as DisplayLengthUnit})}/></CommandField>

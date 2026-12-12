@@ -99,7 +99,7 @@ import { visibilityResolverForView, type DisplayAddress, type VisibilityResolver
 import { sameSelection, sameSelections, selectionKey } from "../cad/interaction/selection-identity";
 import { resolveSketchReference, type SketchReferencePickKind } from "../cad/interaction/sketch-reference-pick";
 import { SketchSnapHint } from "../cad/rendering/sketch-snap-hint";
-import { resolveSketchSnap, type SketchSnapResult } from "../cad/interaction/sketch-snap";
+import { preferSketchCrossing, resolveSketchSnap, type SketchSnapResult } from "../cad/interaction/sketch-snap";
 import { allowsSelection, allowsSelectionInContext, DEFAULT_CAPTURE_SETTINGS, type CaptureSettings } from "../cad/interaction/capture-settings";
 import { NavigationController, type NavigationSnapshot } from "../cad/navigation/navigation-controller";
 import { navigationCursor } from "../cad/navigation/navigation-cursor";
@@ -137,6 +137,7 @@ type Callbacks = {
   documentDisplayed?:(documentId:string,revisionId:string)=>void;
   sceneMetricsChanged?:(metrics:import("../cad/rendering/scene-settings").SceneMetrics)=>void;
   selectionsChanged: (selections: SelectionItem[]) => void;
+  revealSketchConstraint: (selection:Extract<SelectionItem,{kind:"sketch-constraint"}>)=>void;
   preselectionChanged: (selection: Selection) => void;
   sketchOperations: (featureID: string, operations: SketchOperation[], intent?:SketchCommitIntent) => Promise<SketchCommitResult>;
   sketchCommandChanged?: (state:SketchCommandState|undefined)=>void;
@@ -3847,10 +3848,9 @@ export class CadViewportEngine {
     return this.featureSelection ? featureSelectionHit(raw, this.featureSelection) : this.selectionMode.project(projectSketchFeatureSelection(raw, this.activeSketchID));
   }
 
-  private dimensionConstraintAt(x: number, y: number) {
-    const selection = this.hitTest(x, y);
+  private dimensionConstraintAt(selection: Extract<SelectionItem,{kind:"sketch-constraint"}>) {
     const sketchView = this.sketchView();
-    if (!selection || selection.kind !== "sketch-constraint" || !sketchView) return undefined;
+    if (!sketchView) return undefined;
     const feature = sketchView.part?.features.find((candidate) => candidate.id === selection.featureId);
     const constraint = feature?.sketch?.constraints.find((candidate) => candidate.id === selection.constraintId);
     if (!constraint || !isDimensionConstraintKind(constraint.kind)) return undefined;
@@ -3878,9 +3878,9 @@ export class CadViewportEngine {
   }
   private dimensionGestureScope():string {const view=this.sketchView();return JSON.stringify([view?.document.id,view?.document.versionId,this.activeSketchID,this.editContext?.occurrencePath]);}
 
-  private beginDimensionDrag(x: number, y: number): boolean {
+  private beginDimensionDrag(x: number, y: number, selection: Extract<SelectionItem,{kind:"sketch-constraint"}>): boolean {
     if (!this.sketchPlane || !this.activeSketchID) return false;
-    const hit = this.dimensionConstraintAt(x, y);
+    const hit = this.dimensionConstraintAt(selection);
     if (!hit || hit.selection.featureId !== this.activeSketchID) return false;
     this.selectMany([hit.selection]);
     const root = this.selectable.get(`sketch-constraint:${hit.selection.id}`);
@@ -3961,8 +3961,8 @@ export class CadViewportEngine {
     this.dimensionDrag = undefined; this.clearReferencePreview(); this.invalidate();
   }
 
-  private editDimensionAt(x: number, y: number): boolean {
-    const hit = this.dimensionConstraintAt(x, y);
+  private editDimensionAt(x: number, y: number, selection: Extract<SelectionItem,{kind:"sketch-constraint"}>): boolean {
+    const hit = this.dimensionConstraintAt(selection);
     if (!hit || hit.selection.featureId !== this.activeSketchID ||
       (hit.constraint.unit !== "mm" && hit.constraint.unit !== "deg")) return false;
     return this.requestDimensionEdit(hit.selection, x, y);
@@ -4119,7 +4119,7 @@ export class CadViewportEngine {
     this.intersectionTicket = "";
     if (this.captureSettings.enabled && this.captureSettings.sketch.includes("INTERSECTION")
         && snapEntities.some(e => e.kind !== "LINE" && e.kind !== "POINT")
-        && (!snap || ["AXIS","GRID","CURVE","MIDPOINT","INTERSECTION"].includes(snap.kind))) {
+        && preferSketchCrossing(snap,0)) {
       const scope = this.dimensionGestureScope(), tool = this.activeToolID;
       const ticket = JSON.stringify([scope,tool,raw,excludedEntityId,geometryOnly]);
       this.intersectionTicket = ticket;
@@ -4132,7 +4132,7 @@ export class CadViewportEngine {
       },excludedEntityId,true).find(h=>h.constraintSupported);
       if (hit) {
         const p=screen(hit.point), d=Math.hypot(p[0]-first[0],p[1]-first[1]);
-        if (snap?.kind !== "INTERSECTION" || d < snap.distancePixels)
+        if (preferSketchCrossing(snap,d))
           snap={kind:"INTERSECTION",point:hit.point,distancePixels:d,intersection:hit};
       }
     }
@@ -4458,11 +4458,12 @@ export class CadViewportEngine {
         this.callbacks.dimensionCreateRequested({ mode: "create", featureId: this.activeSketchID, kind,
           references: [...references], labelPosition, value, unit, x, y,angleSector });
       },
-      beginDimensionDrag: (x, y) => this.beginDimensionDrag(x, y),
+      beginDimensionDrag: (x, y, selection) => this.beginDimensionDrag(x, y, selection),
+      revealSketchConstraint: selection => this.callbacks.revealSketchConstraint(selection),
       updateDimensionDrag: (x, y) => this.updateDimensionDrag(x, y),
       finishDimensionDrag: () => this.finishDimensionDrag(),
       cancelDimensionDrag: () => this.cancelDimensionDrag(),
-      editDimensionAt: (x, y) => this.editDimensionAt(x, y),
+      editDimensionAt: (x, y, selection) => this.editDimensionAt(x, y, selection),
       clearReferencePreview: () => this.clearReferencePreview(),
       clearReferenceHover:()=>this.clearReferenceHover(),
       clearInteractionSelection:()=>{this.select(null,true);this.preselect(null,true);this.clearReferencePreview();this.clearSnapPreview();},

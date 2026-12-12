@@ -190,6 +190,7 @@ try{
   const dragStale=new SelectTool();dragStale.pointerDown(pointer(80,90),context);scope={...scope,versionId:"new-head"};
   dragStale.pointerUp(pointer(95,110,"up"),context);assert.equal(operations.length,dragCancelCount,"changed revision cancels gesture");
 
+  context.viewport.selectionAt=()=>({kind:"sketch-constraint",constraintId:"driver",featureId:"sketch"});
   const labelTargets=[];let labelFinishes=0;
   context.viewport.beginDimensionDrag=()=>true;context.viewport.updateDimensionDrag=(x,y)=>labelTargets.push([x,y]);context.viewport.finishDimensionDrag=()=>labelFinishes++;
   const labelDrag=new SelectTool(),beforeLabel=operations.length;labelDrag.pointerDown(pointer(5,5),context);labelDrag.pointerMove(pointer(8,8,"move"),context);labelDrag.pointerUp(pointer(15,12,"up"),context);
