@@ -5,22 +5,28 @@ package workspace
 import (
 	"encoding/json"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/occccad/occccad/internal/geometry"
 )
 
 func TestSketchWorkflowConstrainedDragPreviewHistory(t *testing.T) {
 	f := newSketchWorkflowFixture(t)
 	p := func(x, y float64) *SketchPoint2 { return &SketchPoint2{X: x, Y: y} }
-	a, b, junction := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	a, b, junction, isolated := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	before := f.edit(workflowEntity(SketchEntity{ID: a, Kind: "LINE", Role: "PROFILE", Start: p(0, 0), End: p(10, 0)}),
 		workflowEntity(SketchEntity{ID: b, Kind: "LINE", Role: "PROFILE", Start: p(10, 0), End: p(10, 10)}),
+		workflowEntity(SketchEntity{ID: isolated, Kind: "CIRCLE", Role: "CONSTRUCTION", Center: p(-15, 8), Radius: 4}),
 		workflowEntity(SketchEntity{ID: junction, Kind: "POINT", Role: "CONSTRUCTION", Point: p(10, 0)}),
 		workflowConstraint(SketchConstraint{ID: uuid.NewString(), Kind: "COINCIDENT", References: []SketchGeometryRef{workflowRef(a, "END"), workflowRef(junction, "POINT")}}),
 		workflowConstraint(SketchConstraint{ID: uuid.NewString(), Kind: "COINCIDENT", References: []SketchGeometryRef{workflowRef(b, "START"), workflowRef(junction, "POINT")}}),
 		workflowConstraint(SketchConstraint{ID: uuid.NewString(), Kind: "LENGTH", References: []SketchGeometryRef{workflowRef(a, "WHOLE")}, Value: workflowValue(10), Unit: "mm"}))
 	original := f.sketch(before)
+	if len(original.Solve.Components) != 2 {
+		t.Fatalf("unexpected diagnostic partition: %+v", original.Solve)
+	}
 	relations, _ := json.Marshal(original.Constraints)
 	parameters, _ := json.Marshal(before.Part.Parameters)
 	identity := map[string][2]string{}
@@ -51,6 +57,11 @@ func TestSketchWorkflowConstrainedDragPreviewHistory(t *testing.T) {
 				t.Fatal("drag changed stable endpoints")
 			}
 		}
+		for _, e := range original.Entities {
+			if e.ID == isolated && !reflect.DeepEqual(e, byID[isolated]) {
+				t.Fatalf("unrelated circle changed: %+v", byID[isolated])
+			}
+		}
 		source, neighbor, point := byID[a], byID[b], byID[junction]
 		if math.Hypot(source.Start.X-3, source.Start.Y-4) > 1e-6 || math.Hypot(source.End.X-(3+10*math.Cos(.5)), source.End.Y-(4+10*math.Sin(.5))) > 1e-6 {
 			t.Fatalf("target not reached: %+v", source)
@@ -66,7 +77,18 @@ func TestSketchWorkflowConstrainedDragPreviewHistory(t *testing.T) {
 	candidate := *original
 	candidate.Entities = preview.SketchCandidates[0].Entities
 	check(&candidate)
+	coldCtx := geometry.WithPartRuntime(f.ctx, geometry.PartRuntimeOptions{ForceCold: true})
+	fresh, err := f.service.PreviewCommand(coldCtx, f.documentID, CommandRequest{RequestID: uuid.NewString(), ActorID: f.actor, Type: "EDIT_SKETCH", SketchID: f.sketchID, Operations: []SketchOperation{op}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fresh.SketchCandidates, preview.SketchCandidates) {
+		t.Fatal("cold and warm drag candidates differ")
+	}
 	after := f.edit(op)
+	if !reflect.DeepEqual(f.sketch(after).Solve.Components, original.Solve.Components) {
+		t.Fatal("rigid drag changed component diagnostics")
+	}
 	check(f.sketch(after))
 	gotParameters, _ := json.Marshal(after.Part.Parameters)
 	if string(gotParameters) != string(parameters) {

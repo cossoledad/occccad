@@ -3109,15 +3109,39 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 		return nil
 	}
 	input.DragTargets = targets
-	placements := sketchDimensionPlacements(sketch)
+	var dragged map[string]bool
+	// Retain full conflict checking for sketches without a feasible baseline.
+	if len(targets) > 0 && (sketch.Solve.Status == string(geometry.SketchSolveFullyConstrained) ||
+		sketch.Solve.Status == string(geometry.SketchSolveUnderConstrained) || sketch.Solve.Status == string(geometry.SketchSolveRedundant)) {
+		components, err := sketchComponents(input)
+		if err != nil {
+			return err
+		}
+		input = components[0].model
+		dragged = map[string]bool{}
+		for _, id := range components[0].ids {
+			dragged[id] = true
+		}
+	}
+	var placements map[string]sketchDimensionPlacement
+	if len(targets) == 0 {
+		placements = sketchDimensionPlacements(sketch)
+	}
 	result, err := preparedResult(ctx, &service.prepared, "feature:"+model.Features[featureIndex].ID, input, func() (geometry.SketchSolve, error) {
-		return service.worker.SolveSketch(ctx, requestID+"/"+model.Features[featureIndex].ID, input)
+		solved, err := service.worker.SolveSketch(ctx, requestID+"/"+model.Features[featureIndex].ID, input)
+		if err != nil {
+			return geometry.SketchSolve{}, err
+		}
+		switch solved.Status {
+		case geometry.SketchSolveFullyConstrained, geometry.SketchSolveUnderConstrained, geometry.SketchSolveConflicting, geometry.SketchSolveRedundant:
+			return solved, nil
+		default:
+			// Failed attempts are not reusable solutions for later gestures.
+			return geometry.SketchSolve{}, fmt.Errorf("%w: sketch solve %s: %s", ErrValidation, solved.Status, solved.Diagnostic)
+		}
 	})
 	if err != nil {
 		return err
-	}
-	if result.Status != geometry.SketchSolveFullyConstrained && result.Status != geometry.SketchSolveUnderConstrained && result.Status != geometry.SketchSolveConflicting && result.Status != geometry.SketchSolveRedundant {
-		return fmt.Errorf("%w: sketch solve %s: %s", ErrValidation, result.Status, result.Diagnostic)
 	}
 	byID := map[string]geometry.SketchPoint{}
 	lines := map[string]geometry.SketchLine{}
@@ -3149,21 +3173,33 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 	}
 	for entityIndex := range sketch.Entities {
 		entity := &sketch.Entities[entityIndex]
-		if entity.Suppressed {
+		if entity.Suppressed || (dragged != nil && !dragged[entity.ID]) {
 			continue
 		}
 		if entity.Kind == "POINT" {
-			p := byID[entity.ID]
+			p, ok := byID[entity.ID]
+			if !ok {
+				return fmt.Errorf("%w: solver omitted %s %s", ErrValidation, entity.Kind, entity.ID)
+			}
 			entity.Point = &SketchPoint2{p.X, p.Y}
 		} else if entity.Kind == "LINE" {
-			l := lines[entity.ID]
+			l, ok := lines[entity.ID]
+			if !ok {
+				return fmt.Errorf("%w: solver omitted %s %s", ErrValidation, entity.Kind, entity.ID)
+			}
 			entity.Start = &SketchPoint2{l.StartX, l.StartY}
 			entity.End = &SketchPoint2{l.EndX, l.EndY}
 		} else if entity.Kind == "CIRCLE" {
-			circle := circles[entity.ID]
+			circle, ok := circles[entity.ID]
+			if !ok {
+				return fmt.Errorf("%w: solver omitted %s %s", ErrValidation, entity.Kind, entity.ID)
+			}
 			entity.Center, entity.Radius = &SketchPoint2{circle.CenterX, circle.CenterY}, circle.Radius
 		} else if entity.Kind == "ARC" {
-			arc := arcs[entity.ID]
+			arc, ok := arcs[entity.ID]
+			if !ok {
+				return fmt.Errorf("%w: solver omitted %s %s", ErrValidation, entity.Kind, entity.ID)
+			}
 			entity.Center, entity.Radius = &SketchPoint2{arc.CenterX, arc.CenterY}, arc.Radius
 			entity.StartAngle, entity.EndAngle = arc.StartAngle, arc.EndAngle
 		} else if entity.Kind == "ELLIPSE" {
@@ -3187,7 +3223,10 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 			entity.StartAngle = e.StartAngle
 			entity.EndAngle = e.EndAngle
 		} else if entity.Kind == "SPLINE" {
-			spline := splines[entity.ID]
+			spline, ok := splines[entity.ID]
+			if !ok {
+				return fmt.Errorf("%w: solver omitted %s %s", ErrValidation, entity.Kind, entity.ID)
+			}
 			entity.ControlPoints = entity.ControlPoints[:0]
 			for _, point := range spline.ControlPoints {
 				entity.ControlPoints = append(entity.ControlPoints, SketchPoint2{X: point[0], Y: point[1]})
@@ -3215,12 +3254,18 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 	if err := validateSketchCornerGeometry(sketch); err != nil {
 		return err
 	}
+	// Only geometry goes into APPLY_DRAG_RESULT. The ordinary admission
+	// solve owns full-sketch status, diagnostics and dimension placement.
+	if len(targets) > 0 {
+		sketch.Solve = SketchSolveState{Status: string(result.Status), Diagnostic: result.Diagnostic}
+		return nil
+	}
 	// Component diagnostics consume the same frozen geometry/constraints as the
 	// accepted solve. Keep them in the bounded preparation cache as well; editing
 	// a downstream solid must not repeat native component RPCs for unchanged input.
 	// @ marks an internal preparation entry, rather than a second graph node.
 	components, err := preparedResult(ctx, &service.prepared, "@sketch-components:"+model.Features[featureIndex].ID, input, func() ([]SketchSolveComponent, error) {
-		return service.solveSketchComponents(ctx, requestID+"/"+model.Features[featureIndex].ID, input)
+		return service.solveSketchComponents(ctx, requestID+"/"+model.Features[featureIndex].ID, input, result)
 	})
 	if err != nil {
 		return err
@@ -3244,133 +3289,6 @@ func publicSketchConstraintIDs(values []string) []string {
 		}
 	}
 	return result
-}
-
-func (service *Service) solveSketchComponents(ctx context.Context, requestID string, input geometry.SketchModel) ([]SketchSolveComponent, error) {
-	parent := map[string]string{}
-	for _, value := range input.Points {
-		parent[value.ID] = value.ID
-	}
-	for _, value := range input.Lines {
-		parent[value.ID] = value.ID
-	}
-	for _, value := range input.Circles {
-		parent[value.ID] = value.ID
-	}
-	for _, value := range input.Arcs {
-		parent[value.ID] = value.ID
-	}
-	for _, value := range input.Splines {
-		parent[value.ID] = value.ID
-	}
-	for _, e := range input.Ellipses {
-		parent[e.ID] = e.ID
-	}
-	for _, e := range input.EllipticalArcs {
-		parent[e.ID] = e.ID
-	}
-	var find func(string) string
-	find = func(id string) string {
-		if parent[id] != id {
-			parent[id] = find(parent[id])
-		}
-		return parent[id]
-	}
-	union := func(a, b string) {
-		a, b = find(a), find(b)
-		if a != b {
-			parent[b] = a
-		}
-	}
-	for _, constraint := range input.Constraints {
-		ids := []string{}
-		for _, ref := range constraint.References {
-			if _, ok := parent[ref.EntityID]; ok {
-				ids = append(ids, ref.EntityID)
-			}
-		}
-		for i := 1; i < len(ids); i++ {
-			union(ids[0], ids[i])
-		}
-	}
-	groups := map[string]map[string]bool{}
-	for id := range parent {
-		root := find(id)
-		if groups[root] == nil {
-			groups[root] = map[string]bool{}
-		}
-		groups[root][id] = true
-	}
-	components := []SketchSolveComponent{}
-	for root, ids := range groups {
-		model := geometry.SketchModel{}
-		for _, v := range input.Points {
-			if ids[v.ID] {
-				model.Points = append(model.Points, v)
-			}
-		}
-		for _, v := range input.Lines {
-			if ids[v.ID] {
-				model.Lines = append(model.Lines, v)
-			}
-		}
-		for _, v := range input.Circles {
-			if ids[v.ID] {
-				model.Circles = append(model.Circles, v)
-			}
-		}
-		for _, v := range input.Arcs {
-			if ids[v.ID] {
-				model.Arcs = append(model.Arcs, v)
-			}
-		}
-		for _, v := range input.Splines {
-			if ids[v.ID] {
-				model.Splines = append(model.Splines, v)
-			}
-		}
-		for _, e := range input.Ellipses {
-			if ids[e.ID] {
-				model.Ellipses = append(model.Ellipses, e)
-			}
-		}
-		for _, e := range input.EllipticalArcs {
-			if ids[e.ID] {
-				model.EllipticalArcs = append(model.EllipticalArcs, e)
-			}
-		}
-		constraintIDs := []string{}
-		for _, v := range input.Constraints {
-			belongs := false
-			for _, ref := range v.References {
-				if ids[ref.EntityID] {
-					belongs = true
-					break
-				}
-			}
-			if belongs {
-				model.Constraints = append(model.Constraints, v)
-				if !strings.HasPrefix(v.ID, "external-fixed-") {
-					constraintIDs = append(constraintIDs, v.ID)
-				}
-			}
-		}
-		result, err := service.worker.SolveSketch(ctx, requestID+"/component/"+root, model)
-		if err != nil {
-			return nil, err
-		}
-		entityIDs := make([]string, 0, len(ids))
-		for id := range ids {
-			entityIDs = append(entityIDs, id)
-		}
-		sort.Strings(entityIDs)
-		sort.Strings(constraintIDs)
-		components = append(components, SketchSolveComponent{EntityIDs: entityIDs, ConstraintIDs: constraintIDs, Status: string(result.Status), DefinitionStatus: sketchDefinitionStatus(result.Status, result.DegreesOfFreedom), DegreesOfFreedom: result.DegreesOfFreedom})
-	}
-	sort.Slice(components, func(i, j int) bool {
-		return strings.Join(components[i].EntityIDs, "/") < strings.Join(components[j].EntityIDs, "/")
-	})
-	return components, nil
 }
 
 func sketchDefinitionStatus(status geometry.SketchSolveStatus, degreesOfFreedom int) string {

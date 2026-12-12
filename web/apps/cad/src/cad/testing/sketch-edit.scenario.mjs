@@ -18,7 +18,7 @@ try{
     {kind:"visual",id:"visual:b",featureId:"sketch",entityId:"b",ownerDocumentId:"part",occurrencePath:"outer/part"}];
   const operations=[],previews=[],prompts=[];
   const context={viewport:{currentSketchEntities:()=>entities,currentSketchConstraints:()=>constraints,currentSketchIdentity:()=>scope,currentSelections:()=>selections,
-    hasActiveSketch:()=>true,showSketchEntityPreview:value=>previews.push(value),setToolPrompt:value=>prompts.push(value),
+    hasActiveSketch:()=>true,showSketchEntityPreview:value=>previews.push(value),showSketchDefinitionCandidate:(_,value)=>previews.push(value),setToolPrompt:value=>prompts.push(value),
     previewSketchOperations:async ops=>{const op=ops[0];return {entities:sketchEditPreview(entities,[op.origin?.x??0,op.origin?.y??0],[op.translation?.x??0,op.translation?.y??0],op.angle??0)};},showPointPreview:()=>{},showReferencePreview:()=>{},clearToolPreview:()=>{},clearReferencePreview:()=>{},commitSketchOperations:value=>operations.push(value),finishToolUse:()=>{},
     selectionAt:()=>selections[0],sketchPlacementPoint:(x,y)=>[x,y],sketchReferenceAt:()=>({target:"SKETCH_Y_AXIS",subElement:"WHOLE"})}};
   const key=(tool,key,modifiers={})=>tool.keyDown({key,state:{modifiers:{ctrl:false,meta:false,shift:false,...modifiers}}},context);
@@ -167,7 +167,8 @@ try{
       showSketchDefinitionCandidate:(ops,solved)=>solutions.push({ops,solved})}};
     drag.pointerDown(pointer(10,0),dragContext);
     for(const x of [14,16,18])drag.pointerMove(pointer(x,0,"move"),dragContext);
-    assert.deepEqual(previews.at(-1)[0].end,{x:18,y:0},"the line follows the pointer before the solve returns");
+    assert.deepEqual(solutions.at(-1).solved[0].end,{x:18,y:0},"the line follows the pointer before the solve returns");
+    solutions.length=0;
     assert.equal(waiting.length,1);
     waiting[0].resolve({entities:[]});await Promise.resolve();
     assert.equal(solutions.length,0);
@@ -176,9 +177,33 @@ try{
     waiting[1].resolve({entities:moved});await Promise.resolve();
     assert.deepEqual(solutions[0].solved,moved,"include connected geometry from the authoritative candidate");
     drag.pointerMove(pointer(24,0,"move"),dragContext);
-    drag.cancel(dragContext);assert(waiting[2].signal.aborted);
+    assert.equal(solutions.length,2);drag.cancel(dragContext);assert(waiting[2].signal.aborted);
     waiting[2].resolve({entities:[]});await Promise.resolve();
-    assert.equal(solutions.length,1);assert.equal(operations.length,before);
+    assert.equal(solutions.length,2);assert.equal(operations.length,before);
+  }
+  {
+    const jobs=[],commits=[],failures=[],frames=[];
+    const hit={kind:"visual",id:"visual:a",featureId:"sketch",entityId:"a",ownerDocumentId:"part",occurrencePath:"outer/part"};
+    const c={viewport:{...context.viewport,sketchReferenceAt:()=>null,sketchEntityAt:()=>hit,selectionAt:()=>hit,currentSelections:()=>[],
+      previewSketchOperations:(ops,signal)=>new Promise((resolve,reject)=>jobs.push({ops,signal,resolve,reject})),
+      showSketchDefinitionCandidate:(_,entities)=>frames.push(entities),
+      reportPreviewFailure:error=>failures.push(error),commitSketchOperations:(ops,intent)=>commits.push({ops,intent})}};
+    const drag=new SelectTool();
+    drag.pointerDown(pointer(5,0),c);
+    drag.pointerMove(pointer(5,4,"move"),c);
+    jobs[0].reject(new Error("transient target"));await Promise.resolve();
+    drag.pointerMove(pointer(5,8,"move"),c);
+    drag.pointerUp(pointer(5,8,"up"),c);
+    assert.equal(jobs.length,2,"release joins the current target even after a failed intermediate solve");
+    jobs[1].resolve({entities:sketchEditPreview([entities[0]],[0,0],[0,8],0),previewId:"last"});await new Promise(r=>setImmediate(r));
+    assert.equal(commits.length,1);assert.equal(commits[0].intent.previewId,"last");assert.equal(failures.length,0);
+    drag.pointerDown(pointer(5,0),c);drag.pointerMove(pointer(5,6,"move"),c);
+    drag.pointerUp(pointer(5,9,"up"),c);
+    const count=frames.length;
+    jobs[2].resolve({entities:[],previewId:"late"});await Promise.resolve();
+    assert.equal(frames.length,count,"a late solve cannot replace the released target");
+    jobs[3].reject(new Error("final failure"));await Promise.resolve();
+    assert.equal(commits.length,1);assert.equal(failures.length,1,"a failed final target is never promoted");
   }
   const endpointDrag=new SelectTool();context.viewport.sketchReferenceAt=()=>({target:"ENTITY",entityId:"b",subElement:"END",pointId:"arc-end"});
   endpointDrag.pointerDown(pointer(10,10),context);endpointDrag.pointerMove(pointer(13,14,"move"),context);endpointDrag.pointerUp(pointer(13,14,"up"),context);

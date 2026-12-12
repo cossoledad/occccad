@@ -2814,3 +2814,105 @@ test('direct sketch dragging moves the picked curve and retains a multiselection
  await page.getByRole('button',{name:'撤销',exact:true}).click();
  await expect.poll(lines).toEqual(before);
 });
+
+test('pure sketch drag updates only moved curves and clears feedback after release',async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','局部拖动');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:Array.from({length:41},(_,i)=>{
+   const y=i===0?6:-2*i;
+   return {type:'ADD_ENTITY',entity:{id:'curve-'+i,kind:'LINE',role:'PROFILE',start:{x:2,y},end:{x:18,y}}};
+  })});
+  return {id,sketch,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);
+ const a=await worldScreen(page,[10,6,0]),b=await worldScreen(page,[10,10,0]);
+ await page.evaluate(()=>{
+  const w=window as any,e=w.__cameraEngine;
+  const stats=w.dragStats={requests:[] as number[],frames:[] as any[],start:0};
+  e.helpers.traverse((o:any)=>{if(o.isLine2&&o.userData.entityId==='curve-1')w.stationaryCurve=o});
+  const preview=e.callbacks.sketchPreview;
+  e.callbacks.sketchPreview=async(...args:any[])=>{
+   const start=performance.now();
+   try{return await preview(...args)}finally{stats.requests.push(performance.now()-start)}
+  };
+  const attach=e.attachSketchPreview.bind(e);
+  e.attachSketchPreview=(group:any)=>{
+   stats.frames.push({at:performance.now()-stats.start,count:group.children.length});attach(group);
+  };
+ });
+ await page.mouse.move(a.x,a.y);await page.mouse.down();
+ await page.evaluate(()=>{(window as any).dragStats.start=performance.now()});
+ await page.mouse.move(b.x,b.y,{steps:6});
+ await expect.poll(()=>page.evaluate(()=>(window as any).dragStats.frames.length)).toBeGreaterThan(0);
+ const inspect=()=>page.evaluate(()=>{
+  const e=(window as any).__cameraEngine;
+  const lines:any[]=[];
+  e.helpers.traverse((o:any)=>{
+   if(o.isLine2&&['curve-0','curve-1'].includes(o.userData.entityId))
+    lines.push({id:o.userData.entityId,visible:o.visible,width:o.material.linewidth,retained:o===(window as any).stationaryCurve});
+  });
+  return {lines,overlays:e.selectedOverlays.length+e.preselectedOverlays.length,preview:e.dimensionDefinitionPreview?.children.length??0,
+    transient:e.sketchPreviewLayer?.children.length??0,requests:(window as any).dragStats.requests.length};
+ });
+ const during=await inspect();
+ expect(during).toMatchObject({requests:0,preview:1,overlays:0});
+ expect(during.lines).toMatchObject([{id:'curve-0',visible:false},{id:'curve-1',visible:true,retained:true}]);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await page.mouse.up();
+ await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities[0].start.y).toBeCloseTo(10,0);
+ await settleLiveSketch(page);
+ const after=await inspect();
+ expect(after).toMatchObject({requests:1,preview:0,transient:0,overlays:0});
+ const width=during.lines[1].width;
+ expect(after.lines).toMatchObject([{id:'curve-0',visible:true,width},{id:'curve-1',visible:true,width}]);
+ const report={during,after,...await page.evaluate(()=>(window as any).dragStats)};
+ expect(report.frames.every((frame:any)=>frame.count===1)).toBe(true);
+ await (await import('node:fs/promises')).writeFile(testInfo.outputPath('drag.json'),JSON.stringify(report,null,2));
+ // Re-select the accepted curve. Esc must restore exactly one original stroke.
+ await page.mouse.move(b.x+2,b.y);await page.mouse.down();
+ const picked=await inspect();
+ expect(picked.overlays).toBe(0);expect(picked.lines[0].width).toBe(width);
+ await page.mouse.move(a.x,a.y,{steps:4});await page.keyboard.press('Escape');await page.mouse.up();
+ const cancelled=await inspect();
+ expect(cancelled).toMatchObject({requests:1,preview:0,transient:0,overlays:0});
+ expect(cancelled.lines).toMatchObject([{id:'curve-0',visible:true,width},{id:'curve-1',visible:true,width}]);
+ expect((await sketchView(page,seed.id)).s.entities[0].start.y).toBeCloseTo(10,0);
+});
+
+test('constrained sketch drag follows the joint without repainting an isolated line',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','拖动共享端点');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[
+   {type:'ADD_ENTITY',entity:{id:'source',kind:'LINE',role:'PROFILE',start:{x:2,y:6},end:{x:18,y:6}}},
+   {type:'ADD_ENTITY',entity:{id:'linked',kind:'LINE',role:'PROFILE',start:{x:18,y:6},end:{x:18,y:24}}},
+   {type:'ADD_ENTITY',entity:{id:'isolated',kind:'LINE',role:'PROFILE',start:{x:2,y:-6},end:{x:18,y:-6}}},
+   {type:'ADD_CONSTRAINT',constraint:{id:'joint',kind:'COINCIDENT',references:[
+    {target:'ENTITY',entityId:'source',subElement:'END'},{target:'ENTITY',entityId:'linked',subElement:'START'}]}},
+   {type:'ADD_CONSTRAINT',constraint:{id:'other',kind:'HORIZONTAL',references:[{target:'ENTITY',entityId:'isolated',subElement:'WHOLE'}]}}
+  ]});
+  return {id,sketch,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);
+ const a=await worldScreen(page,[10,6,0]),b=await worldScreen(page,[11,10,0]);
+ await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:6});
+ await expect.poll(()=>page.evaluate(()=>{
+  const e=(window as any).__cameraEngine,root=e.helpers.children.find((o:any)=>o.userData.sketchEditOverlay);
+  const visible=Object.fromEntries(root.children.filter((o:any)=>o.isLine2||o.userData.sketchAnnotation)
+    .map((o:any)=>[o.userData.constraintId??o.userData.entityId,o.visible]));
+  return {visible,lines:e.dimensionDefinitionPreview?.children.filter((o:any)=>o.isLine2).length};
+ })).toMatchObject({visible:{source:false,linked:false,isolated:true,joint:false,other:true},lines:2});
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await page.mouse.up();
+ await expect.poll(async()=>(await current(page,seed.id)).document.versionId).not.toBe(seed.head);
+ await settleLiveSketch(page);
+ const [source,linked,isolated]=(await sketchView(page,seed.id)).s.entities;
+ expect(source.start.y).toBeCloseTo(10,0);
+ expect(linked.start.x).toBeCloseTo(source.end.x,6);expect(linked.start.y).toBeCloseTo(source.end.y,6);
+ expect(isolated.start).toEqual({x:2,y:-6});
+});

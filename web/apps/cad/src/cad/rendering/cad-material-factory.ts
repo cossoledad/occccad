@@ -160,7 +160,11 @@ export class CadMaterialFactory {
           material.userData.baseOpacity ??= material.opacity;
           material.userData.baseLinewidth ??= material.linewidth;
           material.opacity = state === "context" ? .5 : Number(material.userData.baseOpacity);
-          material.linewidth = material.userData.propertyPreview?Number(material.userData.baseLinewidth):Math.max(Number(material.userData.baseLinewidth),material.userData.sketchDimensionLeader?state==='hover'||state==='selected'?1.5:0:state === "hover" ? 4 : state === "selected" ? 3.5 : 0);
+          const baseWidth = Number(material.userData.baseLinewidth);
+          const feedbackWidth = material.userData.sketchDimensionLeader ? (state === "hover" || state === "selected" ? 1.5 : 0)
+            : state === "hover" ? 4 : state === "selected" ? 3.5 : 0;
+          material.linewidth = material.userData.propertyPreview || child.userData.sketchEntityOverlay
+            ? baseWidth : Math.max(baseWidth, feedbackWidth);
         } else if (material instanceof THREE.ShaderMaterial) {
           const selectedUniform = material.uniforms.uSelected;
           const selectedColor = material.uniforms.uSelectedColor;

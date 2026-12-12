@@ -38,6 +38,15 @@ export function localSketchSelection(selections:readonly SelectionItem[],context
 
 // This is an approximate display transform only. The operation carries original
 // stable references to the control plane, which validates and solves the model.
+// For a free selection a rigid transform is the complete pointer feedback.
+// Final admission still runs through the ordinary constrained drag command.
+export function freeSketchDrag(context:ToolContext,entities:readonly SketchEntity[]):boolean {
+  const constraints=context.viewport.currentSketchConstraints?.();
+  if(!constraints)return false;
+  const ids=new Set(entities.map(e=>e.id));
+  return !constraints.some(c=>!c.suppressed&&!c.reference&&c.references.some(r=>r.entityId&&ids.has(r.entityId)));
+}
+
 export function sketchEditPreview(entities:readonly SketchEntity[],origin:Vec2,translation:Vec2,angle:number,
   axis?:{start:Vec2;end:Vec2}):SketchEntity[]{
   const c=Math.cos(angle),s=Math.sin(angle);
@@ -181,9 +190,16 @@ export class SketchEditTool implements CadTool{
   private get constrainedDrag():boolean{return this.kind==="move"&&!this.copy;}
   // Absolute targets always use the gesture baseline. Only the newest read-only
   // completed solve is displayed; release waits for the newest target before committing.
-  private queueDragPreview(context:ToolContext,finish=false):void {
+  private queueDragPreview(context:ToolContext,finish=false,localMotion=false):void {
     const operation=this.definitionOperation(context);if(!operation)return;
     if(!context.viewport.previewSketchOperations){this.error="当前视图无法计算带约束的移动预览";this.previewStatus="failed";this.phase="failed";this.prompt(context);return;}
+    context.viewport.showSketchDefinitionCandidate?.([operation],sketchEditPreview(this.baseline,this.origin??[0,0],this.translation,this.angle));
+    if(localMotion&&!finish){
+      this.dragQueued=undefined;
+      this.candidateGeneration++;
+      this.previewStatus="idle";
+      return;
+    }
     this.dragQueued={operation,generation:++this.candidateGeneration,finish};
     this.previewStatus="pending";this.acceptPendingCandidate=finish;
     if(finish)this.publish(context);
@@ -196,16 +212,16 @@ export class SketchEditTool implements CadTool{
     try {
       const result=await context.viewport.previewSketchOperations!([queued.operation],abort.signal);
       if(abort.signal.aborted||scope!==scopeKey(context.viewport.currentSketchIdentity?.()))return;
-      const visible=new Set((context.viewport.currentSketchEntities?.()??[]).map(e=>e.id));
-      context.viewport.showSketchEntityPreview?.(result.entities.filter(e=>visible.has(e.id)));
       const latest=queued.generation===this.candidateGeneration;
-      this.error=undefined;this.previewStatus=latest?"ready":"pending";this.verifiedCandidateGeneration=queued.generation;
-      if(latest&&(queued.finish||this.acceptPendingCandidate)){
+      if(!latest)return;
+      context.viewport.showSketchDefinitionCandidate?.([queued.operation],result.entities);
+      this.error=undefined;this.previewStatus="ready";this.verifiedCandidateGeneration=queued.generation;
+      if(queued.finish||this.acceptPendingCandidate){
         this.acceptPendingCandidate=false;
         const byID=new Map(result.entities.map(e=>[e.id,e]));
         const moved=this.baseline.some(e=>{const solved=byID.get(e.id);if(!solved)return false;const before=sampleSketchEntity(e),after=sampleSketchEntity(solved);return before.length!==after.length||before.some((p,i)=>Math.hypot(p[0]-after[i][0],p[1]-after[i][1])>SKETCH_INPUT_POLICY.minimumGeometryLength);});
         if(!moved){this.phase="failed";this.error="现有约束限制了移动，几何没有变化";this.translation=[0,0];this.angle=0;context.viewport.clearToolPreview();this.attachTransform(context);this.prompt(context);return;}
-        this.commit(context,[queued.operation]);
+        this.commit(context,[queued.operation],result.previewId);
       }
     } catch(error){
       if(abort.signal.aborted||queued.generation!==this.candidateGeneration||scope!==scopeKey(context.viewport.currentSketchIdentity?.()))return;
@@ -220,10 +236,11 @@ export class SketchEditTool implements CadTool{
   private attachTransform(context:ToolContext):void {
     if(!context.viewport.showSketchManipulator||!this.baseline.length)return;
     this.origin??=(()=>{const points=this.baseline.flatMap(e=>sampleSketchEntity(e));return points.length?[points.reduce((sum,p)=>sum+p[0],0)/points.length,points.reduce((sum,p)=>sum+p[1],0)/points.length] as Vec2:[0,0] as Vec2;})();
+    const localMotion=freeSketchDrag(context,this.baseline);
     context.viewport.showSketchManipulator(this.origin,"both",value=>{
       if(!this.validScope(context)||this.phase==="committing"||this.phase==="unknown")return;
       this.origin=[...value.origin];this.translation=[...value.translation];this.angle=value.angle;this.fields=["",""];
-      if(this.constrainedDrag){if(value.finish&&Math.hypot(...this.translation)<=SKETCH_INPUT_POLICY.minimumGeometryLength&&Math.abs(this.angle)<=1e-10)return;this.queueDragPreview(context,!!value.finish);return;}
+      if(this.constrainedDrag){if(value.finish&&Math.hypot(...this.translation)<=SKETCH_INPUT_POLICY.minimumGeometryLength&&Math.abs(this.angle)<=1e-10)return;this.queueDragPreview(context,!!value.finish,localMotion);return;}
       this.preview(context);if(value.finish)this.prompt(context);
       if(value.finish&&(Math.hypot(...this.translation)>SKETCH_INPUT_POLICY.minimumGeometryLength||Math.abs(this.angle)>1e-10))this.confirm(context);
     });
@@ -957,14 +974,14 @@ export class SketchEditTool implements CadTool{
       ...(this.kind==="copy"?{}:{copy:this.copy}),constraintPolicy:this.policy};
     return operation;
   }
-  private commit(context:ToolContext,operations:SketchOperation[]):void{
+  private commit(context:ToolContext,operations:SketchOperation[],previewId?:string):void{
     if(this.phase==="committing")return;
     this.pendingOperations=structuredClone(operations);
     const receiptRetry=this.phase==="unknown";
     this.phase="committing";this.error=undefined;const generation=++this.commitGeneration;
     this.prompt(context);
     let result:ReturnType<ToolContext["viewport"]["commitSketchOperations"]>;
-    try { result=context.viewport.commitSketchOperations(operations,{requestId:this.requestID??=randomUUID(),baseVersionId:this.scope?.versionId,retryReceipt:receiptRetry}); }
+    try { result=context.viewport.commitSketchOperations(operations,{requestId:this.requestID??=randomUUID(),baseVersionId:this.scope?.versionId,previewId,retryReceipt:receiptRetry}); }
     catch(error){this.failCommit(error,context,generation);return;}
     const success=()=>{if(generation!==this.commitGeneration)return;
       const current=context.viewport.currentSketchIdentity?.();

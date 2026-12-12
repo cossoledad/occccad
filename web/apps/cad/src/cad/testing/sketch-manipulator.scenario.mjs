@@ -27,7 +27,7 @@ try {
  const line={id:'line',kind:'LINE',start:{x:0,y:0},end:{x:10,y:0}},selected=[{kind:'visual',id:'visual:line',visualType:'CURVE',featureId:'sketch',entityId:'line',ownerDocumentId:'part'}];
  const states=[],requests=[],ghosts=[],previews=[];let delayPreview=false,previewResolve;let resolve,reject,picks=0;
  const port={...Object.fromEntries(Object.entries(actual).filter(([name])=>name.includes('SketchManipulator')||name.startsWith('sketchManipulator'))),currentSelections:()=>selected,currentSketchEntities:()=>[line],currentSketchConstraints:()=>[],currentSketchIdentity:()=>scope,hasActiveSketch:()=>true,
-  setSketchCommandState:s=>states.push(s),setToolPrompt:()=>{},retainSelections:()=>{},showReferencePreview:()=>{},clearReferencePreview:()=>{},clearToolPreview:()=>{},showSketchEntityPreview:es=>ghosts.push(structuredClone(es)),
+  setSketchCommandState:s=>states.push(s),setToolPrompt:()=>{},retainSelections:()=>{},showReferencePreview:()=>{},clearReferencePreview:()=>{},clearToolPreview:()=>{},showSketchDefinitionCandidate:(_,es)=>ghosts.push(structuredClone(es)),showSketchEntityPreview:es=>ghosts.push(structuredClone(es)),
   previewSketchOperations:(ops,signal)=>{previews.push(structuredClone(ops));const op=ops[0];const value={entities:sketchEditPreview([line], [op.origin.x,op.origin.y],[op.translation.x,op.translation.y],op.angle),versionId:scope.versionId,featureId:scope.sketchId};if(delayPreview)return new Promise(r=>{previewResolve=()=>r(value);});return Promise.resolve(value);},
   finishToolUse:()=>manager.activate('select'),commitSketchOperations:(ops,intent)=>{requests.push({ops:structuredClone(ops),intent:structuredClone(intent)});return new Promise((a,b)=>{resolve=a;reject=b;});},cancelDimensionDrag:()=>{},beginDimensionDrag:()=>false,selectionAt:()=>null};
  const manager=new ToolManager({viewport:port});manager.register(new SelectTool());for(const kind of ['move','copy'])manager.register(new SketchEditTool(kind));
@@ -42,7 +42,7 @@ try {
  manager.activate('sketch.edit.move');assert.equal(states.at(-1).phase,'definition');assert.equal(states.at(-1).fields.length,0);assert.deepEqual(states.at(-1).selectedIds,['line']);assert.equal(states.at(-1).error,undefined);
  let [x,y]=handlePoint(h=>h.plane?.join('')==='XY');pointer('pointerdown',x,y,1);assert(surface.captures.has(1),'actual handle raycast captures the gesture');
  const dragStateCount=states.length;pointer('pointermove',x+80,y-30,1);pointer('pointermove',x-16,y+12,1);pointer('pointermove',x+24,y-12,1);
- assert.equal(states.length,dragStateCount,'pointer trajectory only updates viewport feedback, not React command state');await settle();assert.equal(requests.length,0);assert(Math.abs(ghosts.at(-1)[0].start.x-3)<1e-9);assert(Math.abs(ghosts.at(-1)[0].start.y-2)<1e-9);assert.deepEqual(line.start,{x:0,y:0});
+ assert.equal(previews.length,0,"free motion stays local until release");assert.equal(states.length,dragStateCount,'pointer trajectory only updates viewport feedback, not React command state');await settle();assert.equal(requests.length,0);assert(Math.abs(ghosts.at(-1)[0].start.x-3)<1e-9);assert(Math.abs(ghosts.at(-1)[0].start.y-2)<1e-9);assert.deepEqual(line.start,{x:0,y:0});
  key('Enter');assert.equal(requests.length,0);pointer('pointerup',x+40,y-18);await settle();assert.equal(requests.length,1);assert.equal(picks,0);assert.equal(surface.captures.size,0);
  assert.equal(requests[0].ops[0].type,'DRAG_ENTITIES');assert(Math.abs(requests[0].ops[0].translation.x-5)<1e-9);assert(Math.abs(requests[0].ops[0].translation.y-3)<1e-9);
  key('Enter');assert.equal(requests.length,1);reject(Object.assign(new Error('fixed'),{code:'VALIDATION_FAILED'}));await settle();assert.equal(states.at(-1).phase,'failed');assert(engine.sketchManipulator.isAttached());assert.equal(manager.activeToolID,'sketch.edit.move');
@@ -64,6 +64,7 @@ try {
  manager.commandAction({type:'retry'});assert.equal(requests.length,6);assert.equal(requests.at(-1).intent.requestId,unknownRequest.intent.requestId);assert.deepEqual(requests.at(-1).ops,unknownRequest.ops);assert.equal(requests.at(-1).intent.retryReceipt,true);resolve({document:{id:'part',versionId:'v2'},part:{features:[]}});await settle();assert.equal(manager.activeToolID,'select');
  // A final target waits behind the in-flight solve. Intermediate goals are
  // coalesced, stale coordinates never replace the newest gesture and Enter cannot duplicate it.
+ port.currentSketchConstraints=()=>[{id:'c',kind:'HORIZONTAL',references:[{target:'ENTITY',entityId:line.id,subElement:'WHOLE'}]}];
  delayPreview=true;manager.activate('sketch.edit.move');[x,y]=handlePoint(h=>h.plane?.join('')==='XY');
  pointer('pointerdown',x,y,1);const previewCount=previews.length,requestCount=requests.length;
  pointer('pointermove',x+8,y,1);pointer('pointermove',x+24,y,1);pointer('pointerup',x+32,y);
