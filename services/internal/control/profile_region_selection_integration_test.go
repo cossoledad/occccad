@@ -225,3 +225,109 @@ func TestExplicitProfileRegionsThroughRouter(t *testing.T) {
 		})
 	}
 }
+
+func TestCrossingProfileRegionsThroughRouter(t *testing.T) {
+	service, artifacts, db, client, _ := featureAssociationRuntimeService(t)
+	v, err := service.CreateDocument(t.Context(), workspace.CreateDocumentRequest{ActorID: p6Actor, Type: "PART", Name: "Crossing sketch regions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := 0
+	apply := func(r workspace.CommandRequest) {
+		t.Helper()
+		seq++
+		r.ActorID = p6Actor
+		r.RequestID = fmt.Sprintf("%s-cross-%d", v.Document.ID, seq)
+		v, err = service.ApplyCommand(t.Context(), v.Document.ID, r)
+		if err != nil {
+			t.Fatal(r.Type, err)
+		}
+	}
+	apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+	sketch := v.Part.Features[0].ID
+	radius := 5.
+	circle := func(id string, x float64) workspace.SketchOperation {
+		return workspace.SketchOperation{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: id, Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{X: x}, Radius: 5}}
+	}
+	apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{circle("a", 0), circle("b", 6), {Type: "ADD_CONSTRAINT", Constraint: &workspace.SketchConstraint{ID: "r", Kind: "RADIUS", Unit: "mm", Value: &radius, References: []workspace.SketchGeometryRef{{Target: "ENTITY", EntityID: "a", SubElement: "WHOLE"}}}}}})
+	analysis := v.SketchAnalyses[sketch]
+	if len(analysis.RegionIDs) != 3 || !analysis.GeometryVerified || len(v.Part.Features[0].Sketch.Entities) != 2 {
+		t.Fatalf("partition %+v", analysis.Issues)
+	}
+	for _, region := range analysis.RegionViews {
+		if !reflect.DeepEqual(region.EntityIDs, []string{"a", "b"}) {
+			t.Fatal("display must link to the two source circles", region.EntityIDs)
+		}
+	}
+	lens := 50*math.Acos(.6) - 24
+	count := 0
+	for _, id := range analysis.RegionIDs {
+		apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: sketch, Generator: "LINEAR_EXTRUDE", Operation: "NEW_BODY", Length: 2, ProfileSelection: &workspace.ProfileRegionSelection{Mode: "REGIONS", RegionIDs: []string{id}}})
+		body := v.Part.Features[len(v.Part.Features)-1].BodyID
+		found := false
+		for _, b := range v.Part.Bodies {
+			if b.ID != body {
+				continue
+			}
+			found = true
+			area := measuredArtifactVolume(t, v.Artifacts[b.GeometryKey]) / 2
+			if math.Abs(area-lens) < 1e-5 {
+				count++
+			} else if math.Abs(area-(25*math.Pi-lens)) > 1e-5 {
+				t.Fatal("incorrect cell area", area)
+			}
+		}
+		if !found {
+			t.Fatal("no body")
+		}
+	}
+	if count != 1 {
+		t.Fatal("expected a single lens")
+	}
+	update := func(r float64) {
+		apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "UPDATE_CONSTRAINT_VALUE", ConstraintID: "r", Value: &r}}})
+	}
+	update(5.5)
+	if !reflect.DeepEqual(analysis.RegionIDs, v.SketchAnalyses[sketch].RegionIDs) {
+		t.Fatal("identity drift")
+	}
+	for _, f := range v.Part.Features[1:] {
+		if f.EvaluationStatus != "" {
+			t.Fatal(f.Diagnostic)
+		}
+	}
+	fresh := workspace.NewWithArtifacts(db, client, artifacts)
+	reopened, err := fresh.GetDocument(t.Context(), v.Document.ID, p6Actor)
+	if err != nil || !reflect.DeepEqual(reopened.SketchAnalyses[sketch].RegionIDs, analysis.RegionIDs) {
+		t.Fatal("cold region identity", err)
+	}
+	missingRadius := 12.
+	preview, err := service.PreviewCommand(t.Context(), v.Document.ID, workspace.CommandRequest{
+		Type: "EDIT_SKETCH", ActorID: p6Actor, RequestID: v.Document.ID + "-partition-preview", SketchID: sketch, AnalyzeSketchPreview: true,
+		Operations: []workspace.SketchOperation{{Type: "UPDATE_CONSTRAINT_VALUE", ConstraintID: "r", Value: &missingRadius}},
+	})
+	if err != nil || preview.PreviewID == "" || len(preview.SketchCandidates) != 1 || preview.SketchCandidates[0].Profile == nil || len(preview.RepairRequired) != 3 {
+		t.Fatal("repair preview failed to identify affected bodies", err, preview.RepairRequired)
+	}
+	for _, issue := range preview.RepairRequired {
+		if !strings.Contains(issue.Diagnostic, "PROFILE_REGION_MISSING") {
+			t.Fatal("unexpected downstream failure", issue)
+		}
+	}
+	unchanged, err := fresh.GetDocument(t.Context(), v.Document.ID, p6Actor)
+	if err != nil || unchanged.Document.VersionID != v.Document.VersionID {
+		t.Fatal("preview changed document", err)
+	}
+	update(12)
+	for _, f := range v.Part.Features[1:] {
+		if !strings.Contains(f.Diagnostic, "PROFILE_REGION_MISSING") {
+			t.Fatal("silently rebound", f.Diagnostic)
+		}
+	}
+	update(5)
+	for _, f := range v.Part.Features[1:] {
+		if f.EvaluationStatus != "" {
+			t.Fatal("failed to recover", f.Diagnostic)
+		}
+	}
+}

@@ -193,8 +193,7 @@ func sketchEditBoundary(sketch *SketchFeature, id string) (SketchEntity, bool) {
 	}
 	for _, e := range sketch.ExternalGeometry {
 		if e.ID == id && e.Status == "CONNECTED" && e.Snapshot != nil {
-			s := e.Snapshot
-			return SketchEntity{ID: id, Kind: s.Kind, Start: s.Start, End: s.End, Center: s.Center, Radius: s.Radius}, true
+			return e.Snapshot.entity(id), true
 		}
 	}
 	return SketchEntity{}, false

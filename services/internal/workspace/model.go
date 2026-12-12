@@ -409,6 +409,7 @@ type SketchSolveComponent struct {
 	DegreesOfFreedom int      `json:"degreesOfFreedom"`
 }
 type SketchFeature struct {
+	InterruptedHoles map[string][]string      `json:"interruptedHoles,omitempty"`
 	Patterns         []SketchPattern          `json:"patterns,omitempty"`
 	Offsets          []SketchOffset           `json:"offsets,omitempty"`
 	SchemaVersion    uint32                   `json:"schemaVersion"`
@@ -1265,6 +1266,7 @@ type DeleteNodeTarget struct {
 }
 
 type CommandRequest struct {
+	AnalyzeSketchPreview       bool                         `json:"analyzeSketchPreview,omitempty"`
 	FeatureTemplate            *ProfileFeatureTemplate      `json:"featureTemplate,omitempty"`
 	TemplateOrigin             SketchPoint2                 `json:"templateOrigin,omitzero"`
 	SketchOwnerKind            string                       `json:"sketchOwnerKind,omitempty"`
@@ -1459,9 +1461,11 @@ type CommandPreview struct {
 // SketchCandidatePreview is the solved production candidate of a read-only
 // EDIT_SKETCH preview, scoped by the enclosing head revision and sequence.
 type SketchCandidatePreview struct {
-	FeatureID string           `json:"featureId"`
-	Entities  []SketchEntity   `json:"entities"`
-	Solve     SketchSolveState `json:"solve"`
+	Visualization *VisualizationManifest `json:"visualization,omitempty"`
+	Profile       *SketchProfileAnalysis `json:"profile,omitempty"`
+	FeatureID     string                 `json:"featureId"`
+	Entities      []SketchEntity         `json:"entities"`
+	Solve         SketchSolveState       `json:"solve"`
 }
 
 type AssemblyEvaluationFailure struct {

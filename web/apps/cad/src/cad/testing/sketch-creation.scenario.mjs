@@ -91,6 +91,32 @@ try {
   assert.equal(operations.at(-1).filter(op=>op.constraint).length,0,"automatic constraints can be disabled while temporary snap remains");
   snap=undefined;
 
+  const through=new CircleSketchTool();
+  click(through,0,0);
+  const endpoint={target:'ENTITY',entityId:'support',subElement:'END'};
+  snap={...endpoint,capture:{kind:'COINCIDENT',references:[endpoint]}};
+  click(through,5,4);
+  assert.equal(operations.at(-1)[1].constraint.kind,'POINT_ON_OBJECT');
+  assert.deepEqual(operations.at(-1)[1].constraint.references[0],endpoint);
+  snap=undefined;click(through,0,0);snap=endpoint;
+  const alt=pointer(5,4);alt.state.modifiers={alt:true};
+  through.pointerDown(alt,context);through.pointerUp(pointer(5,4,'up'),context);
+  assert.equal(operations.at(-1).length,1);
+  snap=undefined;click(through,0,0);
+  const supports=['a','b'].map(entityId=>({target:'ENTITY',entityId,subElement:'WHOLE'}));
+  snap={...supports[0],capture:{kind:'POINT_ON_OBJECT',references:supports}};
+  click(through,1,1);
+  assert.equal(operations.at(-1).filter(o=>o.constraint?.kind==='POINT_ON_OBJECT').length,3);
+  assert(!JSON.stringify(operations.at(-1)).includes('capture'));
+  snap=undefined;
+  const path=new PolylineSketchTool();click(path,0,0);snap=endpoint;click(path,20,8);snap=undefined;click(path,40,9);key(path,'Enter');
+  assert(operations.at(-1).some(o=>o.constraint?.references[1]?.entityId==='support'));
+  const locked=new RectangleSketchTool();click(locked,10,10);
+  locked.pointerMove(pointer(-4,16,'move'),context);
+  ['40','20'].forEach((value,index)=>locked.commandAction({type:'field',value,index},context));key(locked,'Enter');
+  assert.deepEqual(operations.at(-1).filter(o=>o.constraint?.kind==='LENGTH').map(o=>o.constraint.value),[40,20]);
+  assert.equal(operations.at(-1)[0].entity.end.x,-30);
+
   const circle=new ThreePointCircleSketchTool();
   for(const point of [[13,20],[10,23],[7,20]])click(circle,...point);
   const circleEntity=operations.at(-1)[0].entity;

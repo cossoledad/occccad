@@ -121,3 +121,16 @@ func TestSketchProfileAnalysisDoesNotRejectSavingOpenSketch(t *testing.T) {
 		t.Fatal("open sketch accepted for closed solid extrusion")
 	}
 }
+
+func TestSketchDuplicateLineIgnoresLabelsAndEndpointIdentity(t *testing.T) {
+	a := SketchEntity{ID: "a", Name: "Line.1", Kind: "LINE", Role: "PROFILE", StartPointID: "p1", EndPointID: "p2", Start: &SketchPoint2{}, End: &SketchPoint2{X: 5}}
+	b := a
+	b.ID, b.Name, b.StartPointID, b.EndPointID = "b", "Line.2", "p3", "p4"
+	b.Start, b.End = b.End, b.Start
+	for _, issue := range analyzeSketchProfile(profileSketch([]SketchEntity{b, a}, nil)).Issues {
+		if issue.Code == "DUPLICATE_EDGE" && reflect.DeepEqual(issue.EntityIDs, []string{"a", "b"}) {
+			return
+		}
+	}
+	t.Fatal("reversed duplicate not diagnosed")
+}

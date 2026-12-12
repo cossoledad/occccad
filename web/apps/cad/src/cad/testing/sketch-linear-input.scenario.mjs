@@ -37,8 +37,13 @@ try{
  start();hit=whole('a');click(6,7);assert.equal(states.at(-1).completion.label,'锁定长度');hit=whole('b');pointer('pointermove',6,12);assert.equal(previews.at(-1).kind,'LENGTH');assert.deepEqual(states.at(-1).references.map(r=>r.entityId),['a']);
  key('Shift','keyup');key('Alt','keyup');assert.equal(states.at(-1).references.length,1);click(6,12);assert.equal(states.at(-1).phase,'placement');
  hit=whole('slope');pointer('pointermove',11,11);click(11,11);assert.equal(requests.length,1);assert.deepEqual(requests[0].slice(0,5),['DISTANCE',[whole('a'),whole('b')],5,'mm',[11,11]]);assert.equal(finished,1);
- // A nonparallel second line cannot change the retained single-line definition.
- start();hit=whole('a');click(6,7);hit=whole('slope');click(10,8);assert(states.at(-1).error.includes('平行'));assert.deepEqual(states.at(-1).references.map(r=>r.entityId),['a']);hit=null;click(15,15);assert.deepEqual(requests.at(-1).slice(0,5),['LENGTH',[whole('a')],10,'mm',[15,15]],'exact millimetres reach the editor, whose existing quantity input owns display units');
+ // Nonparallel lines use the same directed angle sector for preview and commit.
+ start();hit=whole('a');click(6,7);hit=whole('slope');click(10,8);click(15,15);
+ assert.equal(requests.at(-1)[0],'ANGLE');assert.equal(requests.at(-1)[3],'deg');assert(requests.at(-1)[7]);
+ const endpoint=(id,subElement)=>({...whole(id),subElement});
+ start();hit=endpoint('a','START');click(4,7);hit=endpoint('b','START');click(14,12);pointer('pointermove',10,18);
+ assert.equal(previews.at(-1).kind,'HORIZONTAL_DISTANCE');key('Tab');click(10,18);assert.equal(requests.at(-1)[0],'VERTICAL_DISTANCE');
+ start();hit=whole('a');click(6,7);hit=null;click(15,15);assert.deepEqual(requests.at(-1).slice(0,5),['LENGTH',[whole('a')],10,'mm',[15,15]]);
  start();hit=whole('a');click(6,7);key('Enter');assert.equal(states.at(-1).phase,'placement');const count=requests.length;key('Enter','keydown',surface,true);assert.equal(requests.length,count,'autorepeat cannot place a dimension');key('Backspace');assert.equal(states.at(-1).completion.label,'锁定长度');key('Backspace');assert.equal(states.at(-1).references.length,0);key('Escape');
  selected=[visual('a')];source='selection';manager.activate('sketch.dimension.linear');assert.equal(consumed,1);assert.equal(states.at(-1).references.length,1);key('Escape');manager.activate('sketch.dimension.linear');assert.equal(states.at(-1).references.length,0);assert.equal(consumed,1);
  assert.equal(manager.selectionInput([visual('b')],'command'),SelectionInputResult.Unhandled);assert.equal(manager.selectionInput([visual('b')],'result'),SelectionInputResult.Unhandled);key('Escape');

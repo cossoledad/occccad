@@ -19,8 +19,8 @@ const scopeKey=(scope:SketchScope|undefined)=>scope&&`${scope.documentId}/${scop
 const point=(value:Vec2):SketchPoint2=>({x:value[0],y:value[1]});
 const labels:Record<SketchEditKind,string>={delete:"删除",copy:"复制",move:"移动",mirror:"镜像",split:"分割",trim:"修剪保留范围",quick_trim:"快速修剪",fillet:"圆角",chamfer:"倒角",extend:"延伸",complement:"补弧",close:"闭合",offset:"偏移",spline_insert:"样条插入拟合点/结点",spline_delete:"样条删除拟合点/结点",spline_close:"样条开/闭合",spline_control:"转为控制点样条",construction:"构造线"};
 
-export function localSketchSelection(selections:readonly SelectionItem[],context:ToolContext,forDeletion=false,requireAll=false):SketchEntity[]{
-  const scope=context.viewport.currentSketchIdentity?.(),entities=(forDeletion?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[];
+export function localSketchSelection(selections:readonly SelectionItem[],context:ToolContext,forDeletion=false,requireAll=false,includeProjections=false):SketchEntity[]{
+  const scope=context.viewport.currentSketchIdentity?.(),entities=(includeProjections?context.viewport.currentSketchReferenceEntities?.():undefined)??(forDeletion?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[];
   const byID=new Map(entities.map(entity=>[entity.id,entity]));
   const result=new Map<string,SketchEntity>();
   for(const selection of selections){
@@ -550,7 +550,7 @@ export class SketchEditTool implements CadTool{
       context.viewport.setToolPrompt("当前阶段只接受指定对象角色；命令保持激活");return SelectionInputResult.Rejected;
     }
     if(!selections.length){this.error=undefined;this.selected.clear();this.highlight(context);this.prompt(context);return SelectionInputResult.Accepted;}
-    const entities=localSketchSelection(selections,context,this.kind==="delete",true);
+    const entities=localSketchSelection(selections,context,this.kind==="delete",true,this.kind==="offset"&&this.offsetLink==="LINKED");
     if(!entities.length){
       this.selected.clear();this.highlight(context);
       this.error="选择包含当前草图以外或不可编辑的对象，请修正选择";this.publish(context);return SelectionInputResult.Rejected;
@@ -608,7 +608,7 @@ export class SketchEditTool implements CadTool{
   }
   private highlight(context:ToolContext):void{
     const scope=context.viewport.currentSketchIdentity?.();
-    const entities=((this.kind==="delete"?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[]).filter(entity=>this.selected.has(entity.id));
+    const entities=((this.kind==="offset"&&this.offsetLink==="LINKED"?context.viewport.currentSketchReferenceEntities?.():undefined)??(this.kind==="delete"?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[]).filter(entity=>this.selected.has(entity.id));
     if(!scope)return;
     context.viewport.retainSelections?.(entities.map(entity=>({kind:"visual",id:`${this.scope?.occurrencePath||"root"}:${context.viewport.currentSketchIdentity?.()?.sketchId}:${entity.id}`,entityId:entity.id,visualType:entity.kind==="POINT"?"POINT":"CURVE",featureId:scope.sketchId,ownerDocumentId:scope.documentId,occurrencePath:context.viewport.currentSketchIdentity?.()?.occurrencePath})));
   }
@@ -618,7 +618,7 @@ export class SketchEditTool implements CadTool{
   }
   private arm(context:ToolContext):boolean{
     if(this.phase==="committing"||this.phase==="unknown")return false;
-    const entities=((this.kind==="delete"?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[]).filter(entity=>this.selected.has(entity.id));
+    const entities=((this.kind==="offset"&&this.offsetLink==="LINKED"?context.viewport.currentSketchReferenceEntities?.():undefined)??(this.kind==="delete"?context.viewport.currentSketchDeletableEntities?.():undefined)??context.viewport.currentSketchEntities?.()??[]).filter(entity=>this.selected.has(entity.id));
     if(!entities.length || entities.length!==this.selected.size){context.viewport.setToolPrompt("先选择本地草图几何；外部几何保持只读，可先显式分离");return false;}
     if(["split","trim","quick_trim"].includes(this.kind)&&(entities.length!==1||entities[0].kind==="POINT")){context.viewport.setToolPrompt("曲线拓扑编辑只接受一条本地真实曲线；独立点无参数区间");return false;}
     if((this.kind==="fillet"||this.kind==="chamfer")&&(entities.length!==2||entities.some(entity=>this.kind==="chamfer"?entity.kind!=="LINE":!["LINE","ARC"].includes(entity.kind)))){
@@ -629,7 +629,7 @@ export class SketchEditTool implements CadTool{
     if(["extend","complement","close"].includes(this.kind)&&(entities.length!==1||(this.kind==="extend"?!["LINE","ARC","ELLIPTICAL_ARC"].includes(entities[0].kind):!["ARC","ELLIPTICAL_ARC"].includes(entities[0].kind)))){
       context.viewport.setToolPrompt(this.kind==="extend"?"延伸选择一条本地线段、圆弧或椭圆弧，并明确端点与目标边界":"补弧/闭合选择一条圆弧或椭圆弧；闭合样条使用样条专用开闭命令");return false;
     }
-    if(this.kind==="offset"&&entities.some(entity=>!["LINE","CIRCLE","ARC"].includes(entity.kind))){context.viewport.setToolPrompt("恒定距离偏移只接受线段、圆、圆弧及它们的连续链；椭圆/样条不转成采样折线");return false;}
+    if(this.kind==="offset"&&entities.some(entity=>entity.infinite||!["LINE","CIRCLE","ARC"].includes(entity.kind))){context.viewport.setToolPrompt("恒定距离偏移只接受线段、圆、圆弧及它们的连续链；椭圆/样条不转成采样折线");return false;}
     this.error=undefined;this.baseline=structuredClone(entities);this.scope=context.viewport.currentSketchIdentity?.();this.phase="definition";this.operationID=randomUUID();this.copy=this.kind==="copy";
     if(this.kind==="delete"){this.commit(context,[{type:"DELETE_ENTITIES",entityIds:entities.map(entity=>entity.id)}]);return true;}
     if(this.kind==="construction"){const role=entities.every(entity=>entity.role==="CONSTRUCTION")?"PROFILE":"CONSTRUCTION";
@@ -753,7 +753,7 @@ export class SketchEditTool implements CadTool{
     if((this.kind==="quick_trim"||this.kind==="trim"&&!this.advancedTrim)&&this.boundaryMode==="automatic"){
       this.selectIntervalTarget(event,context,true);return InputResult.Capture;
     }
-    if(!this.armed){const selection=(this.kind==="delete"?context.viewport.selectionAt:context.viewport.sketchEntityAt??context.viewport.selectionAt)(event.x,event.y),entities=selection?localSketchSelection([selection],context,this.kind==="delete"):[];
+    if(!this.armed){const selection=(this.kind==="delete"?context.viewport.selectionAt:context.viewport.sketchEntityAt??context.viewport.selectionAt)(event.x,event.y),entities=selection?localSketchSelection([selection],context,this.kind==="delete",false,this.kind==="offset"&&this.offsetLink==="LINKED"):[];
       if(!entities.length){context.viewport.setToolPrompt("只能编辑当前草图本地几何；外部几何只读");return InputResult.Capture;}
       for(const entity of entities)if(this.selected.has(entity.id))this.selected.delete(entity.id);else this.selected.add(entity.id);
       this.highlight(context);if(this.kind==="construction")this.arm(context);else this.prompt(context);return InputResult.Capture;}

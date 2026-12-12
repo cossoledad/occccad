@@ -1276,6 +1276,126 @@
       "implementation": "tool"
     },
     {
+      "id": "sketch.slot",
+      "name": "长圆孔",
+      "helpText": "依次选择两个端部中心，再指定半宽位置或输入总宽度。",
+      "iconKey": "slot",
+      "repeatable": true,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "tool"
+    },
+    {
+      "id": "sketch.arc_slot",
+      "name": "圆弧长圆孔",
+      "helpText": "选择圆心、起始中心、终止方向，再指定宽度。",
+      "iconKey": "arc_slot",
+      "repeatable": true,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "tool"
+    },
+    {
+      "id": "sketch.common_tangent",
+      "name": "公切线",
+      "helpText": "选择两个圆，移动指针选择内公切线或外公切线。",
+      "iconKey": "common_tangent",
+      "repeatable": true,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "tool"
+    },
+    {
       "id": "sketch.spline",
       "name": "拟合点样条",
       "helpText": "采集拟合点并创建必须经过这些点的插值样条；双击或 Enter 完成。",
@@ -3490,7 +3610,7 @@
     {
       "id": "sketch.dimension.linear",
       "name": "线性尺寸",
-      "helpText": "创建线长、点点距离或点线距离尺寸。",
+      "helpText": "按所选对象与放置位置推断距离、夹角、半径等尺寸，Tab 切换候选。",
       "iconKey": "distance",
       "repeatable": true,
       "visibleWhen": {
@@ -5410,6 +5530,41 @@
       "name": "草图诊断",
       "helpText": "查看当前接受草图的自由度分量、冲突与冗余约束，定位几何并打开正式约束编辑。",
       "iconKey": "reference",
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "sketch.autoConstraints",
+      "name": "自动约束",
+      "helpText": "筛选草图中可以一起添加的几何关系，检查冲突和剩余自由度后应用。",
+      "iconKey": "autoConstraints",
       "implementation": "form",
       "visibleWhen": {
         "all": [
@@ -7425,6 +7580,21 @@
           "order": 40
         },
         {
+          "commandId": "sketch.common_tangent",
+          "groupKey": "variants:line",
+          "order": 41
+        },
+        {
+          "commandId": "sketch.slot",
+          "groupKey": "variants:slot",
+          "order": 42
+        },
+        {
+          "commandId": "sketch.arc_slot",
+          "groupKey": "variants:slot",
+          "order": 43
+        },
+        {
           "commandId": "sketch.spline",
           "groupKey": "variants:spline",
           "order": 50
@@ -7438,7 +7608,8 @@
       "variants": {
         "variants:spline": "样条线",
         "variants:point": "点",
-        "variants:line": "直线"
+        "variants:line": "直线",
+        "variants:slot": "长圆孔"
       }
     },
     {
@@ -8131,6 +8302,11 @@
           "commandId": "sketch.diagnostics",
           "groupKey": "primary",
           "order": 10
+        },
+        {
+          "commandId": "sketch.autoConstraints",
+          "groupKey": "primary",
+          "order": 20
         }
       ]
     },

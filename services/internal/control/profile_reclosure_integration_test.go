@@ -12,7 +12,7 @@ import (
 )
 
 func TestProfileReclosureAfterDeletedBoundaryThroughRouter(t *testing.T) {
-	service, _, _, _, _ := featureAssociationRuntimeService(t)
+	service, artifacts, db, client, _ := featureAssociationRuntimeService(t)
 	view, err := service.CreateDocument(t.Context(), workspace.CreateDocumentRequest{ActorID: p6Actor, Type: "PART", Name: "Profile reclosure"})
 	if err != nil {
 		t.Fatal(err)
@@ -68,9 +68,38 @@ func TestProfileReclosureAfterDeletedBoundaryThroughRouter(t *testing.T) {
 	volume(7500)
 	replace := func(edge workspace.SketchEntity, prior workspace.SketchFeature, newID string) {
 		t.Helper()
-		apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "DELETE_ENTITIES", EntityIDs: []string{edge.ID}}}})
+		remove := workspace.CommandRequest{Type: "EDIT_SKETCH", ActorID: p6Actor, RequestID: view.Document.ID + "-preview-" + newID, SketchID: sketch, AnalyzeSketchPreview: true, Operations: []workspace.SketchOperation{{Type: "DELETE_ENTITIES", EntityIDs: []string{edge.ID}}}}
+		if newID == "restored-hole-edge" {
+			preview, e := service.PreviewCommand(t.Context(), view.Document.ID, remove)
+			if e != nil || len(preview.RepairRequired) != 1 || !strings.Contains(preview.RepairRequired[0].Diagnostic, "PROFILE_HOLE_OPEN") || preview.SketchCandidates[0].Profile.RegionCount != 0 {
+				t.Fatal("interrupted hole was not blocked in preview", e, preview.RepairRequired)
+			}
+			remove.PreviewID = preview.PreviewID
+		}
+		apply(remove)
 		if saved().EvaluationStatus != "FAILED" || view.SketchAnalyses[sketch].Status != "OPEN" {
-			t.Fatal("deletion did not open profile and fail extrusion")
+			t.Fatal("deletion did not open profile and fail extrusion", newID, saved().Diagnostic)
+		}
+		if newID == "restored-hole-edge" {
+			checkBlocked := func() {
+				t.Helper()
+				if !strings.Contains(saved().Diagnostic, "PROFILE_HOLE_OPEN") || view.SketchAnalyses[sketch].RegionCount != 0 {
+					t.Fatal("broken hole silently filled", saved().Diagnostic)
+				}
+			}
+			checkBlocked()
+			apply(workspace.CommandRequest{Type: "UNDO"})
+			volume(7500)
+			apply(workspace.CommandRequest{Type: "REDO"})
+			checkBlocked()
+			fresh := workspace.NewWithArtifacts(db, client, artifacts)
+			view, err = fresh.GetDocument(t.Context(), view.Document.ID, p6Actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkBlocked()
+			apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "guide", Kind: "POINT", Role: "CONSTRUCTION", Point: &workspace.SketchPoint2{X: 35}}}}})
+			checkBlocked()
 		}
 		copy := edge
 		copy.ID = newID

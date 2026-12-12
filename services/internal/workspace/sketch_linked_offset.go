@@ -3,6 +3,7 @@ package workspace
 import (
 	"fmt"
 	"github.com/occccad/occccad/internal/modelcore"
+	"slices"
 )
 
 // A linked offset is derived from solved ordinary geometry. Its curves are not
@@ -22,6 +23,12 @@ func validateSketchOffsets(sketch SketchFeature) error {
 	for _, e := range sketch.Entities {
 		sources[e.ID] = true
 	}
+	for _, e := range sketch.ExternalGeometry {
+		if sources[e.ID] {
+			return fmt.Errorf("%w: ambiguous offset source", ErrValidation)
+		}
+		sources[e.ID] = true
+	}
 	budget := 0
 	for _, offset := range sketch.Offsets {
 		if offset.ID == "" || ids[offset.ID] || len(offset.EntityIDs) == 0 || !finite(offset.Distance) || offset.Distance == 0 || (offset.Join != "MITER" && offset.Join != "ROUND") {
@@ -36,7 +43,7 @@ func validateSketchOffsets(sketch SketchFeature) error {
 		seen := map[string]bool{}
 		for _, id := range offset.EntityIDs {
 			if !sources[id] || seen[id] {
-				return fmt.Errorf("%w: linked offset requires unique ordinary local source geometry", ErrValidation)
+				return fmt.Errorf("%w: linked offset requires unique local or projected source geometry", ErrValidation)
 			}
 			seen[id] = true
 		}
@@ -57,6 +64,22 @@ func evaluateSketchOffset(sketch SketchFeature, offset SketchOffset) ([]SketchEn
 	copySketch := sketch
 	copySketch.Entities = append([]SketchEntity(nil), sketch.Entities...)
 	copySketch.Constraints = append([]SketchConstraint(nil), sketch.Constraints...)
+	// Projected supports remain read-only. Materialize only requested projections
+	// in the temporary offset input; never append snapshots to the definition.
+	for _, e := range sketch.ExternalGeometry {
+		if !slices.Contains(offset.EntityIDs, e.ID) {
+			continue
+		}
+		if e.Status != "CONNECTED" || e.Snapshot == nil {
+			return nil, nil, fmt.Errorf("%w: offset projection %s is unresolved", ErrValidation, e.ID)
+		}
+		if e.DatumReference != nil && e.Snapshot.Kind == "LINE" {
+			return nil, nil, fmt.Errorf("%w: projected axis has no finite offset endpoints", ErrValidation)
+		}
+		source := e.Snapshot.entity(e.ID)
+		source.Role = "PROFILE"
+		copySketch.Entities = append(copySketch.Entities, source)
+	}
 	startEntities, startConstraints := len(copySketch.Entities), len(copySketch.Constraints)
 	err := applySketchOffsetEdit(&copySketch, SketchOperation{OperationID: offset.ID, EntityIDs: offset.EntityIDs, Value: &offset.Distance, Mode: offset.Join})
 	if err != nil {

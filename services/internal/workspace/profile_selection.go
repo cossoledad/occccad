@@ -86,6 +86,11 @@ func (s *Service) featureProfileRegions(ctx context.Context, model PartModel, fe
 	}
 	var regions []geometry.ProfileRegion
 	if feature.ProfileSelection != nil && feature.ProfileSelection.Mode == "REGIONS" {
+		for _, id := range feature.ProfileSelection.RegionIDs {
+			if sketch.Sketch != nil && len(sketch.Sketch.InterruptedHoles[id]) > 0 {
+				return sketch, nil, fmt.Errorf("%w: PROFILE_HOLE_OPEN: 内孔边界未闭合，请修复孔边后更新", ErrValidation)
+			}
+		}
 		regions, err = s.buildAvailableProfileRegions(ctx, sketch, requestID)
 	} else {
 		regions, err = s.buildExactProfileRegions(ctx, sketch, requestID)

@@ -24,7 +24,7 @@ export type WorkbenchCommandBindings={
  openShapeQuality?:()=>void;shapeQualityOpen?:boolean;
  openFeatureTemplate?:()=>void;
  openGeometryFeature?:(kind:import("../../types").GeometryKind)=>void;
- openSketchDiagnostics?:()=>void;
+ openSketchDiagnostics?:(auto?:boolean)=>void;
  openReferenceElement?:(kind:import("./reference-element-model").ReferenceElementKind)=>void;
  openGeometricalSet?:()=>void;
  openMeasurement?:(kind:import('../../cad/measurement/measurement').MeasurementKind)=>void;
@@ -55,7 +55,7 @@ export type WorkbenchCommandBindings={
  setDatumEditor:(value:"plane"|"axis"|undefined)=>void;setEditingDatumId:(value:string|undefined)=>void;
  showMessage:(text:string)=>void;
 };
-const sketchToolCommands:WorkbenchToolID[]=["sketch.intersection","sketch.edit.split_intersections","sketch.edit.delete","sketch.edit.copy","sketch.edit.move","sketch.edit.mirror","sketch.edit.split","sketch.edit.trim","sketch.edit.fillet","sketch.edit.chamfer","sketch.edit.extend","sketch.edit.complement","sketch.edit.close","sketch.edit.offset","sketch.edit.spline_insert","sketch.edit.spline_delete","sketch.edit.spline_close","sketch.edit.spline_control","sketch.edit.construction","sketch.project","sketch.ellipse","sketch.elliptical_arc","sketch.rectangle","sketch.rectangle.center","sketch.rectangle.oriented","sketch.circle.three_point","sketch.arc.three_point","sketch.polygon","sketch.polygon.circumscribed","sketch.point","sketch.line","sketch.circle","sketch.arc","sketch.polyline","sketch.spline","sketch.spline.control",
+const sketchToolCommands:WorkbenchToolID[]=["sketch.intersection","sketch.edit.split_intersections","sketch.edit.delete","sketch.edit.copy","sketch.edit.move","sketch.edit.mirror","sketch.edit.split","sketch.edit.trim","sketch.edit.fillet","sketch.edit.chamfer","sketch.edit.extend","sketch.edit.complement","sketch.edit.close","sketch.edit.offset","sketch.edit.spline_insert","sketch.edit.spline_delete","sketch.edit.spline_close","sketch.edit.spline_control","sketch.edit.construction","sketch.project","sketch.ellipse","sketch.elliptical_arc","sketch.rectangle","sketch.rectangle.center","sketch.rectangle.oriented","sketch.circle.three_point","sketch.arc.three_point","sketch.polygon","sketch.polygon.circumscribed","sketch.point","sketch.line","sketch.circle","sketch.arc","sketch.polyline","sketch.slot","sketch.arc_slot","sketch.common_tangent","sketch.spline","sketch.spline.control",
   "sketch.constraint.coincident","sketch.constraint.parallel","sketch.constraint.collinear","sketch.constraint.fixed","sketch.constraint.horizontal","sketch.constraint.vertical",
   "sketch.constraint.perpendicular","sketch.constraint.tangent","sketch.constraint.equal","sketch.dimension.linear",
   "sketch.constraint.horizontal_distance","sketch.constraint.vertical_distance","sketch.constraint.radius","sketch.constraint.major_radius","sketch.constraint.minor_radius","sketch.constraint.angle","sketch.constraint.concentric","sketch.constraint.point_on_object","sketch.constraint.midpoint","sketch.constraint.symmetry"];
@@ -93,6 +93,7 @@ export function workbenchCommands(bindings:WorkbenchCommandBindings):CadCommand[
       ({ id: "sketch.finish", execute: finishSketch,
          isEnabled: () => Boolean(canEdit && !command.isPending) }),
       ({id:"sketch.diagnostics",execute:()=>bindings.openSketchDiagnostics?.(),isEnabled:()=>Boolean(store.activeSketchID&&!command.isPending&&bindings.openSketchDiagnostics)}),
+      ({id:"sketch.autoConstraints",execute:()=>bindings.openSketchDiagnostics?.(true),isEnabled:()=>Boolean(canEdit&&store.activeSketchID&&!command.isPending&&bindings.openSketchDiagnostics)}),
       ...sketchToolCommands.map((toolID)=>({id:toolID,execute:(invocation:CadCommandInvocation|undefined)=>store.setActiveTool(toolID,defaultSketchToolMode(toolID,invocation?.continuous)),
         isEnabled:()=>Boolean(canEdit&&store.sketchPlane&&(toolID!=="sketch.project"||!selectedNamingIssue)),isActive:()=>store.activeToolID===toolID})),
       ...(["LINEAR","CIRCULAR","MIRROR"] as const).map(kind=>({id:`part.pattern.${kind.toLowerCase()}`,execute:()=>{

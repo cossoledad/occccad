@@ -1,3 +1,5 @@
+import {SketchAutoConstraints} from "./sketch-auto-constraints-panel";
+import {SketchRepair,type SketchRepairPort} from "./sketch-repair";
 import {Button,Input,Select,Space,Table,Tabs,Tag} from 'antd';
 import {useState} from 'react';
 import type {Feature} from '../../types';
@@ -8,15 +10,15 @@ import {sketchConstraintIssues,sketchDiagnosticComponents} from '../../cad/sketc
 
 type DiagnosticRow={key:string;name:string;status:string;kind:string;entities:string[];constraints:string[];constraintId?:string;internal?:boolean;suppressed?:boolean;dof?:number};
 const statusLabel=(status:string)=>({NONE:'有效',SUPPRESSED:'停用',CONFLICTING:'冲突',REDUNDANT:'冗余'}[status]??engineeringLabel(status,'待确定'));
-export function SketchDiagnosticsPanel({feature,revision,canEdit,onClose,onSelect,onLocate,onEdit,onSuppress}:{
- feature:Feature;revision:string;canEdit:boolean;onClose:()=>void;
+export function SketchDiagnosticsPanel({initialAuto,repair,feature,revision,canEdit,onClose,onSelect,onLocate,onEdit,onSuppress}:{
+ initialAuto?:boolean;repair?:SketchRepairPort;feature:Feature;revision:string;canEdit:boolean;onClose:()=>void;
  onSelect?:(entityIds:string[],constraintIds:string[],revision:string)=>void;
  onLocate:(entityIds:string[],constraintIds:string[],revision:string)=>void;
  onEdit:(constraintId:string,revision:string)=>void;
  onSuppress:(constraintId:string,suppressed:boolean,revision:string)=>Promise<unknown>;
 }){
  const sketch=feature.sketch!,components=sketchDiagnosticComponents(sketch),issues=sketchConstraintIssues(sketch);
- const [tab,setTab]=useState('issues'),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[busy,setBusy]=useState(false);
+ const [tab,setTab]=useState(initialAuto?'auto':repair?.analysis?.issues.length||repair?.dependents.some(f=>/PROFILE_REGION_(MISSING|AMBIGUOUS)|PROFILE_HOLE_OPEN/.test(f.diagnostic??''))||sketch.externalGeometry?.some(e=>e.status==='UNRESOLVED_EXTERNAL')?'repair':'issues'),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[busy,setBusy]=useState(false);
  const [selection,setSelection]=useState<{scope:string;key:string}>(),feedback=useOperationFeedback();
  const scope=JSON.stringify([feature.id,revision]);
  const unknown=sketch.solve.definitionStatus==='UNRESOLVED'||['INVALID','CONFLICTING','FAILED','EXECUTION_FAILURE','UNRESOLVED_EXTERNAL'].includes(sketch.solve.status);
@@ -25,9 +27,10 @@ export function SketchDiagnosticsPanel({feature,revision,canEdit,onClose,onSelec
  const selected=selection?.scope===scope?selection.key:undefined;
  const choose=(row:DiagnosticRow)=>{setSelection({scope,key:row.key});onSelect?.(row.entities,row.constraints,revision)};
  const suppress=async(row:DiagnosticRow)=>{if(busy||!row.constraintId)return;setBusy(true);try{await onSuppress(row.constraintId,!row.suppressed,revision)}catch(cause){feedback(cause,'草图诊断')}finally{setBusy(false)}};
- return <CommandDialog id="sketch-diagnostics" open title={`草图诊断 · ${feature.name}`} size="L" onClose={onClose} onConfirm={onClose} footer={false}>
+ return <CommandDialog id="sketch-diagnostics" open title={`草图诊断 · ${feature.name}`} size="L" placement="right" width={tab==="auto"||tab==="repair"?490:680} onClose={onClose} onConfirm={onClose} footer={false}>
   <Space wrap style={{marginBottom:8}}><Tag>{engineeringLabel(sketch.solve.definitionStatus??sketch.solve.status,'待求解')}</Tag><span>自由度 {unknown?'—':sketch.solve.degreesOfFreedom}</span><span>约束 {issues.length}</span><span>冲突 {issues.filter(i=>i.issue==='CONFLICTING').length}</span><span>冗余 {issues.filter(i=>i.issue==='REDUNDANT').length}</span><span>停用 {issues.filter(i=>i.constraint.suppressed).length}</span></Space>
-  <Tabs size="small" activeKey={tab} onChange={value=>{setTab(value);setFilter('all');setSelection(undefined)}} items={[{key:'issues',label:`待处理问题 (${issues.filter(i=>i.issue!=='NONE').length})`},{key:'all',label:'全部约束'},{key:'freedom',label:'自由度'}]}/>
+  <Tabs size="small" activeKey={tab} onChange={value=>{setTab(value);setFilter('all');setSelection(undefined)}} items={[{key:'issues',label:`约束问题 (${issues.filter(i=>i.issue!=='NONE').length})`},{key:'all',label:'全部约束'},{key:'freedom',label:'自由度'},...(repair?[{key:'repair',label:'轮廓与引用'},{key:'auto',label:'自动约束'}]:[])]}/>
+  {tab==='auto'&&repair?<SketchAutoConstraints key={JSON.stringify([revision,repair.scope])} feature={feature} revision={revision} canEdit={canEdit} port={repair} locate={onLocate}/>:tab==='repair'&&repair?<SketchRepair key={JSON.stringify([revision,repair.scope])} port={repair} feature={feature} revision={revision} canEdit={canEdit} locate={onLocate}/>:<>
   <Space style={{marginBottom:8}}><Input.Search aria-label="搜索草图诊断" placeholder={tab==='freedom'?'搜索分量':'搜索名称或类型'} allowClear value={search} onChange={e=>setSearch(e.target.value)} style={{width:220}}/><Select aria-label="诊断状态" value={filter} onChange={setFilter} style={{width:130}} options={(tab==='freedom'?['all',...new Set(rows.map(r=>r.status))]:['all','CONFLICTING','REDUNDANT','SUPPRESSED','NONE']).map(value=>({value,label:value==='all'?'全部状态':statusLabel(value)}))}/></Space>
   <Table<DiagnosticRow> size="small" rowKey="key" dataSource={visible} locale={{emptyText:tab==='issues'?'无待处理约束':'无记录'}} scroll={{y:250}} pagination={{defaultPageSize:10,showSizeChanger:true,pageSizeOptions:[10,20,50],showTotal:n=>`${n} 项`}}
    rowSelection={{type:'radio',selectedRowKeys:selected?[selected]:[],onChange:keys=>{const row=visible.find(r=>r.key===keys[0]);if(row)choose(row)}}}
@@ -36,5 +39,6 @@ export function SketchDiagnosticsPanel({feature,revision,canEdit,onClose,onSelec
     <Button size="small" type="link" disabled={!row.entities.length&&!row.constraints.length} onClick={e=>{e.stopPropagation();choose(row);onLocate(row.entities,row.constraints,revision)}}>定位</Button>
     {row.constraintId&&<><Button size="small" type="link" disabled={!canEdit||busy||row.internal} onClick={e=>{e.stopPropagation();onEdit(row.constraintId!,revision)}}>编辑</Button><Button size="small" type="link" disabled={!canEdit||busy||row.internal} onClick={e=>{e.stopPropagation();void suppress(row)}}>{row.suppressed?'启用':'停用'}</Button></>}
    </Space>}]}/>
+ </>}
  </CommandDialog>;
 }

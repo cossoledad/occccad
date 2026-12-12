@@ -873,3 +873,42 @@ func TestSketchWorkflowSplitCirclePointReferences(t *testing.T) {
 	}
 	f.volume(f.command(CommandRequest{Type: "PAD_SKETCH", Length: 2}), 50*math.Pi)
 }
+
+func TestSketchWorkflowMixedPartitionWithHole(t *testing.T) {
+	f := newSketchWorkflowFixture(t)
+	v := f.edit(SketchOperation{Type: "ADD_RECTANGLE", First: &SketchPoint2{X: -12, Y: -10}, Second: &SketchPoint2{X: 0, Y: 10}},
+		workflowEntity(SketchEntity{ID: "oval", Kind: "ELLIPSE", Center: &SketchPoint2{}, MajorRadius: 6, MinorRadius: 3, Role: "PROFILE"}),
+		workflowEntity(SketchEntity{ID: "hole", Kind: "CIRCLE", Center: &SketchPoint2{X: -3}, Radius: 1, Role: "PROFILE"}))
+	profile := v.SketchAnalyses[f.sketchID]
+	if profile.RegionCount != 3 || !profile.GeometryVerified {
+		t.Fatalf("mixed partition: %v", profile.Issues)
+	}
+	for _, region := range profile.RegionViews {
+		if len(region.Holes) == 1 {
+			f.volume(f.command(CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "LINEAR_EXTRUDE", Operation: "NEW_BODY", Length: 2, ProfileSelection: &ProfileRegionSelection{Mode: "REGIONS", RegionIDs: []string{region.ID}}}), 16*math.Pi)
+			return
+		}
+	}
+	t.Fatal("missing exact hole")
+}
+
+func TestSketchWorkflowSplineCircularTangency(t *testing.T) {
+	for _, kind := range []string{"CIRCLE", "ARC"} {
+		f := newSketchWorkflowFixture(t)
+		support := SketchEntity{ID: "support", Kind: kind, Center: &SketchPoint2{X: 3}, Radius: 2, Role: "CONSTRUCTION"}
+		if kind == "ARC" {
+			support.StartAngle = math.Pi / 2
+			support.EndAngle = 1.5 * math.Pi
+		}
+		v := f.edit(workflowEntity(rationalQuarterSpline()), workflowEntity(support),
+			workflowConstraint(SketchConstraint{ID: "contact", Kind: "TANGENT", References: []SketchGeometryRef{workflowRef("spline", "START"), workflowRef("support", "WHOLE")}}))
+		sketch := f.sketch(v)
+		if len(sketch.Constraints) != 1 || len(sketch.Entities[0].Poles) < 2 {
+			t.Fatal("missing contact")
+		}
+		p, q, center := sketch.Entities[0].Poles[0], sketch.Entities[0].Poles[1], sketch.Entities[1].Center
+		if math.Abs(math.Hypot(p.X-center.X, p.Y-center.Y)-sketch.Entities[1].Radius) > 1e-7 || math.Abs((q.X-p.X)*(p.X-center.X)+(q.Y-p.Y)*(p.Y-center.Y)) > 1e-7 {
+			t.Fatal("inexact contact")
+		}
+	}
+}

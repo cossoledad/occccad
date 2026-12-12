@@ -73,6 +73,9 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			return CommandPreview{}, err
 		}
 		finishSolve()
+		if err := service.protectInterruptedHoles(ctx, prepared.command, beforeModel, model, "preview/"+prepared.requestID); err != nil {
+			return CommandPreview{}, err
+		}
 		if err = resolveRuntimeParameters(ctx, &model); err != nil {
 			return CommandPreview{}, err
 		}
@@ -104,8 +107,8 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		finish()
 		// Sketch drawing needs a solved sketch candidate, not a new Body mesh.
 		// Real consumers of an edited profile remain dirty and use normal preview.
-		if prepared.command.TypeURI == typeEditSketch && executionPlan(ctx) != nil {
-			geometryDirty := false
+		if prepared.command.TypeURI == typeEditSketch && (executionPlan(ctx) != nil || request.AnalyzeSketchPreview) {
+			geometryDirty := executionPlan(ctx) == nil
 			for _, body := range model.Bodies {
 				geometryDirty = geometryDirty || needsPartBody(ctx, body.ID)
 			}
@@ -114,7 +117,35 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 					geometryDirty = true
 				}
 			}
-			if !geometryDirty {
+			var affected []FeaturePreviewIssue
+			if request.AnalyzeSketchPreview {
+				var edit editSketchPayload
+				if err := json.Unmarshal(prepared.command.Payload, &edit); err != nil {
+					return CommandPreview{}, err
+				}
+				for _, consumer := range model.Features {
+					if consumer.Suppressed || consumer.Profile != edit.SketchID || !isSolidGenerator(consumer.Type) {
+						continue
+					}
+					_, regions, resolveErr := service.featureProfileRegions(ctx, model, consumer, "preview/"+prepared.requestID+"/profile/"+consumer.ID)
+					if ctx.Err() != nil {
+						return CommandPreview{}, ctx.Err()
+					}
+					if resolveErr != nil && !errors.Is(resolveErr, ErrValidation) {
+						return CommandPreview{}, resolveErr
+					}
+					if resolveErr == nil && len(regions) == 0 {
+						resolveErr = fmt.Errorf("profile has no closed regions")
+					}
+					if resolveErr != nil {
+						affected = append(affected, FeaturePreviewIssue{FeatureID: consumer.ID, Name: consumer.Name, Diagnostic: resolveErr.Error()})
+					}
+				}
+			}
+			// A broken profile cannot produce a replacement mesh. Return the
+			// solved sketch with every affected consumer. Commit evaluates the
+			// bodies normally and records individual failure diagnostics.
+			if !geometryDirty || len(affected) > 0 {
 				nextJSON, err = json.Marshal(model)
 				if err != nil {
 					return CommandPreview{}, err
@@ -125,7 +156,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 					payloadDigest: modelcore.ValueDigest(prepared.command.Payload), intentPayload: prepared.command.Payload, nextJSON: nextJSON, changes: previewChanges,
 					expiresAt: time.Now().Add(interactionCandidateTTL)})
 				return CommandPreview{PreviewID: previewID, BaseVersionID: prepared.headRevision, BaseSequence: prepared.headSequence, ModelHash: canonicalModelHash(nextJSON),
-					SketchCandidates: solvedSketchPreviewCandidates(prepared.command, model)}, nil
+					RepairRequired: affected, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
 			}
 		}
 		if _, broken := firstUnresolvedExternal(model); broken {
@@ -327,7 +358,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			PreviewID: previewID, BaseVersionID: prepared.headRevision,
 			BaseSequence: prepared.headSequence, ModelHash: modelHash, Artifact: &artifact,
 			OutputArtifacts: outputArtifacts, SplitResultArtifact: splitResultArtifact, ResultBodyID: bodyID, ResultBodyName: bodyName, BodyAssignment: bodyAssignment,
-			SketchCandidates: solvedSketchPreviewCandidates(prepared.command, model),
+			SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview),
 		}, nil
 	}()
 	if diagnosticModel != nil && requiresOrderedEvaluation(prepared.command) {

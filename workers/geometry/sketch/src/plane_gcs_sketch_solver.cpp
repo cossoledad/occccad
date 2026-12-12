@@ -625,6 +625,14 @@ private:
                         if (!std::isfinite(dx) || !std::isfinite(dy) || (dx == 0.0 && dy == 0.0))
                             return failed("spline endpoint tangent reached singular derivative: " +
                                           constraint.id);
+                        const auto other = arc_indices.find(constraint.references[1U-k].entity_id);
+                        if (other != arc_indices.end()) {
+                            const auto& arc = arcs[other->second].entity;
+                            const auto& point = constraint.references[k].sub_element == SubElement::start
+                                                    ? controls.front() : controls.back();
+                            if (!arc_contains(arc, std::atan2(*point.y - arc.center.y, *point.x - arc.center.x)))
+                                return failed("spline tangent contact outside arc: " + constraint.id);
+                        }
                     }
                     const auto i = elliptical_arc_indices.find(constraint.references[k].entity_id);
                     if (i == elliptical_arc_indices.end())
@@ -680,7 +688,8 @@ private:
     }
 
 private:
-    static bool arc_contains(const EllipticalArcEntity& arc, double u) {
+    template <typename Arc>
+    static bool arc_contains(const Arc& arc, double u) {
         const double lo = std::min(arc.start_angle, arc.end_angle);
         const double hi = std::max(arc.start_angle, arc.end_angle);
         const double period = 2.0 * 3.14159265358979323846;
@@ -1406,8 +1415,10 @@ private:
                     if (i == spline_i.end())
                         continue;
                     auto* line = k == 0U ? lb : la;
-                    if (!line)
-                        return "spline endpoint tangent requires a line";
+                    GCS::Circle* support = k == 0U ? cb : ca;
+                    if (!support) support = k == 0U ? ab : aa;
+                    if (!line && !support)
+                        return "spline endpoint tangent requires a line or circular support";
                     auto& spline = splines[i->second];
                     const auto& data = spline.entity;
                     const auto sub = c.references[k].sub_element;
@@ -1432,7 +1443,23 @@ private:
                     // For a clamped rational B-Spline, endpoint D1 is a
                     // positive scalar multiple of this first/last pole chord.
                     // This is an exact endpoint relation, not sampled tangency.
-                    system.addConstraintParallel(derivative, *line, tag);
+                    if (line) {
+                        system.addConstraintParallel(derivative, *line, tag);
+                    } else {
+                        auto& contact = sub == SubElement::start ? derivative.p1 : derivative.p2;
+                        // Avoid duplicating an existing point-on-support equation.
+                        const bool bound = std::any_of(model.constraints.begin(), model.constraints.end(),
+                            [&](const auto& existing) {
+                                return existing.kind == ConstraintKind::point_on_object &&
+                                       existing.references.size() == 2U &&
+                                       existing.references[0].entity_id == c.references[k].entity_id &&
+                                       existing.references[0].sub_element == sub &&
+                                       existing.references[1].entity_id == c.references[1U-k].entity_id;
+                            });
+                        if (!bound) system.addConstraintPointOnCircle(contact, *support, tag);
+                        system.addConstraintPerpendicular(derivative.p1, derivative.p2,
+                                                          support->center, contact, tag);
+                    }
                     return {};
                 }
             }

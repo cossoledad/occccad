@@ -6,6 +6,7 @@
 
 | 方向 | 范围与验收重点 | 当前依据 |
 |---|---|---|
+| 草图高级曲线 | 样条间及内部接触、曲率连续的求解和诊断 | [样条与曲率边界](../docs/architecture/current/part-sketch.md#样条相切与曲率连续的能力边界)、[交互指南](../docs/guides/sketch-interaction.md) |
 | 实体建模正确性 | 偏心放样壳已通过材料、姿态及外壁命名回归；继续按曲面类别扩充工程验证 | [实体审计](../docs/references/solid-modeling.md)、[工程验收](../docs/validation/solid-modeling-workflows.md) |
 | 实体建模后续范围 | 首批平面分体、分面、加强筋、标准间隙孔和非对称倒角已进入工作台。跨特征复制已接通依赖修饰重算、二维／路径／点表与跟随参考阵列、显式材料目标和历史插入。复杂形状已接入单内孔放样、带站位的变截面实体、中点变半径圆角、独立脱模方向、删换面、螺旋、圆柱包覆和可放置的轮廓拉伸模板。后续候选包括多孔截面对应、多导向、分型线拔模、自由曲面换面和多工序模板 | [范围与参考](../docs/references/solid-modeling.md)、[工程验收](../docs/validation/solid-modeling-workflows.md) |
 | 工程曲面扩展 | 扩大导向线与支撑面的适用范围，补齐一般曲面编辑及测量、发布和 Product 中的引用 | [当前边界](../docs/architecture/current/wireframe-surfaces.md)、[商业 CAD 对照](../docs/references/surface-modeling.md) |

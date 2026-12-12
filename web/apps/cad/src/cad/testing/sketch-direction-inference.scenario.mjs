@@ -13,6 +13,10 @@ try{
  const parallel=infer([0,0],[10,10.2],[line],screen);assert.equal(parallel.kind,'PARALLEL');assert.equal(parallel.reference.entityId,line.id);assert(Math.abs(parallel.point[0]-parallel.point[1])<1e-12);
  const perpendicular=infer([0,0],[-10,10.1],[line],screen);assert.equal(perpendicular.kind,'PERPENDICULAR');
  assert.equal(infer([0,0],[10,10.2],[{...line,suppressed:true}],screen),undefined);
+ const circle={kind:'CIRCLE',id:'c',center:{x:5,y:0},radius:3};
+ const tangent=infer([0,0],[8,6.01],[circle],screen);
+ assert.equal(tangent.kind,'TANGENT');assert.equal(tangent.reference.entityId,'c');
+ assert.equal(infer([0,0],[8,6.01],[{...circle,kind:'ARC',startAngle:0,endAngle:1}],screen),undefined);
  const fixedLength=infer([0,0],[10,.2],[],screen,true);assert(Math.abs(Math.hypot(...fixedLength.point)-Math.hypot(10,.2))<1e-12);
  const {LineSketchTool}=await server.ssrLoadModule('/src/cad/tool/cad-tool.ts');
  const {ToolManager}=await server.ssrLoadModule('/src/cad/tool/tool-manager.ts');

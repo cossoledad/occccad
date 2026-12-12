@@ -76,6 +76,9 @@ func TestConicProjectionLifecycleThroughRouter(t *testing.T) {
 			}
 			sketch := view.Part.Features[len(view.Part.Features)-1].ID
 			apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "ADD_EXTERNAL_GEOMETRY", ExternalID: "projection", TopologyKind: "EDGE", TopologyID: pick.LocalID, GeometryKey: pick.GeometryKey, SourceVersionID: pick.SourceVersionID}}})
+			if tc.result == "CIRCLE" || tc.result == "ARC" {
+				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "CREATE_OFFSET", Offset: &workspace.SketchOffset{ID: "projected-offset", EntityIDs: []string{"projection"}, Distance: 1, Join: "MITER"}}}})
+			}
 			check := func(v workspace.DocumentView) {
 				t.Helper()
 				for _, f := range v.Part.Features {
@@ -86,14 +89,30 @@ func TestConicProjectionLifecycleThroughRouter(t *testing.T) {
 					if e.Status != "CONNECTED" || e.Snapshot == nil || e.Snapshot.Kind != tc.result {
 						t.Fatalf("projection: %+v", e)
 					}
+					if tc.result == "CIRCLE" || tc.result == "ARC" {
+						if len(f.Sketch.Offsets) != 1 {
+							t.Fatal("missing offset")
+						}
+						for _, issue := range v.SketchAnalyses[sketch].Issues {
+							if issue.Code == "OFFSET_FAILED" {
+								t.Fatal(issue)
+							}
+						}
+						if tc.result == "CIRCLE" && v.SketchAnalyses[sketch].RegionCount != 1 {
+							t.Fatal("projected offset did not produce a region")
+						}
+					}
 					if e.Snapshot.Center == nil || math.Abs(e.Snapshot.Center.X-3) > 1e-8 {
 						t.Fatal("center lost", e.Snapshot)
 					}
 					if tc.oblique && math.Abs(e.Snapshot.MinorRadius-5) > 1e-8 {
 						t.Fatal("incorrect oblique radius", e.Snapshot)
 					}
-					if len(f.Sketch.Entities) > 0 {
-						p := f.Sketch.Entities[0].Point
+					for _, entity := range f.Sketch.Entities {
+						if entity.ID != "point" {
+							continue
+						}
+						p := entity.Point
 						if p == nil || math.Hypot(p.X-e.Snapshot.Center.X, p.Y-e.Snapshot.Center.Y) > 1e-6 {
 							t.Fatal("external center is not solver input", p)
 						}
@@ -108,6 +127,18 @@ func TestConicProjectionLifecycleThroughRouter(t *testing.T) {
 				{Type: "ADD_CONSTRAINT", Constraint: &workspace.SketchConstraint{ID: "center-reference", Kind: "COINCIDENT", References: []workspace.SketchGeometryRef{{Target: "ENTITY", EntityID: "point", SubElement: "POINT"}, {Target: "EXTERNAL", EntityID: "projection", SubElement: "CENTER"}}}},
 			}})
 			check(view)
+			if tc.result == "ELLIPSE" || tc.result == "ELLIPTICAL_ARC" {
+				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{
+					{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "centered", Kind: "CIRCLE", Role: "CONSTRUCTION", Center: &workspace.SketchPoint2{X: 1, Y: 2}, Radius: 2}},
+					{Type: "ADD_CONSTRAINT", Constraint: &workspace.SketchConstraint{ID: "common-center", Kind: "CONCENTRIC", References: []workspace.SketchGeometryRef{{Target: "ENTITY", EntityID: "centered", SubElement: "WHOLE"}, {Target: "EXTERNAL", EntityID: "projection", SubElement: "WHOLE"}}}},
+				}})
+				got := view.Part.Features[len(view.Part.Features)-1].Sketch
+				center := got.Entities[len(got.Entities)-1].Center
+				expected := got.ExternalGeometry[0].Snapshot.Center
+				if center == nil || math.Hypot(center.X-expected.X, center.Y-expected.Y) > 1e-6 {
+					t.Fatal("external ellipse center not resolved")
+				}
+			}
 			// Rebind against regenerated upstream topology, retaining ExternalId
 			// and the center constraint instead of consuming the old snapshot.
 			var digest string
@@ -127,18 +158,35 @@ func TestConicProjectionLifecycleThroughRouter(t *testing.T) {
 			apply(workspace.CommandRequest{Type: "UNDO"})
 			apply(workspace.CommandRequest{Type: "REDO"})
 			check(view)
+			if tc.result == "CIRCLE" || tc.result == "ARC" {
+				other := findP7TopologyPick(t, service, view, "EDGE", func(_ workspace.TopologyElementProperties, s modelcore.PersistentSelection) bool {
+					return s.CreationEvidence.GeometryType == "CIRCLE" && math.Abs(s.CreationEvidence.Origin[2]-7) < 1e-6
+				})
+				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "RECONNECT_EXTERNAL_GEOMETRY", ExternalID: "projection", TopologyKind: "EDGE", TopologyID: other.LocalID, GeometryKey: other.GeometryKey, SourceVersionID: other.SourceVersionID}}})
+				check(view)
+				projected := view.Part.Features[len(view.Part.Features)-1].Sketch
+				if projected.ExternalGeometry[0].ID != "projection" || projected.Offsets[0].EntityIDs[0] != "projection" {
+					t.Fatal("reconnect replaced offset support identity")
+				}
+			}
 			cold := workspace.NewWithArtifacts(db, client, artifacts)
 			reopened, e := cold.GetDocument(t.Context(), view.Document.ID, p6Actor)
 			if e != nil {
 				t.Fatal(e)
 			}
 			check(reopened)
+			if tc.result == "CIRCLE" || tc.result == "ARC" {
+				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "DELETE_OFFSET", OffsetID: "projected-offset"}}})
+			}
 			apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "DETACH_EXTERNAL_GEOMETRY", ExternalID: "projection"}}})
 			detached := view.Part.Features[len(view.Part.Features)-1].Sketch
 			if len(detached.ExternalGeometry) != 0 || detached.Entities[len(detached.Entities)-1].Kind != tc.result {
 				t.Fatal("detach lost conic")
 			}
 			apply(workspace.CommandRequest{Type: "UNDO"})
+			if tc.result == "CIRCLE" || tc.result == "ARC" {
+				apply(workspace.CommandRequest{Type: "UNDO"})
+			}
 			check(view)
 		})
 	}

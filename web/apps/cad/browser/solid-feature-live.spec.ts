@@ -1594,7 +1594,7 @@ test('sketch drawing stays pointer based and categories separate solid generatio
  await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(5);await settleLiveSketch(page);
  const saved=await sketchView(page,seed.id);expect(saved.s.constraints.filter((c:any)=>['LENGTH','ANGLE','HORIZONTAL_DISTANCE','VERTICAL_DISTANCE','RADIUS'].includes(c.kind))).toHaveLength(0);
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'退出草图',exact:true}).click();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.activeSketchID)).toBeUndefined();
- for(const label of ['建模','测量','参数与接口','视图'])await expect(page.getByRole('tab',{name:label,exact:true})).toBeVisible();await openCommand(page,'拉伸');const dialog=page.getByRole('dialog',{name:'创建 拉伸',exact:true});await ready(page,dialog);await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('2 deg');await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).press('Tab');await expect(page.locator('.cad-operation-notification')).toHaveCount(1);await expect(dialog.getByRole('alert')).toHaveCount(0);await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('thickness');await ready(page,dialog);await expect(page.locator('.cad-operation-notification')).toHaveCount(0);await expect(dialog.getByRole('switch',{name:'显示尺寸手柄',exact:true})).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);await page.screenshot({path:testInfo.outputPath('simple-sketch-extrusion.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ for(const label of ['实体','测量','参数与接口','视图'])await expect(page.getByRole('tab',{name:label,exact:true})).toBeVisible();await openCommand(page,'拉伸');const dialog=page.getByRole('dialog',{name:'创建 拉伸',exact:true});await ready(page,dialog);await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('2 deg');await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).press('Tab');await expect(page.locator('.cad-operation-notification')).toHaveCount(1);await expect(dialog.getByRole('alert')).toHaveCount(0);await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('thickness');await ready(page,dialog);await expect(page.locator('.cad-operation-notification')).toHaveCount(0);await expect(dialog.getByRole('switch',{name:'显示尺寸手柄',exact:true})).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);await page.screenshot({path:testInfo.outputPath('simple-sketch-extrusion.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
  const final=await current(page,seed.id);expect(final.part.features.at(-1).length).toBe(4);expect((await measuredArtifactVolume(page,final.artifacts[final.part.bodies[0].geometryKey]))).toBeGreaterThan(3000);expect(errors).toEqual([]);
 });
 
@@ -1607,7 +1607,7 @@ test('linked sketch offset creates with an expression, edits and detaches throug
  await expect.poll(async()=>(await current(page,seed.id)).part.features[0].sketch.offsets?.length).toBe(1);await settleLiveSketch(page);
  const first=await current(page,seed.id),output=first.sketchDerivedEntities[seed.sketch][0];expect(output.radius).toBe(8);
  await treeNavigator(page)('关联偏移');await page.getByRole('treeitem').filter({hasText:'关联偏移'}).last().dblclick();
- const dialog=page.getByRole('dialog',{name:'编辑关联偏移',exact:true});await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeEnabled();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine?.commandPreview?.children.length??0)).toBe(2);await expect(dialog.getByRole('combobox',{name:'偏移距离',exact:true})).toHaveValue('wall');await dialog.getByRole('combobox',{name:'偏移距离',exact:true}).fill('wall + 1 mm');await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeEnabled();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine?.commandPreview?.children.length??0)).toBe(2);await page.screenshot({path:testInfo.outputPath('linked-offset-edit.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ const dialog=page.getByRole('dialog',{name:'编辑关联偏移',exact:true});await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeEnabled();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine?.commandPreview?.children.length??0)).toBe(2);await expect(dialog.getByRole('combobox',{name:'偏移距离',exact:true})).toHaveValue('wall');const editDistance=dialog.getByRole('combobox',{name:'偏移距离',exact:true});await editDistance.fill('wall + 1 mm');await editDistance.blur();await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeEnabled();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine?.commandPreview?.children.length??0)).toBe(2);await page.screenshot({path:testInfo.outputPath('linked-offset-edit.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
  const changed=await current(page,seed.id);expect(changed.sketchDerivedEntities[seed.sketch][0]).toMatchObject({id:output.id,radius:7});
  await settleLiveSketch(page);await treeNavigator(page)('关联偏移');await page.getByRole('treeitem').filter({hasText:'关联偏移'}).last().dblclick();await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'解除关联',exact:true}).click();await expect(dialog).toHaveCount(0);
  const detached=await current(page,seed.id);expect(detached.part.features[0].sketch.offsets??[]).toHaveLength(0);expect(detached.part.features[0].sketch.entities.find((e:any)=>e.id===output.id)).toMatchObject({radius:7});expect(errors).toEqual([]);
@@ -1755,9 +1755,16 @@ test('sketch interaction capture relations and point-first dimensions survive or
   await enterLiveSketch(page,seed);if(reversed){const p=await worldScreen(page,[50,20,0]);await page.mouse.move(p.x,p.y);await page.mouse.wheel(0,250);}
   await openSketchCommand(page,'点');await clickReadySketchWorld(page,[65,20,0]);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);
   const captured=await sketchView(page,seed.id),point=captured.s.entities.find((e:any)=>e.kind==='POINT'&&e.id!=='marker');expect(captured.s.constraints).toEqual(expect.arrayContaining([expect.objectContaining({kind:'POINT_ON_OBJECT',references:[expect.objectContaining({entityId:point.id,subElement:'POINT'}),expect.objectContaining({entityId:'line',subElement:'WHOLE'})]})]));
-  await openSketchCommand(page,'线性尺寸');await clickReadySketchWorld(page,[90,20,0]);await clickReadySketchWorld(page,[65,20,0]);await expect(page.getByLabel('当前草图动作')).toContainText('放置尺寸');await clickReadySketchWorld(page,[75,35,0]);
-  const annotation=page.getByRole('dialog',{name:'编辑距离尺寸',exact:true});await expect(annotation).toBeVisible();await annotation.getByLabel('尺寸值或表达式',{exact:true}).fill('20 mm + 5 mm');await annotation.getByRole('button',{name:confirmCommandName}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.filter((c:any)=>c.kind==='DISTANCE').length).toBe(1);
-  const saved=await sketchView(page,seed.id),distance=saved.s.constraints.find((c:any)=>c.kind==='DISTANCE');expect(distance.references).toEqual([expect.objectContaining({entityId:'line',subElement:'END'}),expect.objectContaining({entityId:point.id,subElement:'POINT'})]);expect(distance.value).toBeCloseTo(25,6);await page.screenshot({path:testInfo.outputPath(`point-on-line-dimension-${reversed}.png`)});
+  await openSketchCommand(page,'线性尺寸');await clickReadySketchWorld(page,[90,20,0]);await clickReadySketchWorld(page,[65,20,0]);await expect(page.getByLabel('当前草图动作')).toContainText('放置尺寸');const label=await worldScreen(page,[75,35,0]);
+  await page.mouse.move(label.x,label.y);
+  if(reversed){
+   await page.keyboard.press('Tab');
+   await page.keyboard.press('Tab');
+  }
+  await page.mouse.click(label.x,label.y);
+  const kind=reversed?'DISTANCE':'HORIZONTAL_DISTANCE';
+  const annotation=page.getByRole('dialog',{name:reversed?'编辑距离尺寸':'编辑水平距离尺寸',exact:true});await expect(annotation).toBeVisible();await annotation.getByLabel('尺寸值或表达式',{exact:true}).fill('20 mm + 5 mm');await annotation.getByRole('button',{name:confirmCommandName}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.filter((c:any)=>c.kind===kind).length).toBe(1);
+  const saved=await sketchView(page,seed.id),distance=saved.s.constraints.find((c:any)=>c.kind===kind);expect(distance.references).toEqual([expect.objectContaining({entityId:'line',subElement:'END'}),expect.objectContaining({entityId:point.id,subElement:'POINT'})]);expect(distance.value).toBeCloseTo(25,6);await page.screenshot({path:testInfo.outputPath(`point-on-line-dimension-${reversed}.png`)});
   await openSketchCommand(page,'直线');await clickReadySketchWorld(page,[10,20,0]);await page.keyboard.press('Escape');expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);
   await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.some((c:any)=>c.id===distance.id)).toBe(false);await page.getByRole('button',{name:'重做',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.some((c:any)=>c.id===distance.id)).toBe(true);await page.reload();await expect(page.locator('canvas')).toBeVisible();expect((await sketchView(page,seed.id)).s.constraints.find((c:any)=>c.id===distance.id)).toEqual(distance);
  }
@@ -2951,4 +2958,307 @@ test('constrained sketch drag follows the joint without repainting an isolated l
  expect(source.start.y).toBeCloseTo(14,0);
  expect(linked.start.x).toBeCloseTo(source.end.x,6);expect(linked.start.y).toBeCloseTo(source.end.y,6);
  expect(isolated.start).toEqual({x:2,y:-6});
+});
+
+test('SK workflow slot width, rectangle locks and repair preview through the viewport',async({page})=>{
+ await login(page);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const id=(await api.createDocument('PART','Sketch repair and slots')).document.id;
+  const v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  return {id,sketch:v.part!.features[0].id};
+ });
+ await enterLiveSketch(page,seed);
+ await openSketchCommand(page,'长圆孔');
+ await clickReadySketchWorld(page,[-20,10,0]);await clickReadySketchWorld(page,[10,10,0]);
+ await page.keyboard.press('8');await page.keyboard.press('Enter');
+ await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(4);
+ const saved=await sketchView(page,seed.id);
+ expect(saved.s.constraints.find((c:any)=>c.kind==='DIAMETER')?.value).toBe(8);
+ expect(saved.v.sketchAnalyses[seed.sketch].regionCount).toBe(1);
+ await openSketchCommand(page,'矩形');await clickReadySketchWorld(page,[-15,-18,0]);
+ const corner=await worldScreen(page,[8,-9,0]);await page.mouse.move(corner.x,corner.y);
+ await page.keyboard.press('Tab');
+ await page.getByRole('combobox',{name:'锁定宽度'}).fill('20');await page.keyboard.press('Tab');
+ await page.getByRole('combobox',{name:'锁定高度'}).fill('8');await page.keyboard.press('Enter');
+ await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(8);
+ const rectangle=await sketchView(page,seed.id);
+ expect(rectangle.s.constraints.filter((c:any)=>c.kind==='LENGTH').map((c:any)=>c.value).sort((a:number,b:number)=>a-b)).toEqual([8,20]);
+ await openSketchCommand(page,'直线');await clickReadySketchWorld(page,[-17,-5,0]);await clickReadySketchWorld(page,[16,4,0]);
+ await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(9);
+ const before=await sketchView(page,seed.id);
+ await openSketchCommand(page,'草图诊断');
+ const panel=page.getByRole('dialog',{name:/草图诊断/});
+ await panel.getByRole('button',{name:/预览.*转构造/}).first().click();
+ await expect(panel.getByRole('img',{name:'修复几何预览'})).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(before.v.document.versionId);
+ await panel.getByRole('button',{name:/应用.*转构造/}).click();
+ await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.filter((e:any)=>e.role==='CONSTRUCTION').length).toBe(1);
+ expect(errors).toEqual([]);
+});
+
+test('SK workflow composite commands stay editable after a parameter change',async({page})=>{
+ await login(page);
+ for(const kind of ['inclined','arc','tangent','through']){
+  const result=await page.evaluate(async kind=>{
+   const {restApi:api}=await import('/src/api.ts');
+   const {slotDefinition,commonTangent}=await import('/src/cad/sketch/sketch-composite.ts');
+   const id=(await api.createDocument('PART','Composite '+kind)).document.id;
+   let v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+   const sketchId=v.part!.features[0].id;
+   const circles=[{x:0,y:0},{x:30,y:3}].map((center,i)=>({id:'circle-'+i,kind:'CIRCLE' as const,role:'PROFILE' as const,radius:6+i,center}));
+   const ops=kind==='tangent'?[...circles.map(entity=>({type:'ADD_ENTITY',entity})),...commonTangent(circles,[10,8],'PROFILE')!.operations]:
+    kind==='through'?[{type:'ADD_ENTITY',entity:circles[0]},{type:'ADD_ENTITY',entity:{id:'line',kind:'LINE',role:'CONSTRUCTION',start:{x:6,y:0},end:{x:20,y:0}}},
+      {type:'ADD_CONSTRAINT',constraint:{id:'on',kind:'POINT_ON_OBJECT',references:[{target:'ENTITY',entityId:'line',subElement:'START'},{target:'ENTITY',entityId:circles[0].id,subElement:'WHOLE'}]}}]:
+    slotDefinition(kind==='arc'?[[0,0],[24,0],[0,24]]:[[1,4],[26,21]],kind==='arc','PROFILE',[],6)!.operations;
+   v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:ops});
+   const first=v.part!.features[0].sketch!;
+   const dim=first.constraints.find((c:any)=>c.kind==='DIAMETER');
+   const operations=dim?[{type:'UPDATE_CONSTRAINT_VALUE',constraintId:dim.id,value:8}]:
+    kind==='through'?[{type:'UPDATE_ENTITY_POINT',entityId:'line',subElement:'START',point:{x:9,y:1}}]:
+    [{type:'ADD_CONSTRAINT',constraint:{id:'radius',kind:'RADIUS',value:8,unit:'mm',references:[{target:'ENTITY',entityId:circles[0].id,subElement:'WHOLE'}]}}];
+   v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations});
+   const sketch=v.part!.features[0].sketch!;
+   return {kind,solve:sketch.solve,entities:sketch.entities,analysis:v.sketchAnalyses?.[sketchId]};
+  },kind);
+  expect(result.solve.conflictingConstraintIds??[]).toEqual([]);
+  if(kind==='arc'||kind==='inclined'){
+   expect(result.analysis?.regionCount).toBe(1);expect(result.entities[1].radius).toBeCloseTo(4,5);
+  }else{
+   const line=result.entities.find((e:any)=>e.kind==='LINE'&&e.role===(kind==='through'?'CONSTRUCTION':'PROFILE'))!;
+   for(const [i,pt] of (kind==='through'?[line.start]:[line.start,line.end]).entries()){
+    const circle=result.entities[i];expect(Math.hypot(pt!.x-circle.center!.x,pt!.y-circle.center!.y)).toBeCloseTo(circle.radius!,5);
+   }
+  }
+ }
+});
+
+test('SK workflow crossing circle lens is individually pickable without editing either source',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const id=(await api.createDocument('PART','Lens region picking')).document.id;
+  let view=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=view.part!.features[0].id;
+  view=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[-3,3].map((x,i)=>({type:'ADD_ENTITY',entity:{id:'ring-'+i,kind:'CIRCLE',role:'PROFILE',center:{x,y:0},radius:5}}))});
+  return {id,sketchId,head:view.document.versionId};
+ });
+ await page.goto('/documents/'+seed.id);await expect(page.locator('canvas')).toBeVisible();
+ await openCommand(page,'拉伸');const dialog=page.getByRole('dialog',{name:'创建 拉伸',exact:true});
+ await expect(dialog.getByRole('radio',{name:/选定区域/})).toBeChecked();
+ await clickWorld(page,[0,0,0]);
+ await expect(dialog.locator('.feature-pick-field').filter({hasText:'轮廓'}).getByText('1 项',{exact:true})).toBeVisible();
+ await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('5');
+ await ready(page,dialog);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ const v=await current(page,seed.id),f=v.part.features.at(-1);
+ expect(v.part.features[0].sketch.entities.map((e:any)=>e.kind)).toEqual(['CIRCLE','CIRCLE']);
+ expect(f.profileSelection.regionIds.length).toBe(1);
+ expect(await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey])).toBeCloseTo(5*(50*Math.acos(.6)-24),4);
+});
+
+test('SK workflow tiny gap repair is previewed and undone as one operation',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const id=(await api.createDocument('PART','Close 3 micron gap')).document.id;
+  let v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketch=v.part!.features[0].id;
+  const pts=[{x:0,y:0},{x:20,y:0},{x:10,y:10},{x:0.003,y:0}];
+  const lines=['a','b','c'].map((id,i)=>({type:'ADD_ENTITY',entity:{id,kind:'LINE',role:'PROFILE',start:pts[i],end:pts[i+1]}}));
+  const joins=[['a','b'],['b','c']].map(([a,b])=>({type:'ADD_CONSTRAINT',constraint:{id:'join-'+a,kind:'COINCIDENT',references:[{target:'ENTITY',entityId:a,subElement:'END'},{target:'ENTITY',entityId:b,subElement:'START'}]}}));
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[...lines,...joins]});
+  return {id,sketch,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);await openSketchCommand(page,'草图诊断');
+ const panel=page.getByRole('dialog',{name:/草图诊断/});
+ await panel.getByRole('combobox',{name:'目标端点'}).click();
+ await page.locator('.ant-select-item-option').filter({hasText:/0\.003 mm/}).first().click();
+ await panel.getByRole('button',{name:'预览端点重合'}).click();
+ await expect(panel.getByText(/可用区域 1 · 轮廓问题 0/)).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await panel.getByRole('button',{name:'应用端点重合'}).click();
+ const status=async()=>(await current(page,seed.id)).sketchAnalyses[seed.sketch].status;
+ await expect.poll(status).toBe('CLOSED');
+ await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'撤销',exact:true}).click();
+ await expect.poll(status).toBe('OPEN');
+ await page.getByRole('button',{name:'重做',exact:true}).click();
+ await expect.poll(status).toBe('CLOSED');
+});
+
+for (const inline of [false, true]) {
+ test('SK workflow dimensioned rectangle via ' + (inline ? 'inline locks' : 'separate dimensions'), async ({page}, testInfo) => {
+  await login(page);
+  const seed = await page.evaluate(async () => {
+   const {restApi: api} = await import('/src/api.ts');
+   const id = (await api.createDocument('PART','Rectangle input comparison')).document.id;
+   const v = await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+   return {id,sketch:v.part!.features[0].id};
+  });
+  await enterLiveSketch(page,seed);
+  const start = Date.now();
+  await openSketchCommand(page,'矩形');
+  await clickReadySketchWorld(page,[10,10,0]);
+  const corner = await worldScreen(page,[48,28,0]);
+  await page.mouse.move(corner.x,corner.y);
+  if (inline) {
+   await page.keyboard.press('Tab');
+   await page.getByRole('combobox',{name:'锁定宽度'}).fill('40');
+   await page.keyboard.press('Tab');
+   await page.getByRole('combobox',{name:'锁定高度'}).fill('20');
+   await page.keyboard.press('Enter');
+  } else {
+   await page.mouse.click(corner.x,corner.y);
+   await expect.poll(async () => (await sketchView(page,seed.id)).s.entities.length).toBe(4);
+   for (const width of [true,false]) {
+    await openSketchCommand(page,'线性尺寸');
+    const {s} = await sketchView(page,seed.id);
+    const edge = s.entities.find((e:any) => width ? Math.abs(e.start.y-e.end.y)<1e-6 : Math.abs(e.start.x-e.end.x)<1e-6);
+    const x = (edge.start.x+edge.end.x)/2, y = (edge.start.y+edge.end.y)/2;
+    await clickReadySketchWorld(page,[x,y,0]);
+    await clickReadySketchWorld(page,width ? [x,-16,0] : [65,y,0]);
+    const d = page.getByRole('dialog',{name:'编辑长度尺寸',exact:true});
+    await d.getByLabel('尺寸值或表达式',{exact:true}).fill(width ? '40' : '20');
+    await d.getByRole('button',{name:confirmCommandName}).click();
+    await expect(d).toHaveCount(0);
+   }
+  }
+  const dimensions = async () => (await sketchView(page,seed.id)).s.constraints.filter((c:any)=>c.kind==='LENGTH');
+  await expect.poll(async () => (await dimensions()).length).toBe(2);
+  await settleLiveSketch(page);
+  const elapsedMs = Date.now()-start;
+  const lengths = await dimensions();
+  expect(lengths.map((c:any)=>c.value).sort()).toEqual([20,40]);
+  await testInfo.attach('draw-time',{body:JSON.stringify({inline,elapsedMs}),contentType:'application/json'});
+  console.log('Rectangle input sample', {inline,elapsedMs});
+  const changed = await page.evaluate(async ({id,sketch,constraintId}) => {
+   const {restApi:api} = await import('/src/api.ts');
+   return api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'UPDATE_CONSTRAINT_VALUE',constraintId,value:50}]});
+  },{...seed,constraintId:lengths.find((c:any)=>c.value===40).id});
+  expect(changed.sketchAnalyses![seed.sketch].regionCount).toBe(1);
+  const edges = changed.part!.features[0].sketch!.entities;
+  for (const e of edges) {
+   const dx = Math.abs(e.end!.x-e.start!.x), dy = Math.abs(e.end!.y-e.start!.y);
+   expect(Math.min(dx,dy)).toBeCloseTo(0,6);
+   expect(Math.max(dx,dy)).toBeCloseTo(dx>dy?50:20,6);
+  }
+ });
+}
+
+test('SK review batch constraints preview and atomic undo',async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const id=(await api.createDocument('PART','Auto constrain corner')).document.id;
+  let v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[
+   {type:'ADD_ENTITY',entity:{id:'rail',kind:'LINE',role:'PROFILE',start:{x:-35,y:10},end:{x:-10,y:10.01}}},
+   {type:'ADD_ENTITY',entity:{id:'upright',kind:'LINE',role:'PROFILE',start:{x:-10,y:10.02},end:{x:-10,y:25}}}
+  ]});
+  return {id,sketch:sketchId,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);
+ await openSketchCommand(page,'自动约束');
+ const panel=page.getByRole('dialog',{name:/草图诊断/});
+ await expect(panel.getByText('已选 3 项')).toBeVisible();
+ await panel.getByRole('button',{name:'预览约束'}).click();
+ await expect(panel.getByText(/剩余自由度 8 → 4/)).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await page.screenshot({path:testInfo.outputPath('batch-preview.png')});
+ await panel.getByRole('button',{name:'取消预览'}).click();
+ await panel.getByRole('spinbutton',{name:'距离容差'}).fill('0.001');
+ await expect(panel.getByText('已选 2 项')).toBeVisible();
+ await panel.getByRole('spinbutton',{name:'距离容差'}).fill('0.05');
+ await panel.getByRole('button',{name:'预览约束'}).click();
+ await panel.getByRole('button',{name:'应用 3 项约束'}).click();
+ const count=async()=>(await sketchView(page,seed.id)).s.constraints.length;
+ await expect.poll(count).toBe(3);
+ await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'撤销',exact:true}).click();
+ await expect.poll(count).toBe(0);
+ await page.getByRole('button',{name:'重做',exact:true}).click();
+ await expect.poll(count).toBe(3);
+});
+
+test('SK review regions link to the viewport, tree and features and isolate a broken hole',async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const id=(await api.createDocument('PART','Linked inspection')).document.id;
+  let v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[
+   {type:'ADD_RECTANGLE',first:{x:-22,y:-20},second:{x:18,y:20}},
+   {type:'ADD_RECTANGLE',first:{x:-7,y:-5},second:{x:3,y:5}}
+  ]});
+  const regionIds=v.sketchAnalyses![sketchId].regionIds!,edge=v.part!.features[0].sketch!.entities[4];
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId,generator:'LINEAR_EXTRUDE',operation:'ADD',length:5,profileSelection:{mode:'REGIONS',regionIds}});
+  const name=v.part!.features.at(-1)!.name!;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[
+   {type:'DELETE_ENTITIES',entityIds:[edge.id]},
+   {type:'ADD_ENTITY',entity:{id:'spare',kind:'CIRCLE',center:{x:-40,y:10},radius:6,role:'PROFILE'}}
+  ]});
+  return {id,sketch:sketchId,name,head:v.document.versionId,source:v.part!.features[0].sketch!.entities.find(e=>e.id==='spare')!.name!};
+ });
+ await enterLiveSketch(page,seed);
+ await openSketchCommand(page,'草图诊断');
+ const panel=page.getByRole('dialog',{name:/草图诊断/});
+ await expect(panel.getByText('等待修复内孔')).toBeVisible();
+ // Reverse selection follows the current occurrence without a second camera move.
+ await clickReadySketchWorld(page,[-40,16,0]);
+ await expect(panel.getByRole('button',{name:/区域 1/})).toHaveAttribute('aria-pressed','true');
+ await page.getByRole('treeitem').filter({has:page.getByText('Line.8',{exact:true})}).last().click();
+ await expect(panel.getByRole('button',{name:/内孔断开/})).toHaveAttribute('aria-pressed','true');
+ await panel.getByRole('button',{name:'查看孔边开口'}).click();
+ await expect(panel.getByRole('combobox',{name:'目标端点'})).toBeVisible();
+ await page.screenshot({path:testInfo.outputPath('hole-inspection.png')});
+ await panel.getByRole('button',{name:/区域 1/}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.sketchInspection?.children.some((o:any)=>o.isMesh))).toBe(true);
+ await expect(panel.getByText('此区域尚未被使用')).toBeVisible();
+ await expect(page.getByRole('treeitem').filter({hasText:seed.source}).last()).toBeVisible();
+ await page.screenshot({path:testInfo.outputPath('region-inspection.png')});
+ await panel.getByRole('button',{name:/内孔断开/}).click();
+ await panel.getByRole('button',{name:seed.name,exact:true}).click();
+ await expect(page.getByRole('treeitem').filter({hasText:seed.name}).last()).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await panel.getByRole('button',{name:'查看孔边开口'}).click();
+ await panel.getByRole('button',{name:'在图中选另一端'}).click();
+ const first=await panel.locator('button.sk-entry[aria-pressed=true]').textContent();
+ const other=first?.includes('Line.8')?'Line.6':'Line.8';
+ await page.getByRole('treeitem').filter({has:page.getByText(other,{exact:true})}).last().click();
+ await expect(panel.getByText(/10 mm/).first()).toBeVisible();
+ await panel.getByRole('button',{name:'预览补线'}).click();
+ await expect(panel.getByText(/可用区域 2 · 轮廓问题 0/)).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await panel.getByRole('button',{name:'应用补线'}).click();
+ await expect.poll(async()=>(await current(page,seed.id)).sketchAnalyses[seed.sketch].regionCount).toBe(2);
+ const restored=await current(page,seed.id);
+ expect(restored.part.features.at(-1).evaluationStatus??'').toBe('');
+ expect(await measuredArtifactVolume(page,restored.artifacts[restored.part.bodies[0].geometryKey])).toBeCloseTo(7500,5);
+
+});
+
+test('SK review conflicting auto constraint cannot change a fixed line',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  const id=(await api.createDocument('PART','Auto constraint conflict')).document.id;
+  let v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features[0].id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[
+   {type:'ADD_ENTITY',entity:{id:'rail',kind:'LINE',role:'PROFILE',start:{x:-35,y:10},end:{x:-10,y:10.15}}},
+   {type:'ADD_CONSTRAINT',constraint:{id:'lock',kind:'FIXED',references:[{target:'ENTITY',entityId:'rail',subElement:'WHOLE'}]}}
+  ]});
+  return {id,sketch:sketchId,head:v.document.versionId};
+ });
+ await enterLiveSketch(page,seed);
+ await openSketchCommand(page,'自动约束');
+ const panel=page.getByRole('dialog',{name:/草图诊断/});
+ await panel.getByRole('button',{name:'预览约束'}).click();
+ await expect(panel.getByText(/约束冲突|存在冗余/).first()).toBeVisible();
+ await expect(panel.getByRole('button',{name:'应用 1 项约束'})).toBeDisabled();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
 });

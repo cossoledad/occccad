@@ -1,3 +1,4 @@
+import type {SketchInspection} from "../cad/sketch/sketch-diagnostics";
 import type {CurveInputSession} from "../cad/interaction/curve-input-feedback";
 import type { SceneSettings } from "../cad/rendering/scene-settings";
 import { featureInputDisplay, type FeatureInputBoundary } from "./feature-input-display";
@@ -16,7 +17,7 @@ import type { NavigationProfileID } from "../cad/navigation/navigation-profile";
 import type { WorkbenchToolID } from "../state/workbench-store";
 import type { TreeVisibilityOverrides } from "../cad/interaction/tree-visibility";
 import { SketchDimensionEditor, type DimensionRequest } from "../cad/sketch/sketch-dimension-editor";
-import type { Artifact, AssemblyGeometryRef, DocumentView, Selection, SelectionItem, SketchGeometryRef, SketchOperation, SketchPlane, Vec2, Vec3 } from "../types";
+import type { Artifact, VisualizationManifest, AssemblyGeometryRef, DocumentView, Selection, SelectionItem, SketchGeometryRef, SketchOperation, SketchPlane, Vec2, Vec3 } from "../types";
 import type { AssemblyConstraintToolKind } from "../cad/tool/cad-tool";
 import { CadViewportEngine } from "./cad-viewport-engine";
 import type { DocumentSessions } from "../cad/document/document-session";
@@ -54,6 +55,8 @@ export type CadViewportHandle = {
   normalToSketch: () => void;
   normalToPlane: (selection:SelectionItem,plane?:NormalViewPlane) => boolean;
   setStandardView: (view: "TOP" | "FRONT" | "RIGHT" | "ISO") => void;
+  inspectSketch: (featureId:string,revision:string,inspection?:SketchInspection)=>void;
+  previewSketch: (visualization: VisualizationManifest, featureId: string) => void;
   previewArtifact: (artifact: Artifact, operation?: FeaturePreviewOperation, sketchFeatureId?:string,splitResult?:Artifact[]) => void;
   clearCommandPreview: (restore?: boolean) => void;
   editDimension: (selection: Extract<SelectionItem, { kind: "sketch-constraint" }>) => void;
@@ -280,6 +283,8 @@ export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadView
     normalToSketch: () => engine.current?.normalToSketch(),
     normalToPlane: (selection,plane) => engine.current?.normalToPlane(selection,plane) ?? false,
     setStandardView: (view) => engine.current?.setStandardView(view),
+    inspectSketch: (id,revision,inspection)=>engine.current?.inspectSketch(id,revision,inspection),
+    previewSketch: (visualization,featureId) => engine.current?.previewSketch(visualization, featureId),
     previewArtifact: (artifact, operation, sketchFeatureId,splitResult) => engine.current?.previewArtifact(artifact, operation, sketchFeatureId,splitResult),
     clearCommandPreview: (restore) => engine.current?.clearCommandPreview(restore),
     editDimension: (selection) => engine.current?.requestDimensionEdit(selection),

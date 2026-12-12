@@ -1464,6 +1464,31 @@ TEST(PlaneGcsSketchSolver, EllipticalArcEndpointTangentUsesAnalyticNormal) {
     EXPECT_NEAR(result.lines[0].end.y, 2, 1e-8);
     EXPECT_NEAR(std::abs(result.lines[0].end.x), 5, 1e-8);
 }
+TEST(PlaneGcsSketchSolver, ControlSplineEndpointCircularContact) {
+    SketchModel model;
+    SplineEntity spline;
+    spline.id = "spline";
+    spline.mode = "CONTROL";
+    spline.degree = 3;
+    spline.poles = {{0, 0}, {1, 1}, {2, 1}, {3, 0}};
+    spline.knots = {0, 1};
+    spline.multiplicities = {4, 4};
+    spline.weights = {1, 2, 1, 1};
+    spline.parameter_end = 1;
+    model.splines = {spline};
+    model.circles = {{"support", {0, 5}, 5}};
+    model.constraints = {
+        {"fixed", ConstraintKind::fixed, {endpoint("support", SubElement::whole)}, {}, 0, ""},
+        {"tangent", ConstraintKind::tangent,
+         {endpoint("spline", SubElement::start), endpoint("support", SubElement::whole)}, {}, 0, ""}};
+    const auto result = make_plane_gcs_sketch_solver()->solve(model);
+    ASSERT_EQ(result.status, SolveStatus::under_constrained) << result.diagnostic;
+    const auto& a = result.splines[0].poles[0];
+    const auto& b = result.splines[0].poles[1];
+    EXPECT_NEAR(std::hypot(a.x, a.y-5), 5, 1e-7);
+    EXPECT_NEAR(a.x*(b.x-a.x)+(a.y-5)*(b.y-a.y), 0, 1e-7);
+}
+
 TEST(PlaneGcsSketchSolver, ControlSplineEndpointTangentIsExactPoleDerivative) {
     SketchModel model;
     SplineEntity spline;

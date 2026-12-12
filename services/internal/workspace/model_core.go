@@ -1168,7 +1168,7 @@ func constraintReferencesCompatible(constraint SketchConstraint, entityKinds map
 	}
 	elliptical := func(reference SketchGeometryRef) bool {
 		kind := entityKinds[reference.EntityID]
-		return reference.Target == "ENTITY" && (kind == "ELLIPSE" || kind == "ELLIPTICAL_ARC") && reference.SubElement == "WHOLE"
+		return (reference.Target == "ENTITY" || reference.Target == "EXTERNAL") && (kind == "ELLIPSE" || kind == "ELLIPTICAL_ARC") && reference.SubElement == "WHOLE"
 	}
 	curve := func(reference SketchGeometryRef) bool {
 		return line(reference) || circular(reference) || elliptical(reference)
@@ -1219,6 +1219,11 @@ func constraintReferencesCompatible(constraint SketchConstraint, entityKinds map
 		}
 		ellipticalTangent := func(r SketchGeometryRef) bool {
 			return elliptical(r) || ((r.SubElement == "START" || r.SubElement == "END") && entityKinds[r.EntityID] == "ELLIPTICAL_ARC")
+		}
+		for i, ref := range refs {
+			if entityKinds[ref.EntityID] == "SPLINE" {
+				return endpointCurve(ref) && (line(refs[1-i]) || circular(refs[1-i]))
+			}
 		}
 		return (line(refs[0]) && (circularTangent(refs[1]) || ellipticalTangent(refs[1]) || endpointCurve(refs[1]))) || (line(refs[1]) && (circularTangent(refs[0]) || ellipticalTangent(refs[0]) || endpointCurve(refs[0]))) || (circularTangent(refs[0]) && circularTangent(refs[1]))
 	case "EQUAL":

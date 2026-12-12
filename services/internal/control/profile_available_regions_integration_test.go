@@ -118,7 +118,10 @@ func TestExplicitProfileWithUnfinishedSketchThroughRouter(t *testing.T) {
 	if e != nil || comparison.State != "AVAILABLE" || comparison.Snapshot == nil || comparison.Snapshot.VersionID == view.Document.VersionID {
 		t.Fatal("healthy region comparison", e, comparison)
 	}
-	if comparison.Snapshot.Feature.ProfileSelection.RegionIDs[0] != regionID || len(comparison.Snapshot.Artifacts) != 1 || math.Abs(measuredArtifactVolume(t, comparison.Snapshot.Artifacts[0])-5*math.Pi*91) > 1e-5 {
+	// The comparison exposes VISUAL only. Check it against the exact-volume
+	// witness captured above, without requesting a BREP from a display token.
+	if comparison.Snapshot.Feature.ProfileSelection.RegionIDs[0] != regionID || len(comparison.Snapshot.Artifacts) != 1 ||
+		initial.Representations["VISUAL"].Digest == "" || comparison.Snapshot.Artifacts[0].Representations["VISUAL"].Digest != initial.Representations["VISUAL"].Digest {
 		t.Fatal("history substituted current profile", comparison.Snapshot)
 	}
 	comparisonArtifact := comparison.Snapshot.Artifacts[0]

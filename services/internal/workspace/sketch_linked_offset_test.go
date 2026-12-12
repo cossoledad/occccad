@@ -112,3 +112,26 @@ func TestLinkedOffsetFormulaLifecycleFailureAndIndependentRegions(t *testing.T) 
 		t.Fatal("source deletion did not protect association", err)
 	}
 }
+
+func TestProjectedOffsetTracksReconnectWithoutMutatingSource(t *testing.T) {
+	projection := SketchExternalGeometry{ID: "support", Status: "CONNECTED", Snapshot: &SketchExternalGeometrySnapshot{Kind: "CIRCLE", Center: &SketchPoint2{}, Radius: 10}}
+	sketch := SketchFeature{ExternalGeometry: []SketchExternalGeometry{projection}}
+	offset := SketchOffset{ID: "ring", EntityIDs: []string{"support"}, Distance: 2, Join: "MITER"}
+	if err := applySketchOffsetOperation(&sketch, SketchOperation{Type: "CREATE_OFFSET", Offset: &offset}); err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := evaluateSketchOffset(sketch, offset)
+	if err != nil || len(first) != 1 || first[0].Radius != 8 || first[0].Role != "PROFILE" || len(sketch.Entities) > 0 {
+		t.Fatal(first, err)
+	}
+	sketch.ExternalGeometry[0].Status = "UNRESOLVED_EXTERNAL"
+	if len(sketchOffsetIssues(sketch)) != 1 {
+		t.Fatal("stale external geometry accepted")
+	}
+	sketch.ExternalGeometry[0].Status = "CONNECTED"
+	sketch.ExternalGeometry[0].Snapshot.Radius = 12
+	next, _, err := evaluateSketchOffset(sketch, offset)
+	if err != nil || len(next) != 1 || next[0].ID != first[0].ID || next[0].Radius != 10 {
+		t.Fatal(next, err)
+	}
+}

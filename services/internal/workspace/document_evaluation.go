@@ -90,6 +90,9 @@ func evaluatePartDocument(ctx context.Context, service *Service, input documentE
 				return err
 			}
 			finishSolve()
+			if err := service.protectInterruptedHoles(ctx, prepared.command, beforeModel, model, prepared.requestID); err != nil {
+				return err
+			}
 		}
 		if !metadataOnly {
 			if err := resolveRuntimeParameters(ctx, &model); err != nil {

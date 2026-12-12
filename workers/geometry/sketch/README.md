@@ -116,7 +116,7 @@ Circle/Arc 使用中心相等和半径相等，Ellipse/EllipticalArc 使用中�
 
 Line × Arc/EllipticalArc 指定 START/END 时使用真实端点接触和原生精确切向/法向方程；
 已有 Coincident 到 Line 端点时去重 PointOnLine。CONTROL 开放 clamped 非周期 Spline
-端部切向以首/末极点 chord 编译 Parallel：有理 B-Spline 端部 D1 是该 chord 的正标量倍数。
+端部 D1 是首末极点弦的正标量倍数。与直线相切编译 Parallel。与圆或圆弧相切编译端点在圆上及极点弦垂直半径，已有相同点在圆上约束时去重，解后核对圆弧范围。
 拒绝奇异零导数、FIT 点冒充极点、周期/未 clamped 的该端部组合。FIT 可显式转换 CONTROL。
 入口：`mise run check --scope sketch --match 'SameSupport|SelfMirror|Endpoint|ReflectionNormal'`。
 

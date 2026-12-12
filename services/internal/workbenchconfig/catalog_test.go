@@ -72,12 +72,12 @@ func TestSketchCatalogRetainsExistingCapabilities(t *testing.T) {
 	for _, command := range c.Commands {
 		commands[command.ID] = command
 	}
-	for _, id := range []string{"sketch.slot", "sketch.edit.scale", "sketch.edit.quick_trim", "sketch.edit.rotate", "sketch.normal"} {
+	for _, id := range []string{"sketch.edit.scale", "sketch.edit.quick_trim", "sketch.edit.rotate", "sketch.normal"} {
 		if _, ok := commands[id]; ok {
 			t.Fatalf("obsolete command %s", id)
 		}
 	}
-	for _, id := range []string{"sketch.circle.three_point", "sketch.arc.three_point", "sketch.rectangle.center", "sketch.rectangle.oriented", "sketch.ellipse", "sketch.elliptical_arc", "sketch.spline.control", "sketch.constraint.collinear", "sketch.constraint.horizontal_distance", "sketch.constraint.vertical_distance", "sketch.constraint.major_radius", "sketch.constraint.minor_radius"} {
+	for _, id := range []string{"sketch.autoConstraints", "sketch.slot", "sketch.arc_slot", "sketch.common_tangent", "sketch.circle.three_point", "sketch.arc.three_point", "sketch.rectangle.center", "sketch.rectangle.oriented", "sketch.ellipse", "sketch.elliptical_arc", "sketch.spline.control", "sketch.constraint.collinear", "sketch.constraint.horizontal_distance", "sketch.constraint.vertical_distance", "sketch.constraint.major_radius", "sketch.constraint.minor_radius"} {
 		if _, ok := commands[id]; !ok {
 			t.Fatalf("missing sketch command %s", id)
 		}

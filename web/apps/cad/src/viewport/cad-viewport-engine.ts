@@ -1,3 +1,4 @@
+import type {InspectionRegion,SketchInspection} from "../cad/sketch/sketch-diagnostics";
 import {makeSurfaceGeometry,SurfaceGeometryPool} from "../cad/rendering/surface-geometry";
 import { ViewportSnapshots } from "./viewport-snapshot";
 import { meshTopologyIndex } from "../cad/rendering/mesh-topology-index";
@@ -126,7 +127,7 @@ import { CadShaderLibrary } from "../cad/rendering/shader/cad-shader-library";
 import { manipulatorFrame, transformAroundWorldPivot, viewportMetrics, worldUnitsPerCssPixel } from "../cad/rendering/viewport-metrics";
 import { randomUUID } from "../utils/random-uuid";
 import { assemblyConstraintGlyph } from "../cad/assembly/assembly-constraint-ux";
-import { ControlSplineSketchTool, EllipseSketchTool, EllipticalArcSketchTool, CenterRectangleSketchTool, OrientedRectangleSketchTool, ThreePointCircleSketchTool, ThreePointArcSketchTool, ArcSketchTool, AssemblyConstraintTool, AssemblyMoveTool, CircleSketchTool, ConstraintSketchTool, LineSketchTool, LinearDimensionSketchTool, PointSketchTool, PolylineSketchTool, ProjectExternalGeometrySketchTool, RectangleSketchTool, RegularPolygonSketchTool, SelectTool, SplineSketchTool, type AssemblyConstraintToolKind, type ToolViewportPort } from "../cad/tool/cad-tool";
+import { SlotSketchTool, CommonTangentTool, ControlSplineSketchTool, EllipseSketchTool, EllipticalArcSketchTool, CenterRectangleSketchTool, OrientedRectangleSketchTool, ThreePointCircleSketchTool, ThreePointArcSketchTool, ArcSketchTool, AssemblyConstraintTool, AssemblyMoveTool, CircleSketchTool, ConstraintSketchTool, LineSketchTool, LinearDimensionSketchTool, PointSketchTool, PolylineSketchTool, ProjectExternalGeometrySketchTool, RectangleSketchTool, RegularPolygonSketchTool, SelectTool, SplineSketchTool, type AssemblyConstraintToolKind, type ToolViewportPort } from "../cad/tool/cad-tool";
 import { SketchEditTool } from "../cad/tool/sketch-edit-tool";
 import { ToolManager } from "../cad/tool/tool-manager";
 import type {
@@ -863,6 +864,9 @@ export class CadViewportEngine {
     this.tools.register(new RegularPolygonSketchTool("CIRCUMSCRIBED"));
     this.tools.register(new CenterRectangleSketchTool());
     this.tools.register(new OrientedRectangleSketchTool());
+    this.tools.register(new SlotSketchTool(false));
+    this.tools.register(new SlotSketchTool(true));
+    this.tools.register(new CommonTangentTool());
     this.tools.register(new ThreePointCircleSketchTool());
     this.tools.register(new ThreePointArcSketchTool());
     this.tools.register(new EllipseSketchTool());
@@ -1490,6 +1494,7 @@ export class CadViewportEngine {
   }
 
   endSketch(): void {
+    this.clearSketchInspection();
     if (!this.activeSketchID && !this.sketchReturnView) return;
     this.navigation.cancel();
 	this.preselect(null, false);
@@ -1820,7 +1825,7 @@ export class CadViewportEngine {
     this.previewVisuals = this.visuals.previewRepository();
     void this.previewVisuals.hydrate(view).then(display => {
       if (generation !== this.previewVisualGeneration || this.disposed || !display.artifact) return;
-      if(sketchFeatureId!==undefined)this.showSketchPatternPreview(display.artifact,sketchFeatureId);
+      if(sketchFeatureId!==undefined)this.showSketchPatternPreview(display.artifact.visualization,sketchFeatureId);
       else {
         this.showPreviewArtifact(display.artifact,operation);
         for(const output of splitResult??[]){
@@ -1834,10 +1839,15 @@ export class CadViewportEngine {
     });
   }
 
-  private showSketchPatternPreview(artifact:Artifact,featureId:string):void {
+  previewSketch(visualization:VisualizationManifest,featureId:string):void {
+    this.clearCommandPreview();
+    this.showSketchPatternPreview(visualization, featureId);
+  }
+
+  private showSketchPatternPreview(visualization:VisualizationManifest|undefined,featureId:string):void {
     const existing=new Set(this.sketchView()?.part?.features.map(feature=>feature.id)??[]);
     const group=new THREE.Group();
-    for(const primitive of artifact.visualization?.primitives??[]) {
+    for(const primitive of visualization?.primitives??[]) {
       if(primitive.entityType==="REFERENCE_POINT")continue;
       if(!(featureId?(primitive.patternId??primitive.featureId)===featureId:!existing.has(primitive.patternId??primitive.featureId))||!["SKETCH_CURVE","SKETCH_POINT"].includes(primitive.semantic))continue;
       const geometry=new THREE.BufferGeometry().setFromPoints(primitive.positions.map(position=>new THREE.Vector3().fromArray(position)));
@@ -2353,6 +2363,7 @@ export class CadViewportEngine {
   }
 
   dispose(): void {
+    this.clearSketchInspection();
     this.sceneObjects.dispose();this.analysisObjects.dispose();
     this.snapshots.dispose();
     this.renderer.domElement.removeEventListener("webglcontextlost", this.cancelSnapshots);
@@ -3683,6 +3694,60 @@ export class CadViewportEngine {
     if(this.profileRegionOverlay){this.profileRegionOverlay.removeFromParent();this.disposeGroup(this.profileRegionOverlay);this.profileRegionOverlay=undefined;}
   }
 
+  private regionGeometry(region:InspectionRegion,plane:SketchPlane){
+      const shape=new THREE.Shape(region.outer.map(p=>new THREE.Vector2(p.x,p.y)));
+      for(const hole of region.holes??[])shape.holes.push(new THREE.Path(hole.map(p=>new THREE.Vector2(p.x,p.y))));
+      const geometry=new THREE.ShapeGeometry(shape);
+      const position=geometry.getAttribute("position");
+      for(let i=0;i<position.count;i++){const p=localToWorld(plane,[position.getX(i),position.getY(i)]);position.setXYZ(i,p.x,p.y,p.z);}
+      geometry.computeVertexNormals();
+      return geometry;
+  }
+
+  // Inspection is display-only. Keep it out of picking and selection indices
+  // so a highlighted gap or region never intercepts the next geometry pick.
+  private sketchInspection?:THREE.Group;
+  private clearSketchInspection(){
+    if(!this.sketchInspection)return;
+    this.sketchInspection.removeFromParent();
+    this.disposeGroup(this.sketchInspection);
+    this.sketchInspection=undefined;
+    this.invalidate();
+  }
+  inspectSketch(featureId:string,revision:string,inspection?:SketchInspection){
+    this.clearSketchInspection();
+    const plane=this.sketchPlane;
+    if(!inspection||!plane||featureId!==this.activeSketchID||this.sketchView()?.document.versionId!==revision)return;
+    const group=new THREE.Group();
+    const color=this.sketchColors.selected;
+    if(inspection.region){
+      const fill=new THREE.Mesh(this.regionGeometry(inspection.region,plane),new THREE.MeshBasicMaterial({
+        color,side:THREE.DoubleSide,transparent:true,opacity:.27,depthTest:false,depthWrite:false,
+      }));
+      fill.renderOrder=94;
+      group.add(fill);
+    }
+    const points=(inspection.points??[]).map(p=>localToWorld(plane,[p.x,p.y]));
+    for(const e of inspection.curves??[]){
+      const path=sampleSketchEntity(e).map(p=>localToWorld(plane,p));
+      if(path.length===1)points.push(path[0]);
+      if(path.length<2)continue;
+      const line=makeSketchOverlayLine(path,CATIA_VISUAL_THEME.preview,3,e.role==='CONSTRUCTION');
+      line.renderOrder=112;
+      group.add(line);
+    }
+    if(points.length){
+      const markers=new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
+        new THREE.PointsMaterial({color:this.sketchColors.hover,size:11,sizeAttenuation:false,depthTest:false,depthWrite:false}));
+      markers.renderOrder=115;
+      group.add(markers);
+    }
+    if(!group.children.length)return;
+    this.sketchInspection=group;
+    this.scene.add(group);
+    this.invalidate();
+  }
+
   private showProfileRegions(session?:FeatureSelectionSession):void {
     this.clearProfileRegions();
     if(!session?.profileRegions?.length)return;
@@ -3691,12 +3756,7 @@ export class CadViewportEngine {
       group.position.fromArray(this.editContext.translation??[0,0,0]);group.quaternion.fromArray(this.editContext.rotation??[0,0,0,1]);
     }
     for(const candidate of session.profileRegions)for(const region of candidate.regions){
-      const shape=new THREE.Shape(region.outer.map(p=>new THREE.Vector2(p.x,p.y)));
-      for(const hole of region.holes??[])shape.holes.push(new THREE.Path(hole.map(p=>new THREE.Vector2(p.x,p.y))));
-      const geometry=new THREE.ShapeGeometry(shape);
-      const position=geometry.getAttribute("position");
-      for(let i=0;i<position.count;i++){const p=localToWorld(candidate.plane,[position.getX(i),position.getY(i)]);position.setXYZ(i,p.x,p.y,p.z);}
-      geometry.computeVertexNormals();
+      const geometry=this.regionGeometry(region,candidate.plane);
       const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x418de8,side:THREE.DoubleSide,transparent:true,opacity:0.075,depthTest:false,depthWrite:false}));
       mesh.renderOrder=94;
       const selection:SelectionItem={kind:"profile-region",id:`${candidate.sketchId}/${region.id}`,featureId:candidate.sketchId,regionId:region.id,instancePath:session.instancePath,bodyId:candidate.bodyId,documentId:session.documentId,versionId:session.versionId,occurrencePath:session.occurrencePath,contextVariantKey:session.contextVariantKey,rootDocumentId:session.rootDocumentId};

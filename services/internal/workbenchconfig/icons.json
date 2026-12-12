@@ -671,6 +671,39 @@
         }
       ]
     },
+    "slot": {
+      "family": "sketch",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M5 5h10a5 5 0 0 1 0 10H5A5 5 0 0 1 5 5Z"
+          }
+        }
+      ]
+    },
+    "arc_slot": {
+      "family": "sketch",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M2 15A13 13 0 0 1 15 2a3 3 0 0 1 0 6 7 7 0 0 0-7 7a3 3 0 0 1-6 0Z"
+          }
+        }
+      ]
+    },
+    "common_tangent": {
+      "family": "sketch",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M1 5h18M8 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0M19 10a5 5 0 1 1-10 0 5 5 0 0 1 10 0"
+          }
+        }
+      ]
+    },
     "polyline": {
       "family": "sketch",
       "parts": [
@@ -702,6 +735,24 @@
           "tag": "path",
           "attributes": {
             "d": "M3 10l5 5L17 5",
+            "className": "icon-operation"
+          }
+        }
+      ]
+    },
+    "autoConstraints": {
+      "family": "constraint",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M3 3v14h14M3 12h5v5"
+          }
+        },
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M13 2v8M9 6h8M10 3l6 6M10 9l6-6",
             "className": "icon-operation"
           }
         }

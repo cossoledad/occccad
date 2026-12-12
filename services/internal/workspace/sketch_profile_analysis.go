@@ -15,9 +15,10 @@ import (
 // SketchProfileRegionView contains display samples of an exact classified region.
 // Coordinates are never used to identify or resolve a persisted selection.
 type SketchProfileRegionView struct {
-	ID    string           `json:"id"`
-	Outer []SketchPoint2   `json:"outer"`
-	Holes [][]SketchPoint2 `json:"holes,omitempty"`
+	EntityIDs []string         `json:"entityIds"`
+	ID        string           `json:"id"`
+	Outer     []SketchPoint2   `json:"outer"`
+	Holes     [][]SketchPoint2 `json:"holes,omitempty"`
 }
 
 type SketchProfileAnalysis struct {
@@ -35,6 +36,7 @@ type SketchProfileAnalysis struct {
 }
 
 type SketchProfileIssue struct {
+	RegionID   string              `json:"regionId,omitempty"`
 	Code       string              `json:"code"`
 	Message    string              `json:"message"`
 	EntityIDs  []string            `json:"entityIds"`
@@ -192,6 +194,7 @@ func profileEntityAnalysisPosition(entity SketchEntity) *SketchPoint2 {
 // Partial overlaps and curve intersections remain the production Builder gate.
 func profileDuplicateGeometryKey(entity SketchEntity) string {
 	entity.ID = ""
+	entity.Name, entity.StartPointID, entity.EndPointID = "", "", ""
 	entity.CreatedByOperationID = ""
 	entity.SourceEntityID = ""
 	entity.ControlPointIDs = nil

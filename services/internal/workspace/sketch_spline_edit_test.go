@@ -156,3 +156,44 @@ func TestSketchSplineTangentRequiresExplicitControlEndpoint(t *testing.T) {
 		t.Fatal("whole spline tangent lacks endpoint meaning")
 	}
 }
+
+func TestSketchSplineContactAdmission(t *testing.T) {
+	// Match the endpoint and support roles exposed by the native adapter.
+	// A tangent to the supporting line alone does not imply coincidence.
+	for _, support := range []struct {
+		kind, sub string
+		allowed   bool
+	}{
+		{"LINE", "DIRECTION", true}, {"CIRCLE", "WHOLE", true}, {"ARC", "WHOLE", true},
+		{"ARC", "END", false}, {"ELLIPSE", "WHOLE", false}, {"SPLINE", "START", false},
+	} {
+		for _, side := range []string{"START", "END"} {
+			refs := []SketchGeometryRef{{Target: "ENTITY", EntityID: "s", SubElement: side}, {Target: "ENTITY", EntityID: "other", SubElement: support.sub}}
+			kinds := map[string]string{"s": "SPLINE", "other": support.kind}
+			for range 2 {
+				if constraintReferencesCompatible(SketchConstraint{Kind: "TANGENT", References: refs}, kinds) != support.allowed {
+					t.Fatalf("unexpected tangent admission for %v", refs)
+				}
+				refs[0], refs[1] = refs[1], refs[0]
+			}
+		}
+	}
+	f := dimensionalSketchFeature("continuity")
+	f.Sketch.Constraints = nil
+	a, b := rationalQuarterSpline(), rationalQuarterSpline()
+	b.ID = "next"
+	b.PoleIDs = []string{"next0", "next1", "next2"}
+	f.Sketch.Entities = []SketchEntity{a, b}
+	if err := normalizeSketchPointIdentities(f.Sketch); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSketch(*f.Sketch); err != nil {
+		t.Fatal(err)
+	}
+	f.Sketch.Constraints = []SketchConstraint{{ID: "curvature", Kind: "CURVATURE_CONTINUITY", References: []SketchGeometryRef{
+		{Target: "ENTITY", EntityID: a.ID, SubElement: "END"}, {Target: "ENTITY", EntityID: b.ID, SubElement: "START"},
+	}}}
+	if err := validateSketch(*f.Sketch); err == nil {
+		t.Fatal("curvature continuity accepted without a solver equation")
+	}
+}

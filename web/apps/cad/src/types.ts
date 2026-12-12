@@ -107,7 +107,7 @@ export type CommandPreview = {
   expiresAt?: string;
  suppressionIssues?:{featureId:string;name:string;status:string;diagnostic:string;inputs?:{featureId:string;name:string;role:string;outputSlot?:string}[]}[];
  repairRequired?:{featureId:string;name:string;diagnostic:string}[];referenceGeometry?:ReferenceGeometry;parameterCandidates?:ParameterDefinition[];
-  sketchCandidates?: Array<{featureId:string;entities:SketchEntity[];solve:SketchFeature["solve"]}>;
+  sketchCandidates?: Array<{visualization?:VisualizationManifest;profile?:SketchProfileAnalysis;featureId:string;entities:SketchEntity[];solve:SketchFeature["solve"]}>;
   evaluationOutcome?: "DEFINITION_ONLY";
   evaluationFailure?: AssemblyEvaluationFailure;
   assemblySolverBuild?: string;
@@ -494,8 +494,8 @@ export type SketchProfileAnalysis = {
   regionCount: number;
   loopCount: number;
   regionIds?: string[];
-  regionViews?: {id:string;outer:SketchPoint2[];holes?:SketchPoint2[][]}[];
-  issues: Array<{ code: string; message: string; entityIds: string[]; references?: SketchGeometryRef[]; position?: SketchPoint2 }>;
+  regionViews?: {id:string;entityIds?:string[];outer:SketchPoint2[];holes?:SketchPoint2[][]}[];
+  issues: Array<{ code: string; regionId?:string; message: string; entityIds: string[]; references?: SketchGeometryRef[]; position?: SketchPoint2 }>;
 };
 
 export type DocumentView = {featureOrderDigest?:string;baseView?:DocumentView;contextOccurrencePath?:string;contextProduct?:DocumentView;

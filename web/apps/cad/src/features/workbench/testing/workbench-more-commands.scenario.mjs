@@ -17,10 +17,11 @@ try{
   const toolbars=contextualToolbars(mockToolbarCatalog.toolbars,"SKETCHER");
   let executions=0; let activeVariant=false,disabledCircle=false;
   for(const toolbar of toolbars)for(const item of toolbar.items)registry.register({id:item.commandId,execute:()=>executions++,isActive:()=>item.commandId==="sketch.circle.three_point"&&activeVariant,isEnabled:()=>item.commandId!=="sketch.circle"||!disabledCircle});
+  assert(toolbars.some(toolbar=>toolbar.items.some(item=>item.commandId==="sketch.autoConstraints")));
   const advanced=toolbars.flatMap(toolbar=>toolbar.items.filter(item=>item.groupKey.startsWith("variants:")));
   assert(advanced.some(item=>item.commandId==="sketch.circle.three_point"));
   assert(advanced.some(item=>item.commandId==="sketch.spline.control"));
-  assert(!toolbars.some(toolbar=>toolbar.items.some(item=>item.commandId==="sketch.slot")));
+  for(const id of ["sketch.slot","sketch.arc_slot","sketch.common_tangent"])assert(advanced.some(item=>item.commandId===id));
   const html=renderToStaticMarkup(React.createElement(App,null,React.createElement(UIHelpProvider,null,
     React.createElement(CommandProvider,{registry},React.createElement(WorkbenchCommands,{toolbars,workbench:"SKETCHER",catalog:mockToolbarCatalog,tabs:mockToolbarCatalog.tabs.filter(tab=>tab.workbench==="SKETCHER")})))));
   assert(!html.includes("草图轮廓更多方式"));assert(html.includes("矩形"));assert(html.includes("矩形方式"));assert(html.includes("圆方式"));assert(html.includes("样条线方式"));assert(html.includes("cad-split-tool-button"));
