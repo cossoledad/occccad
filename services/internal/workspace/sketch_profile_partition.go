@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/occccad/occccad/internal/geometry"
 )
@@ -96,14 +97,18 @@ func partitionFaces(edges []partitionEdge) (cells, envelopes []geometry.ProfileL
 		outgoing[e.from] = append(outgoing[e.from], i)
 	}
 	for _, order := range outgoing {
-		if len(order) != 2 && len(order) != 4 {
+		if len(order) < 2 {
 			return nil, nil, fmt.Errorf("ambiguous junction")
 		}
 		heading := func(i int) float64 { return math.Mod(edges[i].direction+8*math.Pi, 2*math.Pi) }
 		sort.Slice(order, func(i, j int) bool { return heading(order[i]) < heading(order[j]) })
 		// Walk the face to the left by taking the clockwise neighbor of the twin.
 		for i, index := range order {
-			edges[edges[index].twin].next = order[(i+len(order)-1)%len(order)]
+			previous := order[(i+len(order)-1)%len(order)]
+			if math.Abs(math.Remainder(heading(index)-heading(previous), 2*math.Pi)) < 1e-9 {
+				return nil, nil, fmt.Errorf("交点处切向分支不唯一，请调整或修剪曲线")
+			}
+			edges[edges[index].twin].next = previous
 		}
 	}
 	for start := range edges {
@@ -144,127 +149,7 @@ func partitionBounds(c geometry.ProfileCurve) profileBounds {
 	return profileBounds{math.Inf(-1), math.Inf(-1), math.Inf(1), math.Inf(1)}
 }
 
-func (s *Service) partitionProfiles(ctx context.Context, loops []profileLoop, request string, sources map[string]string) ([]geometry.ProfileRegion, error) {
-	var curves []geometry.ProfileCurve
-	owner := map[string]string{}
-	for _, l := range loops {
-		for _, c := range l.value.Curves {
-			owner[c.EntityID] = l.value.ID
-			c.Reversed = false
-			curves = append(curves, c)
-		}
-	}
-	if len(curves) > 128 {
-		return nil, fmt.Errorf("profile partition exceeds 128 curves")
-	}
-	sort.Slice(curves, func(i, j int) bool { return curves[i].EntityID < curves[j].EntityID })
-	cuts := map[string][]partitionCut{}
-	active := map[string]bool{}
-	requests := 0
-	for i, a := range curves {
-		for _, b := range curves[i+1:] {
-			if owner[a.EntityID] == owner[b.EntityID] || !partitionBounds(a).intersects(partitionBounds(b)) {
-				continue
-			}
-			requests++
-			if requests > 512 {
-				return nil, fmt.Errorf("profile intersection pair budget exceeded")
-			}
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			result, err := s.worker.ComputeSketchCurves(ctx, fmt.Sprintf("%s/intersect/%d", request, requests), "INTERSECT", []geometry.ProfileCurve{a, b}, nil, nil)
-			if err != nil {
-				return nil, err
-			}
-			if len(result.Overlaps) > 0 {
-				return nil, fmt.Errorf("overlapping profile supports")
-			}
-			branches := map[string]bool{}
-			for _, hit := range result.Intersections {
-				pair := [2]geometry.ProfileCurve{a, b}
-				ts := [2]float64{hit.FirstParameter, hit.SecondParameter}
-				for k, c := range pair {
-					switch c.Kind {
-					case "CIRCLE", "ELLIPSE":
-						ts[k] = math.Mod(ts[k]+2*math.Pi, 2*math.Pi)
-					case "LINE", "ARC", "ELLIPTICAL_ARC":
-						ts[k] = unwrapSketchCurveParameter(entityFromProfileCurve(c, SketchEntity{}), ts[k])
-						_, lo := partitionBoundary(c, false)
-						_, hi := partitionBoundary(c, true)
-						fraction := (ts[k] - lo.t) / (hi.t - lo.t)
-						if !(fraction > 1e-9 && fraction < 1-1e-9) {
-							return nil, fmt.Errorf("ambiguous endpoint contact")
-						}
-					default:
-						return nil, fmt.Errorf("unsupported crossing curve %s", c.Kind)
-					}
-				}
-				cross := math.Sin(partitionDirection(b, ts[1]) - partitionDirection(a, ts[0]))
-				if math.Abs(cross) < 1e-8 {
-					return nil, fmt.Errorf("tangent profile contact")
-				}
-				branch := "left"
-				if cross < 0 {
-					branch = "right"
-				}
-				if branches[branch] {
-					return nil, fmt.Errorf("non-unique intersection branch")
-				}
-				branches[branch] = true
-				node := partitionKey("crossing", a.EntityID, b.EntityID, branch)
-				for k, c := range pair {
-					active[owner[c.EntityID]] = true
-					cuts[c.EntityID] = append(cuts[c.EntityID], partitionCut{ts[k], node, hit.Point})
-				}
-			}
-		}
-	}
-	var edges []partitionEdge
-	var separate []geometry.ProfileLoop
-	for _, loop := range loops {
-		if !active[loop.value.ID] {
-			separate = append(separate, loop.value)
-			continue
-		}
-		ring := loop.value.Curves
-		for i, c := range ring {
-			list := cuts[c.EntityID]
-			switch c.Kind {
-			case "CIRCLE", "ELLIPSE":
-				if len(list) < 2 {
-					return nil, fmt.Errorf("incomplete periodic partition")
-				}
-				sort.Slice(list, func(i, j int) bool { return list[i].t < list[j].t })
-				seam := list[0]
-				seam.t += 2 * math.Pi
-				list = append(list, seam)
-			case "LINE", "ARC", "ELLIPTICAL_ARC":
-				prev, next := ring[(i+len(ring)-1)%len(ring)], ring[(i+1)%len(ring)]
-				joint := func(a, b string) string { return partitionKey("joint", min(a, b), max(a, b)) }
-				ak, a := partitionBoundary(c, false)
-				bk, b := partitionBoundary(c, true)
-				pk, _ := partitionBoundary(prev, !prev.Reversed)
-				nk, _ := partitionBoundary(next, next.Reversed)
-				if c.Reversed {
-					pk, nk = nk, pk
-				}
-				a.node, b.node = joint(ak, pk), joint(bk, nk)
-				list = append(list, a, b)
-				sort.Slice(list, func(i, j int) bool { return (list[i].t-list[j].t)*(b.t-a.t) < 0 })
-			default:
-				return nil, fmt.Errorf("unsupported partition boundary %s", c.Kind)
-			}
-			for k := 1; k < len(list); k++ {
-				a, b := list[k-1], list[k]
-				if math.Hypot(a.point[0]-b.point[0], a.point[1]-b.point[1]) <= profileTolerance {
-					return nil, fmt.Errorf("coincident or unresolved intersection branches")
-				}
-				edges = partitionInterval(edges, c, a, b)
-				sources[edges[len(edges)-1].curve.EntityID] = c.EntityID
-			}
-		}
-	}
+func (s *Service) classifyPartitionFaces(ctx context.Context, request string, edges []partitionEdge, separate []geometry.ProfileLoop) ([]geometry.ProfileRegion, error) {
 	cells, envelopes, err := partitionFaces(edges)
 	if err != nil {
 		return nil, err
@@ -278,38 +163,61 @@ func (s *Service) partitionProfiles(ctx context.Context, loops []profileLoop, re
 	if err != nil {
 		return nil, err
 	}
-	groups := map[string]bool{}
-	for _, e := range envelopes {
-		groups[e.ID] = true
+	// A graph component can itself be a hole, or contain islands. Classify
+	// its envelope with the disjoint loops once, then distribute only its
+	// direct children. Shared edges are never sent as separate holes.
+	boundaries, err = s.withInteriorCells(ctx, boundaries, request)
+	if err != nil {
+		return nil, err
 	}
-	var regions []geometry.ProfileRegion
-	var holes []geometry.ProfileLoop
+	sets := newDisjointSet()
+	link := func(loop geometry.ProfileLoop) {
+		for _, c := range loop.Curves {
+			sets.union(loop.Curves[0].EntityID, c.EntityID)
+		}
+	}
+	for _, loop := range envelopes {
+		link(loop)
+	}
+	for _, loop := range cells {
+		link(loop)
+	}
+	components := map[string]string{}
+	for _, loop := range envelopes {
+		components[loop.ID] = sets.find(loop.Curves[0].EntityID)
+	}
+	owners := map[string]geometry.ProfileRegion{}
+	var result []geometry.ProfileRegion
 	for _, r := range boundaries {
-		if !groups[r.Outer.ID] {
-			regions = append(regions, r)
+		component, found := components[r.Outer.ID]
+		if !found {
+			result = append(result, r)
 			continue
 		}
-		delete(groups, r.Outer.ID)
-		holes = append(holes, r.Holes...)
-	}
-	if len(groups) != 0 {
-		return nil, fmt.Errorf("nested crossing hole needs explicit trimming")
+		owners[component] = r
 	}
 	for i, cell := range cells {
-		classified, err := s.worker.ClassifySketchProfile(ctx, fmt.Sprintf("%s/cell/%d", request, i), append([]geometry.ProfileLoop{cell}, holes...))
-		if err != nil {
-			return nil, err
+		parent, ok := owners[sets.find(cell.Curves[0].EntityID)]
+		if !ok {
+			return nil, fmt.Errorf("分区外边界归属不明确")
+		}
+		classified, e := s.worker.ClassifySketchProfile(ctx, fmt.Sprintf("%s/cell/%d", request, i), append([]geometry.ProfileLoop{cell}, parent.Holes...))
+		if e != nil {
+			return nil, e
 		}
 		found := false
 		for _, r := range classified {
 			if r.Outer.ID == cell.ID {
-				regions = append(regions, r)
+				if strings.HasPrefix(parent.ID, "profile-inner:") {
+					r.ID = partitionKey("profile-inner", parent.ID, cell.ID)
+				}
+				result = append(result, r)
 				found = true
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("ambiguous nested cell")
+			return nil, fmt.Errorf("嵌套分区归属不明确")
 		}
 	}
-	return regions, nil
+	return result, nil
 }

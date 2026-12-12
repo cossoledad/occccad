@@ -301,6 +301,22 @@ select {
   cursor: default;
 }
 
+.sketch-projection-prompt {
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  max-width: min(480px, 80%);
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: rgb(26 38 55 / 90%);
+  color: white;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .sketch-snap-hint {
   position: absolute;
   top: 0;

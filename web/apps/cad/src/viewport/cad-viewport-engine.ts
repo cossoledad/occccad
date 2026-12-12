@@ -150,7 +150,7 @@ type Callbacks = {
   toolPromptChanged: (prompt: string) => void;
   toolUseCompleted: () => void;
   dimensionEditRequested: (request: { mode: "edit"; featureId: string; constraintId: string; value?: number; unit: "mm" | "deg"; x: number; y: number }) => void;
-  dimensionCreateRequested: (request: { mode: "create"; featureId: string; kind: "DISTANCE"|"HORIZONTAL_DISTANCE"|"VERTICAL_DISTANCE"|"LENGTH"|"RADIUS"|"DIAMETER"|"MAJOR_RADIUS"|"MINOR_RADIUS"|"ANGLE";
+  dimensionCreateRequested: (request: { mode: "create"; featureId: string; kind: "DISTANCE"|"HORIZONTAL_DISTANCE"|"VERTICAL_DISTANCE"|"LENGTH"|"RADIUS"|"DIAMETER"|"MIN_CLEARANCE"|"MAX_SPAN"|"ARC_LENGTH"|"MAJOR_RADIUS"|"MINOR_RADIUS"|"ANGLE";
     angleSector?:SketchConstraint["angleSector"];references: SketchGeometryRef[]; labelPosition: Vec2; value: number; unit: "mm"|"deg"; x: number; y: number }) => void;
   activeToolChanged: (toolID: import("../state/workbench-store").WorkbenchToolID) => void;
   instanceMoved: (documentId: string, candidate: AssemblyInteractionCommit) => Promise<void>;
@@ -633,7 +633,7 @@ export class CadViewportEngine {
   private desiredMovePose?:{translation:Vec3;rotation:[number,number,number,number]};
 	private acceptedMovePose?:{translation:Vec3;rotation:[number,number,number,number];previewId?:string};
   private activeToolID = "select";
-  private reconnectExternalID?: string;
+  private reconnectQueue:string[]=[];
   private featureSelection?: FeatureSelectionSession;
   private curveInputs?: CurveInputSession;
   private curveMarkers?: THREE.Group;
@@ -1789,9 +1789,11 @@ export class CadViewportEngine {
     this.tools.activate(toolID);
   }
 
-  beginExternalReconnect(externalID: string): void {
-    this.reconnectExternalID = externalID;
+  beginExternalReconnect(externalID: string,queue?:string[]): void {
     this.tools.activate("sketch.project");
+    this.reconnectQueue=queue?.length?[...queue]:[externalID];
+    const port=this.toolViewportPort();
+    port.setToolPrompt("请重连 "+port.reconnectProgress?.()?.name+" · 剩余 "+this.reconnectQueue.length+" 项");
   }
 
   setCatiaRotationSphereVisible(visible: boolean): void {
@@ -3197,9 +3199,9 @@ export class CadViewportEngine {
     const support = feature.sketch?.support;
     const datum = sourceView?.datumPlanes?.find((candidate) => candidate.id === support?.datumPlaneId)
       ?? sourceView?.artifact?.visualization.referenceGeometry.datumPlanes?.find((candidate) => candidate.id === support?.datumPlaneId);
-    const facePlane: SketchPlane | undefined = support?.type === "PLANAR_FACE" && support.status !== "FAILED_SUPPORT" &&
+    const facePlane: SketchPlane | undefined = (support?.type === "PLANAR_FACE" || support?.placement) && support.status !== "FAILED_SUPPORT" &&
       support.origin && support.normal && support.xDirection
-      ? { datumPlaneId: `face:${support.persistentSelection?.anchor.featureId ?? feature.id}`, plane: "CUSTOM",
+      ? { datumPlaneId: support.datumPlaneId??`face:${support.persistentSelection?.anchor.featureId ?? feature.id}`, plane: "CUSTOM",
           origin: support.origin, normal: support.normal, uDirection: support.xDirection }
       : undefined;
     const plane: PlaneName | SketchPlane = facePlane ?? (datum ? { datumPlaneId: datum.id, plane: datum.plane, origin: datum.origin,
@@ -3720,8 +3722,8 @@ export class CadViewportEngine {
     if(!inspection||!plane||featureId!==this.activeSketchID||this.sketchView()?.document.versionId!==revision)return;
     const group=new THREE.Group();
     const color=this.sketchColors.selected;
-    if(inspection.region){
-      const fill=new THREE.Mesh(this.regionGeometry(inspection.region,plane),new THREE.MeshBasicMaterial({
+    for(const region of inspection.regions?.length?inspection.regions:inspection.region?[inspection.region]:[]){
+      const fill=new THREE.Mesh(this.regionGeometry(region,plane),new THREE.MeshBasicMaterial({
         color,side:THREE.DoubleSide,transparent:true,opacity:.27,depthTest:false,depthWrite:false,
       }));
       fill.renderOrder=94;
@@ -4563,17 +4565,26 @@ export class CadViewportEngine {
         this.callbacks.toolUseCompleted();
       },
       selectionAt: (x, y) => this.hitTest(x, y, true),
-      commitExternalProjection: async (selection) => {
+      cancelReconnect:()=>{this.reconnectQueue=[]},
+      reconnectProgress:()=>{
+        const id=this.reconnectQueue[0];
+        if(!id)return;
+        const sketch=this.sketchView()?.part?.features.find(f=>f.id===this.activeSketchID)?.sketch;
+        const source=sketch?.externalGeometry?.find(e=>e.id===id);
+        const section=source?.projectionKind==="SECTION";
+        return {count:this.reconnectQueue.length,section,name:(source?.name||"所选投影")+(section?" 的截面来源面":"")};
+      },
+      commitExternalProjection: async (selection,mode) => {
         if (!this.activeSketchID || !selection.versionId) return;
-        const externalID = this.reconnectExternalID ?? randomUUID();
-        const type = this.reconnectExternalID ? "RECONNECT_EXTERNAL_GEOMETRY" as const : "ADD_EXTERNAL_GEOMETRY" as const;
+        const externalID = this.reconnectQueue[0] ?? randomUUID();
+        const type = this.reconnectQueue[0] ? "RECONNECT_EXTERNAL_GEOMETRY" as const : "ADD_EXTERNAL_GEOMETRY" as const;
         const scope=this.sketchView();if(!scope||(selection.ownerDocumentId??selection.documentId)!==scope.document.id||(selection.occurrencePath??"")!==(this.editContext?.occurrencePath??"")||selection.versionId!==scope.document.versionId)throw new Error("投影引用不属于当前草图的文档、Revision 或 occurrence");
         let source:Partial<import("../types").SketchOperation>;
         if(selection.kind==="axis"||selection.kind==="axis-system"||selection.kind==="datum-point"||selection.kind==="reference-point"){
           const ref:import("../types").DatumReference={kind:selection.kind==="axis"?(selection.axis==="DATUM"?"AXIS":"AXIS_SYSTEM"):"POINT",entityId:selection.entityId,...(selection.kind==="axis"&&selection.axis!=="DATUM"?{axis:selection.axis}:{})};source={datumReference:ref};
-        }else if(selection.kind==="edge"||selection.kind==="vertex")source={geometryKey:selection.geometryKey,topologyId:selection.topologyId,topologyKind:selection.kind.toUpperCase() as "EDGE"|"VERTEX"};else throw new Error("投影来源不支持");
-        const result=await this.commitSketchOperations([{...source,type,externalId:externalID,sourceVersionId:selection.versionId} as import("../types").SketchOperation]);
-        if(this.reconnectExternalID===externalID)this.reconnectExternalID=undefined;
+        }else if(selection.kind==="edge"||selection.kind==="vertex"||selection.kind==="face")source={geometryKey:selection.geometryKey,topologyId:selection.topologyId,topologyKind:selection.kind.toUpperCase() as "EDGE"|"VERTEX"|"FACE"};else throw new Error("投影来源不支持");
+        const result=await this.commitSketchOperations([{...source,type,mode,externalId:externalID,sourceVersionId:selection.versionId} as import("../types").SketchOperation]);
+        if(this.reconnectQueue[0]===externalID)this.reconnectQueue.shift();
         return result;
       },
       currentModifiers:()=>this.input.getState().modifiers,

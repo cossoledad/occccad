@@ -14,7 +14,7 @@ export type SketchRepairPort={
  showFeature:(feature:Feature)=>void;
  preview:(operations:SketchOperation[],signal:AbortSignal)=>Promise<CommandPreview>;
  apply:(operations:SketchOperation[],previewId:string,requestId:string)=>Promise<unknown>;
- reconnect:(id:string)=>void;
+ reconnect:(id:string,queue?:string[])=>void;
  reselect:(feature:Feature)=>void;
 };
 export type SketchReviewProps={

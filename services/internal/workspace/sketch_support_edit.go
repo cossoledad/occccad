@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
+	"slices"
 
 	"github.com/occccad/occccad/internal/modelcore"
 )
@@ -98,30 +100,37 @@ func (s *Service) sketchSupportInput(ctx context.Context, view DocumentView, r F
 			if !topologyHistoryComplete(manifest) || manifest.Tips[body.ID] == nil || manifest.Tips[body.ID].FeatureId != stage {
 				return result, fmt.Errorf("%w: upstream support stage lacks complete Naming", ErrValidation)
 			}
-			kind := modelcore.PersistentTopologyType(r.Kind)
-			output, sourceBody := manifestOutput(manifest, kind, r.LocalID)
-			if output == nil || sourceBody != body.ID {
-				return result, fmt.Errorf("%w: face missing from upstream stage", ErrValidation)
-			}
-			evidence := selectionEvidence(output.GetEvidence())
-			if r.Kind == "FACE" && evidence.GeometryType != "PLANE" {
-				return result, fmt.Errorf("%w: SUPPORT_TYPE_MISMATCH: selected face is not planar", ErrValidation)
-			}
-			selection := modelcore.PersistentSelection{SchemaVersion: modelcore.TopologyNamingSchemaVersion, SourceDocumentID: view.Document.ID, SourceBodyID: body.ID, Anchor: semanticRef(output.GetSemanticRef()), ExpectedType: kind, Selector: modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}, CreationEvidence: evidence}
-			if err := selection.Validate(); err != nil {
-				return result, fmt.Errorf("%w: %v", ErrValidation, err)
-			}
-			pick := FeatureSelection{Selection: selection, SourceVersionID: r.VersionID, SourceFeatureID: stage}
-			if err := s.contextDefinitionPick(ctx, r.ContextReadScope, &pick, key, r.LocalID); err != nil {
+			result.Selection, err = s.bindSketchInput(ctx, view.Document.ID, body.ID, stage, key, manifest, r)
+			if err != nil {
 				return result, err
 			}
-			result.Selection = &pick
 		}
 	}
 	if r.GeometryKey != "" && (result.Artifact.GeometryKey != r.GeometryKey || r.Kind != "" && result.Selection == nil) {
 		return result, fmt.Errorf("%w: geometry is outside sketch upstream stages", ErrValidation)
 	}
 	return result, nil
+}
+
+func (s *Service) bindSketchInput(ctx context.Context, document, body, stage, key string, manifest *topologyManifest, r FeatureInputRequest) (*FeatureSelection, error) {
+	kind := modelcore.PersistentTopologyType(r.Kind)
+	output, sourceBody := manifestOutput(manifest, kind, r.LocalID)
+	if output == nil || sourceBody != body {
+		return nil, fmt.Errorf("%w: face missing from upstream stage", ErrValidation)
+	}
+	evidence := selectionEvidence(output.GetEvidence())
+	if r.Kind == "FACE" && evidence.GeometryType != "PLANE" {
+		return nil, fmt.Errorf("%w: SUPPORT_TYPE_MISMATCH: selected face is not planar", ErrValidation)
+	}
+	selection := modelcore.PersistentSelection{SchemaVersion: modelcore.TopologyNamingSchemaVersion, SourceDocumentID: document, SourceBodyID: body, Anchor: semanticRef(output.GetSemanticRef()), ExpectedType: kind, Selector: modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}, CreationEvidence: evidence}
+	if err := selection.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	pick := FeatureSelection{Selection: selection, SourceVersionID: r.VersionID, SourceFeatureID: stage}
+	if err := s.contextDefinitionPick(ctx, r.ContextReadScope, &pick, key, r.LocalID); err != nil {
+		return nil, err
+	}
+	return &pick, nil
 }
 
 func (s *Service) bindSketchReplacementSupport(ctx context.Context, documentID string, r CommandRequest) (SketchSupport, error) {
@@ -158,7 +167,7 @@ func (s *Service) bindSketchReplacementSupport(ctx context.Context, documentID s
 		}
 		for _, d := range view.Part.DatumPlanes {
 			if d.ID == id {
-				return SketchSupport{Type: "DATUM_PLANE", DatumPlaneID: id, Plane: d.Plane, Origin: d.Origin, XDirection: d.UDirection, Normal: d.Normal, OrientationRule: sketchSupportOrientationRule, Status: "CONNECTED"}, nil
+				return placeSketchSupport(view.Part.Features[index].Sketch.Support, SketchSupport{Type: "DATUM_PLANE", DatumPlaneID: id, Plane: d.Plane, Origin: d.Origin, XDirection: d.UDirection, Normal: d.Normal, OrientationRule: sketchSupportOrientationRule, Status: "CONNECTED"}, r.SketchPlacement)
 			}
 		}
 		return SketchSupport{}, fmt.Errorf("%w: datum plane missing", ErrValidation)
@@ -183,7 +192,7 @@ func (s *Service) bindSketchReplacementSupport(ctx context.Context, documentID s
 	if !ok {
 		return SketchSupport{}, fmt.Errorf("%w: SUPPORT_FRAME_INVALID", ErrValidation)
 	}
-	return SketchSupport{Type: "PLANAR_FACE", Plane: "CUSTOM", PersistentSelection: &pick.Selection, SourceVersionID: pick.SourceVersionID, SourceFeatureID: pick.SourceFeatureID, Origin: pick.Selection.CreationEvidence.Origin, XDirection: x, Normal: normal, OrientationRule: sketchSupportOrientationRule, Status: "CONNECTED"}, nil
+	return placeSketchSupport(view.Part.Features[index].Sketch.Support, SketchSupport{Type: "PLANAR_FACE", Plane: "CUSTOM", PersistentSelection: &pick.Selection, SourceVersionID: pick.SourceVersionID, SourceFeatureID: pick.SourceFeatureID, Origin: pick.Selection.CreationEvidence.Origin, XDirection: x, Normal: normal, OrientationRule: sketchSupportOrientationRule, Status: "CONNECTED"}, r.SketchPlacement)
 }
 
 func rejectExplicitBrokenSupport(c modelcore.DomainCommand, m PartModel) error {
@@ -221,4 +230,118 @@ func rejectExplicitBrokenSupport(c modelcore.DomainCommand, m PartModel) error {
 		}
 	}
 	return nil
+}
+
+// Datum offsets live in the parent plane coordinates. A planar face already
+// transports the stored origin and X axis, so bake its placement exactly once.
+func localSketchFrame(origin, x, n [3]float64, p SketchPlacement) ([3]float64, [3]float64) {
+	y := cross3(n, x)
+	sin, cos := math.Sincos(p.Rotation * math.Pi / 180)
+	for i := range x {
+		origin[i] += p.X*x[i] + p.Y*y[i]
+		x[i] = cos*x[i] + sin*y[i]
+	}
+	return origin, x
+}
+func placeSketchSupport(old, next SketchSupport, requested *SketchPlacement) (SketchSupport, error) {
+	if requested == nil || requested.Mode == "FOLLOW" {
+		return next, nil
+	}
+	p := *requested
+	if p.Mode == "PRESERVE" {
+		if old.Status != "CONNECTED" || math.Abs(dot3(old.Normal, next.Normal)-1) > 1e-9 || math.Abs(dot3(old.Origin, next.Normal)-dot3(next.Origin, next.Normal)) > 1e-7 {
+			return SketchSupport{}, fmt.Errorf("%w: 保持空间位置要求新旧支撑共面且法向一致", ErrValidation)
+		}
+		y := cross3(next.Normal, next.XDirection)
+		p = SketchPlacement{Mode: "LOCAL", X: dot3(old.Origin, next.XDirection) - dot3(next.Origin, next.XDirection), Y: dot3(old.Origin, y) - dot3(next.Origin, y), Rotation: math.Atan2(dot3(old.XDirection, y), dot3(old.XDirection, next.XDirection)) * 180 / math.Pi}
+	}
+	if p.Mode != "LOCAL" || !finite(p.X) || !finite(p.Y) || !finite(p.Rotation) || math.Abs(p.X) > 1e9 || math.Abs(p.Y) > 1e9 || math.Abs(p.Rotation) > 360000 {
+		return SketchSupport{}, fmt.Errorf("%w: invalid sketch placement", ErrValidation)
+	}
+	next.Origin, next.XDirection = localSketchFrame(next.Origin, next.XDirection, next.Normal, p)
+	next.Plane = "CUSTOM"
+	if next.Type == "DATUM_PLANE" {
+		next.Placement = &p
+	}
+	return next, nil
+}
+
+// Enumerate contour edges from the exact frozen adjacency. Re-bind each edge
+// through the same input stage as a single manual projection.
+func (s *Service) sketchFaceBoundary(ctx context.Context, document string, r CommandRequest, op SketchOperation, modelJSON json.RawMessage) ([]SketchOperation, error) {
+	req := FeatureInputRequest{ContextReadScope: commandReadScope(r), VersionID: op.SourceVersionID, FeatureID: r.SketchID, GeometryKey: op.GeometryKey, Kind: "FACE", LocalID: op.TopologyID}
+	face, err := s.GetFeatureInput(ctx, document, req)
+	if err != nil {
+		return nil, err
+	}
+	if face.Selection == nil || op.ExternalID == "" {
+		return nil, fmt.Errorf("%w: face projection requires a bound face and operation ID", ErrValidation)
+	}
+	manifest, _, err := s.topologyManifestForGeometryKey(ctx, op.GeometryKey)
+	if err != nil {
+		return nil, err
+	}
+	a := face.Selection.Selection.Anchor
+	var ids []uint64
+	projection := "ORTHOGONAL"
+	switch op.Mode {
+	case "SECTION", "OUTLINE":
+		var model PartModel
+		if err := json.Unmarshal(modelJSON, &model); err != nil {
+			return nil, err
+		}
+		normalizePartModel(&model)
+		var frame SketchSupport
+		for _, f := range model.Features {
+			if f.ID == r.SketchID && f.Sketch != nil {
+				frame = f.Sketch.Support
+			}
+		}
+		if frame.Status != "CONNECTED" {
+			return nil, fmt.Errorf("%w: 草图支撑不可用", ErrValidation)
+		}
+		ids, err = bodyProjectionSources(manifest, face.Selection.Selection.SourceBodyID, op.Mode, frame)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		if op.Mode == "SECTION" {
+			projection = "SECTION"
+		}
+	case "", "BOUNDARY":
+		for k, locator := range manifest.Locators {
+			if topologyType(k.kind) != modelcore.PersistentTopologyEdge || locator.BodyID != face.Selection.Selection.SourceBodyID {
+				continue
+			}
+			for _, neighbor := range locator.Output.GetEvidence().GetAdjacent() {
+				n := semanticRef(neighbor)
+				if a.FeatureID == n.FeatureID && a.OutputSlot == n.OutputSlot && slices.Equal(a.SourceIDs, n.SourceIDs) {
+					ids = append(ids, k.id)
+					break
+				}
+			}
+		}
+
+	default:
+		return nil, fmt.Errorf("%w: invalid projection mode", ErrValidation)
+	}
+	if len(ids) == 0 || len(ids) > 64 {
+		return nil, fmt.Errorf("%w: 投影或截面需要 1 至 64 个有效来源", ErrValidation)
+	}
+	slices.Sort(ids)
+	var result []SketchOperation
+	for _, id := range ids {
+		req.LocalID = id
+		req.Kind = "EDGE"
+		if projection == "SECTION" {
+			req.Kind = "FACE"
+		}
+		pick, err := s.bindSketchInput(ctx, document, face.Selection.Selection.SourceBodyID, face.SourceFeatureID, op.GeometryKey, manifest, req)
+		if err != nil {
+			return nil, err
+		}
+		bound := pick.Selection
+		key := commandEntityID("external", op.ExternalID+"/"+semanticTupleKey(bound.Anchor.FeatureID, bound.Anchor.OutputSlot, bound.Anchor.SourceIDs))
+		result = append(result, SketchOperation{Type: "ADD_EXTERNAL_GEOMETRY", ExternalID: key, ExternalGeometry: &SketchExternalGeometry{ID: key, ProjectionKind: projection, PersistentSelection: bound, SourceVersionID: op.SourceVersionID, SourceFeatureID: face.SourceFeatureID, Status: "PENDING"}})
+	}
+	return result, nil
 }

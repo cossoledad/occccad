@@ -857,6 +857,15 @@
     ]
   },
   {
+    "path": "services/internal/control/sketch_links_integration_test.go",
+    "resources": [
+      "configured testsupport.OpenDevelopmentDatabase",
+      "configured testsupport.Environment",
+      "configured ArtifactStore and staging",
+      "managed production Geometry Worker and Router"
+    ]
+  },
+  {
     "path": "services/internal/control/sketch_solid_workflow_integration_test.go",
     "resources": [
       "configured testsupport.OpenDevelopmentDatabase",

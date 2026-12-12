@@ -1,3 +1,4 @@
+import {defaultRegionIDs} from './profile-region-selection';
 import type {DocumentView,Feature} from '../../types';
 import type {DisplayLengthUnit} from '../../state/ui-preferences';
 import type {FeatureInsertionContext} from './historical-creation';
@@ -18,7 +19,7 @@ export function resumeSolidSketchDraft(workflow:SolidSketchWorkflow,view:Documen
  if(workflow.created&&workflow.sketchId){
   if(!view.part.features.some(f=>f.id===workflow.sketchId&&f.sketch))return;
   if(saved.inputRole==="SWEEP_PATH"&&feature.sweep) {feature={...feature,sweep:{...feature.sweep,path:{sketchId:workflow.sketchId,entityIds:[]}}};}
-  else feature={...feature,profile:workflow.sketchId,profileMemberSlot:undefined,profileSelection:{mode:'REGIONS',regionIds:[...(view.sketchAnalyses?.[workflow.sketchId]?.regionIds??[])]}};
+  else feature={...feature,profile:workflow.sketchId,profileMemberSlot:undefined,profileSelection:{mode:'REGIONS',regionIds:defaultRegionIDs(view.sketchAnalyses?.[workflow.sketchId])}};
  }
  // Existing explicit region identities are retained, including missing ones.
  // Repair remains an explicit choice in the resumed editor.

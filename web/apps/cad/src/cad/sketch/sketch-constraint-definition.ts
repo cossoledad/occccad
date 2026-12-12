@@ -2,8 +2,8 @@ import type { SketchConstraint } from "../../types";
 import type { SketchReferencePickKind } from "../interaction/sketch-reference-pick";
 
 export type ConstraintKind = SketchConstraint["kind"];
-export type ToolbarConstraintKind = Exclude<ConstraintKind, "FIXED_POINT" | "MIRROR" | "SAME_SUPPORT">;
-export type DimensionConstraintKind = Extract<ConstraintKind, "DISTANCE" | "HORIZONTAL_DISTANCE" | "VERTICAL_DISTANCE" | "LENGTH" | "RADIUS" | "DIAMETER" | "MAJOR_RADIUS" | "MINOR_RADIUS" | "ANGLE">;
+export type ToolbarConstraintKind = Exclude<ConstraintKind, "ARC_LENGTH"|"MIN_CLEARANCE"|"MAX_SPAN"|"FIXED_POINT" | "MIRROR" | "SAME_SUPPORT">;
+export type DimensionConstraintKind = Extract<ConstraintKind, "DISTANCE" | "HORIZONTAL_DISTANCE" | "VERTICAL_DISTANCE" | "LENGTH" | "RADIUS" | "DIAMETER" | "ARC_LENGTH" | "MIN_CLEARANCE" | "MAX_SPAN" | "MAJOR_RADIUS" | "MINOR_RADIUS" | "ANGLE">;
 export type ConstraintSymbol =
   | "coincident" | "parallel" | "collinear" | "fixed" | "horizontal" | "vertical" | "perpendicular"
   | "tangent" | "equal" | "distance" | "length" | "radius" | "diameter" | "angle"
@@ -54,6 +54,9 @@ export const SKETCH_CONSTRAINT_DEFINITIONS: Record<ConstraintKind, SketchConstra
     pickLabels: ["圆或圆弧"], unit: "mm", dimension: "radial" }),
   DIAMETER: define({ kind: "DIAMETER", label: "直径", symbol: "diameter", picks: ["CIRCULAR"],
     pickLabels: ["圆或圆弧"], unit: "mm", dimension: "diametric" }),
+  ARC_LENGTH: define({kind:"ARC_LENGTH",label:"弧长（参考）",symbol:"radius",picks:["CIRCULAR"],pickLabels:["圆弧"],unit:"mm",dimension:"radial"}),
+  MIN_CLEARANCE: define({kind:"MIN_CLEARANCE",label:"最小间隙（参考）",symbol:"distance",picks:["LINEAR_DIMENSION","LINEAR_DIMENSION"],pickLabels:["第一对象","第二对象"],unit:"mm",dimension:"linear"}),
+  MAX_SPAN: define({kind:"MAX_SPAN",label:"最大跨距（参考）",symbol:"distance",picks:["LINEAR_DIMENSION","LINEAR_DIMENSION"],pickLabels:["第一对象","第二对象"],unit:"mm",dimension:"linear"}),
   MAJOR_RADIUS: define({ kind: "MAJOR_RADIUS", label: "椭圆长半轴", symbol: "radius", picks: ["ELLIPTICAL"],
     pickLabels: ["椭圆或椭圆弧"], unit: "mm", dimension: "linear" }),
   MINOR_RADIUS: define({ kind: "MINOR_RADIUS", label: "椭圆短半轴", symbol: "radius", picks: ["ELLIPTICAL"],
@@ -84,7 +87,7 @@ export const LOGICAL_CONSTRAINT_KINDS: readonly ToolbarConstraintKind[] = [
 ];
 
 export const OTHER_DIMENSION_CONSTRAINT_KINDS: readonly ToolbarConstraintKind[] = ["HORIZONTAL_DISTANCE", "VERTICAL_DISTANCE", "RADIUS", "MAJOR_RADIUS", "MINOR_RADIUS", "ANGLE"];
-export const DIMENSION_CONSTRAINT_KINDS: readonly DimensionConstraintKind[] = ["DISTANCE", "HORIZONTAL_DISTANCE", "VERTICAL_DISTANCE", "LENGTH", "RADIUS", "DIAMETER", "MAJOR_RADIUS", "MINOR_RADIUS", "ANGLE"];
+export const DIMENSION_CONSTRAINT_KINDS: readonly DimensionConstraintKind[] = ["ARC_LENGTH","MIN_CLEARANCE","MAX_SPAN","DISTANCE", "HORIZONTAL_DISTANCE", "VERTICAL_DISTANCE", "LENGTH", "RADIUS", "DIAMETER", "MAJOR_RADIUS", "MINOR_RADIUS", "ANGLE"];
 
 export function isDimensionConstraintKind(kind: string): kind is DimensionConstraintKind {
   return (DIMENSION_CONSTRAINT_KINDS as readonly string[]).includes(kind);

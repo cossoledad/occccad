@@ -145,7 +145,18 @@ func TestProfileReclosureAfterDeletedBoundaryThroughRouter(t *testing.T) {
 		t.Fatal("new outer boundary silently inherited a deleted selection", f)
 	}
 	replacement := saved()
-	replacement.ProfileSelection = &workspace.ProfileRegionSelection{Mode: "REGIONS", RegionIDs: view.SketchAnalyses[sketch].RegionIDs}
+	// Reselect only the annular material. Including the newly selectable
+	// inner disk would explicitly fill the hole.
+	var outer string
+	for _, r := range view.SketchAnalyses[sketch].RegionViews {
+		if len(r.Holes) == 1 {
+			outer = r.ID
+		}
+	}
+	if outer == "" {
+		t.Fatal("annulus missing")
+	}
+	replacement.ProfileSelection = &workspace.ProfileRegionSelection{Mode: "REGIONS", RegionIDs: []string{outer}}
 	r := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-reselect", Type: "EDIT_FEATURE", TargetID: feature.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, view.StructureTree, feature.ID), Feature: &replacement}
 	failedHead := view.Document.VersionID
 	preview, e := service.PreviewCommand(t.Context(), view.Document.ID, r)

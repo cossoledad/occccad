@@ -44,7 +44,7 @@ G1 要求共同接触点和一致的切向，G2 还需在统一方向下比较�
 
 ## Profile 与 Feature
 
-Profile Builder 排除 Construction/Point，以正式连接等价类构建 Line/Arc/EllipticalArc/开放 Spline 端点图，并把 Circle/Ellipse/闭合 Spline 作为闭环；整草图消费拒绝开放端/T-junction；显式区域可使用与开放/分叉分量独立的正式闭环，含坏端点的整个连接分量不可用，不按坐标补连接或猜分区。循环序列和反向无关的 ProfileLoop identity 保持原合同。整草图通过 `buildProfileLoops`、显式区域和 GetDocument 通过 `buildAvailableProfileLoops` 按正式连接构建环，然后向 Worker `ComputeSketchCurves PROFILE` 提交同一组真实曲线，由 OCCT 精确分类外环/孔/岛及验证交叉、重叠和退化；不使用显示采样多边形作为权威区域。OCCT 分类保留输入环原有方向，孔环反向以该原方向为基准，不依赖构造临时面时内核可能调整的方向。ProfileRegion identity 基于外环身份。旧近似多边形 helper 仅用于局部测试/预览。实体求值采用两阶段协议：`LINEAR_EXTRUDE` 或 `REVOLVE` 先从 ProfileRegion 产生临时 Tool Shape，再以 `NEW_BODY / ADD / REMOVE / INTERSECT` 对指定 Body 执行采用、Fuse、Cut 或 Common。OCCT 适配层对空结果、无材料变化、无效 B-Rep 和游离拓扑给出领域诊断；有效多 Solid 结果保留在同一 Body；连续拉伸不再各自产生互相穿透但未合并的实体。旋转轴使用稳定引用，可指向任意 Sketch Line（包括 Profile/Construction 及其他草图中的直线）、AxisSystem 的 X/Y/Z 方向或 DatumAxis；三维参考轴必须位于轮廓草图的支撑平面，服务端将其投影到草图局部框架后再交给 Worker，不能静默使用与轮廓异面的轴。旋转面板作为选择收集器保持打开并等待用户拾取直线或轴；角度、轴引用和反向意图进入 Feature 与求值 digest。当前支持独立多 Body；跨 Body 组合通过独立 Boolean Feature 明确工具输出阶段。轮廓输入语义见下节。
+Profile Builder 排除 Construction/Point，以正式连接等价类构建 Line/Arc/EllipticalArc/开放 Spline 端点图，并把 Circle/Ellipse/闭合 Spline 作为闭环；整草图消费拒绝开放端/T-junction；显式区域另以精确交点构造虚拟分区，开放、分叉的诊断保留，分区不补写几何连接。循环序列和反向无关的 ProfileLoop identity 保持原合同。整草图通过 `buildProfileLoops`、显式区域和 GetDocument 通过 `buildAvailableProfileLoops` 按正式连接构建环，然后向 Worker `ComputeSketchCurves PROFILE` 提交同一组真实曲线，由 OCCT 精确分类外环/孔/岛及验证交叉、重叠和退化；不使用显示采样多边形作为权威区域。OCCT 分类保留输入环原有方向，孔环反向以该原方向为基准，不依赖构造临时面时内核可能调整的方向。ProfileRegion identity 基于外环身份。旧近似多边形 helper 仅用于局部测试/预览。实体求值采用两阶段协议：`LINEAR_EXTRUDE` 或 `REVOLVE` 先从 ProfileRegion 产生临时 Tool Shape，再以 `NEW_BODY / ADD / REMOVE / INTERSECT` 对指定 Body 执行采用、Fuse、Cut 或 Common。OCCT 适配层对空结果、无材料变化、无效 B-Rep 和游离拓扑给出领域诊断；有效多 Solid 结果保留在同一 Body；连续拉伸不再各自产生互相穿透但未合并的实体。旋转轴使用稳定引用，可指向任意 Sketch Line（包括 Profile/Construction 及其他草图中的直线）、AxisSystem 的 X/Y/Z 方向或 DatumAxis；三维参考轴必须位于轮廓草图的支撑平面，服务端将其投影到草图局部框架后再交给 Worker，不能静默使用与轮廓异面的轴。旋转面板作为选择收集器保持打开并等待用户拾取直线或轴；角度、轴引用和反向意图进入 Feature 与求值 digest。当前支持独立多 Body；跨 Body 组合通过独立 Boolean Feature 明确工具输出阶段。轮廓输入语义见下节。
 
 ### 显式轮廓区域
 
@@ -54,23 +54,23 @@ Profile Builder 排除 Construction/Point，以正式连接等价类构建 Line/
 
 删除并重画外环边会生成新的区域身份：草图重新闭合后，原显式选择仍须重选。视口区分“草图未闭合”和“草图已闭合但区域引用失效”，后者提供“修复轮廓区域”入口；草图编辑中可“结束草图并修复区域”，进入原 Feature 编辑器明确替换失效项。修复内孔边而外环身份未变时沿原区域自动恢复。`profile_reclosure_integration_test.go` 和浏览器 `closed sketch after boundary replacement` 分别覆盖这两种边界及原特征恢复。
 
-新建默认收集显式区域；命令内选择普通草图会把当前全部区域冻结为集合，面板列出选定区域。视图区按后端 `SketchProfileAnalysis.regionViews` 提供的外环／孔显示采样面拾取、高亮和增减，采样只用于显示，提交重新经过精确 Builder。编辑恢复有效项并保留失效行，支持明确替换或移除；“全选当前区域”是用户主动替换集合。整草图与显式集合由用户切换，不自动转义。候选限定目标特征之前的同文档、Revision 和 occurrence；预览及取消不推进 Head，变更集合不能采用旧候选。
+新建默认收集显式区域；命令内选择普通草图会把当前材料区域冻结为集合，排除标记为 `interior` 的孔内候选，面板列出选定区域。视图区按后端 `SketchProfileAnalysis.regionViews` 提供的外环／孔显示采样面拾取、高亮和增减，采样只用于显示，提交重新经过精确 Builder。编辑恢复有效项并保留失效行，支持明确替换或移除；“全选当前区域”主动替换集合，包含可选的孔内区域。整草图与显式集合由用户切换，不自动转义。候选限定目标特征之前的同文档、Revision 和 occurrence；预览及取消不推进 Head，变更集合不能采用旧候选。
 
 源码入口：`profile_selection.go`、`sketch_exact_profile.go`、`solid-feature-editor.tsx`、`profile-region-selection.ts`。定向真实 Router/Worker 回归 `profile_region_selection_integration_test.go` 覆盖独立／多区域、孔及岛、增加第三区域时 BREP/Naming 保持、尺寸更新、失效替换／移除、下游恢复、取消、Undo/Redo、重开和冷重建；浏览器 `solid-feature-live.spec.ts` 的 `explicit profile regions` 覆盖实际区域拾取、孔内过滤、编辑、修复及拉伸／切除／旋转体积。显式区域先从正式连接图提取独立闭合分量，再由同一精确 Worker 分类外环/孔/岛；开放线和分叉的诊断仍保留。`sketchAnalyses` 在 OPEN/INVALID 时也可提供已精确验证的 `regionViews/regionIds`，`geometryVerified` 仅认证这些候选，不表示整张草图闭合。WHOLE_SKETCH 和放样仍采用严格完整轮廓检查；显式区域支持下述横交分区。开放实体轮廓尚未支持。空间草图阵列成员继续使用已有整草图输入，尚未提供成员的区域拾取投影；放样未扩展。
 
 ### 已消费内孔的断边保护
 
-`sketch_profile_holes.go` 在草图拓扑编辑的预览和实际求值中检查显式选区。仅当原来闭合的边仍存在于未闭合分量时，才回查上次精确分类。原选区的孔边若仍有残留，`SketchFeature.interruptedHoles` 按外环区域 ID 记录残边 ID，随 `sketch.model` 保存和补偿。该区域从可用列表移除，消费者报告 `PROFILE_HOLE_OPEN`。不依赖当前点位、边序号或可变缓存推断孔归属。
+`sketch_profile_holes.go` 在草图拓扑编辑的预览和实际求值中检查显式选区。通过上次精确分类及区间到源曲线的映射追踪孔边，也覆盖虚拟分区。原选区的孔边若仍有残留，`SketchFeature.interruptedHoles` 按外环区域 ID 记录残边 ID，随 `sketch.model` 保存和补偿。该区域从可用列表移除，消费者报告 `PROFILE_HOLE_OPEN`。不依赖当前点位、边序号或可变缓存推断孔归属。
 
 重新闭合或明确移除所有残边后重新分类，外环身份仍在时自动恢复。外环替换仍需重选。整草图继续执行严格闭合检查。未曾属于该孔的独立开放线不会触发保护。验证入口为 `TestProfileReclosureAfterDeletedBoundaryThroughRouter` 和 `TestExplicitProfileWithUnfinishedSketchThroughRouter`。
 
-### 相交闭环的显式分区
+### 显式分区与内区选择
 
-`sketch_profile_partition.go` 只处理各自有效、相互横交的独立闭环。原曲线保留在草图中。精确 Worker 提供交点和参数，服务端按切向顺序走半边，按解析有向面积区分外边界与有限面，再用同一 Worker 分类外包边界、孔及各面。普通不相交区域仍使用原外环身份，整草图和放样不自动分区。
+`sketch_exact_profile.go`、`sketch_planar_graph.go` 和 `sketch_profile_partition.go` 实现 SK-15～17。服务端收集求解后的轮廓曲线，按保守包围盒过滤，再向 Worker 请求有限曲线精确交点。按端点、T 接点和横交事件切出有向区间，删除不属于任何环的桥边，按切向顺序遍历半边。解析有向面积区分外边界与有限面，Worker 进一步验证外包边界、孔与各面。整草图和放样仍按正式闭环消费。原几何、点 ID 与约束保持不变。
 
-派生区间身份由源曲线 ID 与有向边界组成。边界取正式端点接头，或有序源曲线对及切向叉积符号确定的交点分支。参数仅用于当前快照内的排序。区域身份继续由稳定外环得到，分裂、合并、消失后找不到原外环时进入显式重选。测试入口为 `TestCrossingProfileRegionsThroughRouter` 和 `TestSketchWorkflowMixedPartitionWithHole`。
+普通外环沿用原身份。派生区间由源曲线 ID 与有向边界标识，边界使用正式端点、参与端点事件的源对象或曲线对及交点分支。参数仅参与当前求值。相交组可嵌入外环，各面的直接子环作为孔。独立孔内候选由父环和孔环标识。显式选取相邻面时，`profile_selection.go` 抵消共用的反向区间，重新构造消费边界。缺失或歧义进入重选，禁止按位置替换。回归入口为 `TestCrossingProfileRegionsThroughRouter`、`TestPlanarCellInspectionThroughRouter` 和 `TestSketchWorkflowMixedPartitionWithHole`。
 
-支持线段、圆和椭圆及其弧段。相切、重叠、端点接触、重复分支、样条参与分割、相交组本身作为孔等情况不猜测。分区路径限制 128 条输入曲线、512 次候选对求交和 256 个有限面，超出后返回诊断。普通闭环路径不受此预算影响。
+支持线段、圆和椭圆及其弧段。单纯内点相切不会切出新面，互不重叠的外切圆可单选。重叠、切向分支不唯一、内切形成的零厚度边界和重复交点分支需要先处理。开放样条不参与分割。虚拟分区最多检查 128 条曲线、512 对候选和 256 个有限面。普通闭环分类沿用原路径。
 
 ## 支撑与外部几何
 
@@ -84,15 +84,17 @@ Origin 的轴系增加显式原点入口，标准 X/Y/Z 与原点的树/视图�
 
 Sketch support 使用明确的右手框架。默认／自定义基准面保存 `origin + normal + uDirection`；实体面支撑保存 PersistentSelection、来源 Revision、Body、明确的 `sourceFeatureId` 阶段、origin/X/normal、定向规则和依赖快照。来源阶段取自实际上游 Body tip，不用语义 Anchor.FeatureID 替代；解析读取目标草图之前的完整 Body 前缀，并以保存的来源阶段重建历史 Naming。采用实际实体面的有向法向，将保存的 X 方向投影到新平面，退化时沿用确定的稳定方向规则，不翻转法向或退回默认平面。Visualization、拾取、草图编辑与 Profile 共用该框架；依赖保留基准、拓扑来源、来源阶段及当前前缀的真实关系。
 
-结构树的 Sketch 对象菜单“更换草图支撑…”对正常和失效草图均开放。正式 `REASSIGN_SKETCH_SUPPORT` 经权威阶段绑定，转换为现有 `EDIT_SKETCH` 的 `REASSIGN_SUPPORT` 操作，沿用 `sketch.model` ChangeSet、Preview/Commit、CAS 和补偿历史。唯一定位语义为“保留局部二维设计，随新支撑移动”：Sketch、Entity、Constraint、Parameter ID、Body、名称和历史位置保持；局部拓扑不变时原显式区域选择继续有效。标准／自定义基准面及同 Part 的合法上游实体平面均可重选，包含跨 Body；新选择不要求旧支撑解析成功。预览显示重投影后的草图和新框架的法向／X 方向，输入或 Revision 变化使旧候选失效，取消不写 Head。
+结构树的 Sketch 对象菜单“更换草图支撑…”对正常和失效草图均开放。正式 `REASSIGN_SKETCH_SUPPORT` 经权威阶段绑定，转换为现有 `EDIT_SKETCH` 的 `REASSIGN_SUPPORT` 操作，沿用 `sketch.model` ChangeSet、Preview/Commit、CAS 和补偿历史。SK-25 默认随新支撑移动。可指定局部 X、Y 偏移（mm）及面内转角（°），或在原框架有效、共面且同向时保持空间位置。定位改变支撑框架，二维参数保留。Sketch、Entity、Constraint、Parameter ID、Body、名称和历史位置保持；局部拓扑不变时原显式区域选择继续有效。标准／自定义基准面及同 Part 的合法上游实体平面均可重选，包含跨 Body；新选择不要求旧支撑解析成功。预览显示重投影后的草图和新框架的法向／X 方向，输入或 Revision 变化使旧候选失效，取消不写 Head。
 
 已有面支撑因上游合法修改而缺失、歧义或变为非平面时，保留原定义并提交可检查的 `FAILED_SUPPORT`，依赖后代为 BLOCKED，独立 Body 继续求值。上游实体本身失败时标记实际失败 Feature，相关草图为 BLOCKED，保留实际阻塞位置；权限、制品读取和服务错误仍原子拒绝。非法新支撑、下游／循环依赖和显式重指定后的投影或求解冲突也原子拒绝。失效支撑不消费旧投影快照；外部关联保留身份，按新框架重新投影和求解，不自动 Detach。关联基准自身求值失败仍沿既有基准合同原子拒绝，不把其旧数值框架当作新支撑。原有被引用对象删除保护保持。
 
-源码入口为 `sketch_support_edit.go`、`sketch_support.go`、`document_evaluation.go` 和 `sketch-support-editor.tsx`。`sketch_support_reassignment_integration_test.go` 通过真实 Router/Worker 验证支撑更换、源面真实消失、来源阶段与 Anchor 不同、跨 Body、外部重投影／约束冲突、非平面与循环拒绝、失败传播、删除保护、原身份、区域保留、取消、Undo/Redo、重开、冷重建，以及客户端断连不写 Head。浏览器 `solid-feature-live.spec.ts` 的 `sketch support changes` 实际使用对象菜单、基准树选择和失败 Body 的上游平面拾取，验证预览取消、修复、历史与重开。当前证据为共享 SQLite、Release Worker、Chromium/SwiftShader；复杂曲面变化、装配 occurrence 及目标设备实机未覆盖。未扩展保持世界位置模式、跨文档支撑或通用基准失效修复。
+源码入口为 `sketch_support_edit.go`、`sketch_support.go`、`document_evaluation.go` 和 `sketch-support-editor.tsx`。`sketch_support_reassignment_integration_test.go` 通过真实 Router/Worker 验证支撑更换、源面真实消失、来源阶段与 Anchor 不同、跨 Body、外部重投影／约束冲突、非平面与循环拒绝、失败传播、删除保护、原身份、区域保留、取消、Undo/Redo、重开、冷重建，以及客户端断连不写 Head。浏览器 `solid-feature-live.spec.ts` 的 `sketch support changes` 实际使用对象菜单、基准树选择和失败 Body 的上游平面拾取，验证预览取消、修复、历史与重开。当前证据为共享 SQLite、Release Worker、Chromium/SwiftShader；复杂曲面变化、装配 occurrence 及目标设备实机未覆盖。跨文档支撑和通用基准失效修复仍未覆盖。
 
-ExternalGeometry 与普通 Sketch Entity 分开持久化。每项保存稳定 ExternalId、Edge/Vertex PersistentSelection、source Revision、`ORTHOGONAL` projection kind、resolved source digest、dependency snapshot 和 Worker 生成的二维 Point/Line/Circle/Arc/Ellipse/EllipticalArc snapshot；Constraint 通过 `EXTERNAL + ExternalId + stable sub-element` 引用它。控制面固定按 naming resolver → Worker projection → Sketch solve → downstream Feature 顺序处理，求解边界把外部几何作为内部 fixed geometry 输入 PlaneGCS，但不会把求解结果写回它。`DETACH_EXTERNAL_GEOMETRY` 将当前已连接 snapshot 原子冻结为同 ID 的普通 Construction Entity 并改写引用；Reconnect 只替换 PersistentSelection，保留 ExternalId。显式 ADD/RECONNECT 若无法完成权威投影，会以 `EXTERNAL_GEOMETRY_PROJECTION` 阶段和 Worker 稳定诊断原子拒绝，旧 Head 不变；只有先前已连接的来源因上游更新而缺失、歧义、类型变化或投影退化时，才清除旧 snapshot、列出受影响 constraint/profile/downstream Feature 并提交可检查、可 Reconnect 的 FAILED Revision。FAILED Revision 不得把 dependency snapshot 的上游 prefix geometry key 冒充自己的最终制品；读取时只生成与当前模型 Manifest 匹配的诊断可视化，因此失败状态仍可继续检查和编辑。圆与椭圆 Edge 使用 Naming 中的精确半径、轴、X 方向和参数区间做正交投影：修剪区间保留为 Arc/EllipticalArc，斜投影圆得到精确椭圆，反向框架保留同一修剪轨迹；侧向退化的圆锥曲线用包含内部极值的线段表示。圆心是同 ExternalId 的 CENTER 子元素，支持显示、捕获和约束，不另建持久 Point。面边界组、Section、Silhouette 和一般 BSpline 投影未交付；当前精确修剪圆/椭圆弧投影不能被列为待实现。
+ExternalGeometry 与普通 Sketch Entity 分开持久化。普通拓扑投影保存稳定 ExternalId、Edge/Vertex PersistentSelection、source Revision、`ORTHOGONAL` projection kind、resolved source digest、dependency snapshot 和 Worker 生成的二维 Point/Line/Circle/Arc/Ellipse/EllipticalArc snapshot；Constraint 通过 `EXTERNAL + ExternalId + stable sub-element` 引用它。控制面固定按 naming resolver → Worker projection → Sketch solve → downstream Feature 顺序处理，求解边界把外部几何作为内部 fixed geometry 输入 PlaneGCS，但不会把求解结果写回它。`DETACH_EXTERNAL_GEOMETRY` 将当前已连接 snapshot 原子冻结为同 ID 的普通 Construction Entity 并改写引用；Reconnect 只替换 PersistentSelection，保留 ExternalId。显式 ADD/RECONNECT 若无法完成权威投影，会以 `EXTERNAL_GEOMETRY_PROJECTION` 阶段和 Worker 稳定诊断原子拒绝，旧 Head 不变；只有先前已连接的来源因上游更新而缺失、歧义、类型变化或投影退化时，才清除旧 snapshot、列出受影响 constraint/profile/downstream Feature 并提交可检查、可 Reconnect 的 FAILED Revision。FAILED Revision 不得把 dependency snapshot 的上游 prefix geometry key 冒充自己的最终制品；读取时只生成与当前模型 Manifest 匹配的诊断可视化，因此失败状态仍可继续检查和编辑。圆与椭圆 Edge 使用 Naming 中的精确半径、轴、X 方向和参数区间做正交投影：修剪区间保留为 Arc/EllipticalArc，斜投影圆得到精确椭圆，反向框架保留同一修剪轨迹；侧向退化的圆锥曲线用包含内部极值的线段表示。圆心是同 ExternalId 的 CENTER 子元素，支持显示、捕获和约束，不另建持久 Point。
 
-草图投影工具通过统一选择输入接收结构树与视图区的原点、标准轴、基准轴、实体边和顶点；仅接受当前编辑文档、Revision 与 occurrence。启动/退出工具时刷新基准显示，投影期间临时显示当前 occurrence 的基准，退出恢复普通草图显示。普通草图拾取策略不扩大。
+SK-21 扩展手动选面。控制面在同一上游阶段的 Naming 清单上展开平面边界或多面体轮廓，逐边绑定并一次提交。轮廓取法向朝向草图正侧的面与其余面之间的边，集合在确认时冻结，未计算遮挡或光滑曲面视轮廓。`sketch_section.go` 用有界直线边与草图平面求交，每个相交平面保存一条 `SECTION` 和 Face PersistentSelection，重算时重新解析该面。拒绝穿顶点、共边和单面多段等歧义。一次展开限 64 个来源，不自动纳入后续新增的面或边。失效投影可按队列逐项重连，截线须重选平面，每次成功重连单独提交。
+
+草图投影工具通过统一选择输入接收结构树与视图区的原点、标准轴、基准轴、实体边、顶点和平面。仅接受当前编辑文档、Revision 与 occurrence。启动/退出工具时刷新基准显示，投影期间临时显示当前 occurrence 的基准，退出恢复普通草图显示。普通草图拾取策略不扩大。
 
 投影支持视图区 Delete 和结构树删除，复用 `DELETE_ENTITIES` / `DELETE_NODE(S)`；只删除当前 Sketch 的 ExternalGeometry 定义及其草图内依赖关系/尺寸，不删除来源几何。失败投影同样可从树删除，无须先恢复旧快照。尺寸参数生命周期、跨参数依赖校验、原子提交及 Undo/Redo 沿现有链路，不能通过删除投影绕过依赖保护。入口见 `sketch_geometry_edit.go` 与 `sketch_followup_integration_test.go`。
 
@@ -151,7 +153,7 @@ DocumentView 的 `sketchAnalyses` 是统一 Profile Builder 的只读分析投�
 
 - 拉伸／切除、旋转和 Sweep 支持[显式区域集合](#显式轮廓区域)；空间草图阵列成员尚无区域拾取投影。
 - 草图支撑主动更换与失效重指定见[支撑与外部几何](#支撑与外部几何)；关联基准自身失效仍沿原子拒绝合同，未引入通用基准修复工具。
-- 当前草图的精确修剪圆/椭圆弧投影已有实现；面边界组、Section、Silhouette、一般 B-spline 投影未交付。完整样条曲率/G2/G3、通用三维线框/曲面建模也不属于当前支持范围。
+- 当前草图的精确修剪圆/椭圆弧投影已有实现；一般曲面截线、光滑曲面轮廓和一般 B-spline 投影未交付。完整样条曲率/G2/G3、通用三维线框/曲面建模也不属于当前支持范围。
 - 当前实体范围与修复由[唯一能力表](solid-features.md#feature-能力表)、[生成器算法](solid-generators.md)和[特征复制](feature-replication.md)维护；已包括 Sweep、更多关联终止、薄壁、工程孔、受限放样连续性及生成器成员重执行。跨 Body/任意非连续集合移动、任意历史插入、任意局部特征重执行仍不支持。
 
 交互验证入口：`sketch-capture-angle.scenario.mjs`、`services/internal/control/sketch_interaction_integration_test.go` 与 `solid-feature-live.spec.ts` 的 `sketch interaction` 场景。分别验证捕获/选择状态与迟到响应、真实 Router/Worker 的精确分割/角度求解与历史、浏览器拾取/尺寸/取消及重开；测试存在不代表当次已执行，结果以交付记录为准。
@@ -175,10 +177,17 @@ DocumentView 的 `sketchAnalyses` 是统一 Profile Builder 的只读分析投�
 “轮廓与引用”从 `sketchAnalyses` 定位问题。修复通过 `EDIT_SKETCH` 权威预览，按需开启 `analyzeSketchPreview` 返回候选的精确区域、问题、自由度和几何。预览 ID、基础版本和候选操作一起提交。支持端点重合、补线、延伸、转构造和删除重复或退化项。当直接消费该草图的多个实体生成器同时缺失轮廓时，预览返回受影响特征与诊断，无法生成的实体不提供候选网格。投影和特征区域重选沿用各自编辑器。普通鼠标移动不请求修复分析。
 
 
+### 草图尺寸与联动
+
+- SK-11、12 复用 `sketch.dimension.linear` 和共享编辑器。智能尺寸根据预选、待选对象与落点推断，两个非平行直线保留角域。弧长、最小间隙、最大跨距是只读参考尺寸，求解后按实际几何重算，不进入驱动方程。间隙和跨距要求至少一个圆心，直线按无限支撑线测量。两圆内含时最近距离考虑半径差。
+- SK-18 的 `sketch-motion-probe.tsx` 用单个点的偏移目标做只读求解，显示实际位移与联动对象。有限步长试移不求解零空间基，某方向未动不足以判定完全约束。
+- SK-20、22 的链选择沿共享点和有效重合关系遍历，分叉处列出选择，相切链增加切向检查。虚拟交点不建立编辑连接。连续绘制可切换线段和弧段，退格只回退未提交的步骤。
+- SK-23、24 在尺寸编辑器按 ParameterId 和表达式 reads 展示直接依赖，在轮廓诊断中按 Feature 的绑定字段识别用途并定位结构树。实现入口为 `sketch-links.ts`、`sketch-dimension-editor.tsx` 与 `sketch-repair.tsx`。
+
 ### 轮廓联动和批量自动约束
 
 `regionViews[].entityIds` 提供区域边界和孔的源几何。分区时同步保留派生区间到原曲线的映射，冷计算和缓存命中使用相同投影。诊断面板复用当前文档、版本和实例路径下的结构树选择，定位时展开树节点。视图中的区域填色、端点和候选曲线独立于拾取索引。单条边属于多个区域时显示关联候选，不能以遍历顺序决定选区。
 
-`sketch.autoConstraints` 打开草图诊断的自动约束页签。`sketch-auto-constraints.ts` 对可见且未停用的本地几何按稳定 ID 枚举。支持直线水平/竖直、非双轴对齐直线间平行/垂直、点和有限线段/圆弧/椭圆弧端点重合、具有中心的圆族与椭圆族同心。跳过同一正式端点及已有的相同关系，不自动重启停用约束。默认距离容差 0.05 mm、角度容差 1°，由用户调整。上限为 256 个输入元素、256 项候选和单次 64 项勾选，超限要求缩小范围。
+SK-13、14、19 的 `sketch.autoConstraints` 打开独立对话框。`sketch-auto-constraints.ts` 对可见且未停用的本地几何按稳定 ID 枚举。支持直线水平/竖直、非双轴对齐直线间平行/垂直、点和有限线段/圆弧/椭圆弧端点重合、具有中心的圆族与椭圆族同心。几何识别还考虑等长、等半径、线圆和圆圆相切、点关于坐标轴对称。尝试完全约束时增加相对原点或指定基准的坐标、长度和半径候选，不自动固定对象。跳过同一正式端点及已有的相同关系，不自动重启停用约束。默认距离容差 0.05 mm、角度容差 1°，由用户调整。上限为 256 个输入元素、256 项候选和单次 64 项勾选，超限要求缩小范围。
 
-`sketch-proposal.ts` 在当前上下文冻结候选操作与预览 ID。变更勾选、范围或容差会丢弃前次预览，过期响应不能提交。通过同一 `EDIT_SKETCH` 批量添加普通约束，原求解器返回冲突、冗余和剩余自由度。冲突、未知求解状态、新增冗余或预览报告下游失效时禁用批量应用。求解仅检查所选组合，未实现最小冲突集搜索或自动完全约束。验证入口为 `sketch-auto-constraints.scenario.mjs` 和 `solid-feature-live.spec.ts` 中的 `SK review`。
+`sketch-proposal.ts` 在当前上下文冻结候选操作与预览 ID。变更勾选、范围或容差会丢弃前次预览，过期响应不能提交。通过同一 `EDIT_SKETCH` 批量添加普通约束，原求解器返回冲突、冗余和剩余自由度。冲突、未知求解状态、新增冗余或预览报告下游失效时禁用批量应用。推荐组合先去除重合、同心、相等、平行的传递重复，再对前 64 项分组试算。保留降低自由度的组合，拒绝时二分重试，最多 32 次试算，最后对保留集合重新预览。该过程不保证得到最小集合或零自由度。验证入口为 `sketch-auto-constraints.scenario.mjs` 和 `solid-feature-live.spec.ts` 中的 `SK review`。

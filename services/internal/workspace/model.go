@@ -256,7 +256,14 @@ type SketchPoint2 struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
 }
+type SketchPlacement struct {
+	Mode     string  `json:"mode"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	Rotation float64 `json:"rotation"` // degrees about the oriented support normal
+}
 type SketchSupport struct {
+	Placement           *SketchPlacement                 `json:"placement,omitempty"`
 	SourceFeatureID     string                           `json:"sourceFeatureId,omitempty"`
 	Type                string                           `json:"type"`
 	DatumPlaneID        string                           `json:"datumPlaneId,omitempty"`
@@ -1266,6 +1273,7 @@ type DeleteNodeTarget struct {
 }
 
 type CommandRequest struct {
+	SketchPlacement            *SketchPlacement             `json:"sketchPlacement,omitempty"`
 	AnalyzeSketchPreview       bool                         `json:"analyzeSketchPreview,omitempty"`
 	FeatureTemplate            *ProfileFeatureTemplate      `json:"featureTemplate,omitempty"`
 	TemplateOrigin             SketchPoint2                 `json:"templateOrigin,omitzero"`

@@ -128,6 +128,12 @@ func presentPartParameter(model PartModel, parameter modelcore.ParameterDefiniti
 				name = "长度"
 			case "RADIUS":
 				name = "半径"
+			case "ARC_LENGTH":
+				name = "弧长"
+			case "MIN_CLEARANCE":
+				name = "最小间隙"
+			case "MAX_SPAN":
+				name = "最大跨距"
 			case "DIAMETER":
 				name = "直径"
 			case "ANGLE":

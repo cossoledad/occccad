@@ -40,7 +40,7 @@ func TestExplicitProfileRegionsThroughRouter(t *testing.T) {
 			apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{circle("outer", 0, 15, 4), circle("hole", 0, 15, 2), circle("island", 0, 15, 1), circle("other", 20, 15, 3), {Type: "ADD_CONSTRAINT", Constraint: &workspace.SketchConstraint{ID: "outer-radius", Kind: "RADIUS", Unit: "mm", Value: &radius, References: []workspace.SketchGeometryRef{{Target: "ENTITY", EntityID: "outer", SubElement: "WHOLE"}}}}}})
 			// Display projections retain the exact Builder's hole/island classification.
 			analysis := view.SketchAnalyses[sketch]
-			if !analysis.GeometryVerified || len(analysis.RegionViews) != 3 {
+			if !analysis.GeometryVerified || len(analysis.RegionViews) != 4 {
 				t.Fatalf("exact analysis: %+v", analysis)
 			}
 			regionFor := func(x float64, hole bool) string {

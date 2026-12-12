@@ -72,7 +72,9 @@ export type ToolViewportPort = {
   setToolPrompt(prompt: string): void;
   finishToolUse(exit?: boolean): void;
   selectionAt(x: number, y: number): SelectionItem | null;
-  commitExternalProjection(selection: SelectionItem): Promise<SketchCommitResult>|void;
+  reconnectProgress?():{count:number;name:string;section?:boolean}|undefined;
+  cancelReconnect?():void;
+  commitExternalProjection(selection: SelectionItem,mode?:"BOUNDARY"|"SECTION"|"OUTLINE"): Promise<SketchCommitResult>|void;
   currentSketchDeletableEntities?(): readonly SketchEntity[];
   currentSelections?(): readonly SelectionItem[];
   currentSelectionSource?():SelectionInputSource;
@@ -446,25 +448,40 @@ export class ProjectExternalGeometrySketchTool implements CadTool {
   readonly id = "sketch.project";
   private capturedPointerID?: number;
   private draft?: SelectionItem;
+  private faceMode:"BOUNDARY"|"SECTION"|"OUTLINE"="BOUNDARY";
+  private facePrompt(c:ToolContext){
+   const label={BOUNDARY:"所选面边界",SECTION:"多面体截面",OUTLINE:"多面体轮廓"}[this.faceMode];
+   c.viewport.setToolPrompt(label+" · Tab 切换 · Enter 确认 · Esc 取消");
+  }
   private pending=false;
   private generation=0;
-  activate(context: ToolContext): void { context.viewport.setToolPrompt("投影：选择原点、标准轴、基准轴、实体边或顶点；Esc 取消"); }
+  activate(context: ToolContext): void { context.viewport.setToolPrompt("选择点、轴、边或面边界，Esc 取消"); }
   private submit(context:ToolContext):void {
     if(!this.draft||this.pending)return;
     const generation=++this.generation;this.pending=true;
     const owner=()=>{const scope=context.viewport.currentSketchIdentity?.();return JSON.stringify([scope?.documentId,scope?.sketchId,scope?.occurrencePath,scope?.rootDocumentId]);};const initialOwner=owner();
-    const accepted=()=>{if(generation!==this.generation)return;if(owner()!==initialOwner){this.cancel(context);return;}this.pending=false;this.draft=undefined;context.viewport.finishToolUse();};
+    const accepted=()=>{if(generation!==this.generation)return;if(owner()!==initialOwner){this.cancel(context);return;}this.pending=false;this.draft=undefined;
+    const next=context.viewport.reconnectProgress?.();
+    if(next){context.viewport.setToolPrompt("请重连 "+next.name+" · 剩余 "+next.count+" 项");return}
+    context.viewport.finishToolUse();};
     const failed=(error:unknown)=>{if(generation!==this.generation)return;if(owner()!==initialOwner){this.cancel(context);return;}this.pending=sketchCommitResultUnknown(error);context.viewport.setToolPrompt(`${this.pending?"投影结果待确认；请查询原提交结果或取消":"投影失败；保留已选引用，Enter 重试或重新选择"}：${engineeringProblem(error)}`);};
-    try{const result=context.viewport.commitExternalProjection(this.draft);if(result&&typeof result.then==="function")void Promise.resolve(result).then(accepted,failed);else accepted();}catch(error){failed(error);}
+    try{const result=context.viewport.commitExternalProjection(this.draft,this.draft.kind==="face"?this.faceMode:undefined);if(result&&typeof result.then==="function")void Promise.resolve(result).then(accepted,failed);else accepted();}catch(error){failed(error);}
   }
   selectionInput(selections:readonly SelectionItem[],context:ToolContext,source:SelectionInputSource="selection"):SelectionInputResult {
     if(source==="activation" || source==="command" || source==="result")return SelectionInputResult.Unhandled;
     if(this.pending)return SelectionInputResult.Rejected;
     const selection=selections.length===1?selections[0]:undefined;
     if(!isExternalProjectionSource(selection,context.viewport.currentProjectionScope?.()??context.viewport.currentSketchIdentity?.())){
-      context.viewport.setToolPrompt("请选择当前 Part 的原点、轴、实体边或顶点");return SelectionInputResult.Rejected;
+      context.viewport.setToolPrompt("请选择当前零件的点、轴、实体边或平面");return SelectionInputResult.Rejected;
     }
-    this.draft={...selection};context.viewport.retainSelections([selection]);this.submit(context);
+    const reconnect=context.viewport.reconnectProgress?.();
+    if(reconnect&&!!reconnect.section!==(selection.kind==="face")){
+      context.viewport.setToolPrompt(reconnect.section?"截线重连请指定一个平面":"投影重连请指定单条边或顶点");
+      return SelectionInputResult.Rejected;
+    }
+    this.draft={...selection};context.viewport.retainSelections([selection]);
+    if(selection.kind==="face"&&!reconnect)this.facePrompt(context);
+    else this.submit(context);
     return SelectionInputResult.Accepted;
   }
   pointerDown(event: CadPointerEvent, context: ToolContext): InputResult {
@@ -484,10 +501,14 @@ export class ProjectExternalGeometrySketchTool implements CadTool {
   }
   keyDown(event:CadKeyboardEvent,context:ToolContext):InputResult {
     if(event.key==="Escape"){this.cancel(context);return InputResult.Ignored;}
+    if(event.key==="Tab"&&!event.repeat&&!event.editableTarget&&!event.isComposing&&!this.pending&&this.draft?.kind==="face"){
+     this.faceMode=this.faceMode==="BOUNDARY"?"SECTION":this.faceMode==="SECTION"?"OUTLINE":"BOUNDARY";
+     this.facePrompt(context);return InputResult.Consumed;
+    }
     if(event.key==="Enter"&&this.draft){this.submit(context);return InputResult.Consumed;}return InputResult.Ignored;
   }
   deactivate(context:ToolContext):void{this.cancel(context);}
-  cancel(context: ToolContext): void {this.generation++;this.pending=false;this.draft=undefined;this.capturedPointerID = undefined; context.viewport.setToolPrompt(""); }
+  cancel(context: ToolContext): void {this.generation++;this.pending=false;this.draft=undefined;this.capturedPointerID = undefined;this.faceMode="BOUNDARY";context.viewport.cancelReconnect?.(); context.viewport.setToolPrompt(""); }
 }
 
 export type AssemblyConstraintToolKind = "fix"|"rigid"|"fix_together"|"contact"|"coincident"|"concentric"|"angle"|"parallel"|"perpendicular"|"distance";
@@ -1038,7 +1059,7 @@ export class ArcSketchTool extends SketchCreationTool {
 
 abstract class MultiPointSketchTool extends SketchCreationTool {
   abstract readonly id:string; protected points:Vec2[]=[]; protected snaps:(SketchGeometryRef|undefined)[]=[]; private capturedPointerID?:number;
-  private lastClick?:{x:number;y:number;at:number};
+  protected lastClick?:{x:number;y:number;at:number};
   abstract readonly prompt:string; abstract minimumPoints:number; abstract commit(context:ToolContext):void;
   protected resetCreation():void {}
   protected previewPoints(points:Vec2[],context:ToolContext):void {context.viewport.showPolylinePreview(points);}
@@ -1190,7 +1211,7 @@ export class CommonTangentTool extends SketchCreationTool {
 }
 
 export class PolylineSketchTool extends MultiPointSketchTool {
-  readonly id="sketch.polyline";readonly prompt="连续轮廓：依次单击顶点；T 切换直线/相切弧，Enter 完成，首点闭合，右键结束";minimumPoints=2;
+  readonly id="sketch.polyline";readonly prompt="连续轮廓：依次单击顶点；T 切换直线/相切弧，退格撤回一段，Enter 完成，首点闭合，右键结束";minimumPoints=2;
   private arcMode=false;
   private segments:ProfileCreationSegment[]=[];
   protected resetCreation():void{this.segments=[];this.arcMode=false;}
@@ -1217,6 +1238,12 @@ export class PolylineSketchTool extends MultiPointSketchTool {
   }
   keyDown(event:CadKeyboardEvent,context:ToolContext):InputResult{
     if(this.creationPending){if(event.key==="Escape"){this.cancel(context);context.viewport.finishToolUse(true);}return InputResult.Consumed;}
+    if(event.key==="Backspace"&&!event.editableTarget&&!event.isComposing&&!event.repeat&&this.points.length){
+      this.points.pop();this.snaps.pop();this.segments.pop();this.lastClick=undefined;
+      if(!this.segments.length)this.arcMode=false;
+      context.viewport.clearToolPreview();context.viewport.setSketchDraftPoints?.(this.points);this.previewSegments(context);
+      return InputResult.Consumed;
+    }
     if(event.key.toLowerCase()==="t"&&!event.editableTarget&&!event.state?.modifiers.ctrl&&!event.state?.modifiers.meta){
       if(!this.segments.length){context.viewport.setToolPrompt("先创建一条直线，再按 T 创建端部相切圆弧");return InputResult.Consumed;}
       this.arcMode=!this.arcMode;context.viewport.setToolPrompt(`连续轮廓：${this.arcMode?"相切圆弧":"直线"}；T 切换，Enter 完成`);return InputResult.Consumed;
@@ -1752,10 +1779,10 @@ export class ConstraintSketchTool implements CadTool {
   }
 }
 
-type SmartDimensionKind="LENGTH"|"DISTANCE"|"HORIZONTAL_DISTANCE"|"VERTICAL_DISTANCE"|"ANGLE"|"RADIUS"|"DIAMETER";
+type SmartDimensionKind="LENGTH"|"DISTANCE"|"HORIZONTAL_DISTANCE"|"VERTICAL_DISTANCE"|"ANGLE"|"RADIUS"|"DIAMETER"|"ARC_LENGTH"|"MIN_CLEARANCE"|"MAX_SPAN"|"MAJOR_RADIUS"|"MINOR_RADIUS";
 type LinearDimensionPhase =
  | {step:"SELECTING";references:readonly SketchGeometryRef[]}
- | {step:"LINE_PENDING";references:readonly SketchGeometryRef[]}
+ | {step:"SINGLE_PENDING";kind:SmartDimensionKind;references:readonly SketchGeometryRef[]}
  | {step:"PLACING";kind:SmartDimensionKind;references:readonly SketchGeometryRef[]};
 
 /** Geometry roles and placement belong to the tool; definitions use the shared editor. */
@@ -1766,17 +1793,25 @@ export class LinearDimensionSketchTool implements CadTool {
  private scope?:ReturnType<NonNullable<ToolViewportPort["currentSketchIdentity"]>>;
  private freeze(kind:SmartDimensionKind,references:readonly SketchGeometryRef[]){this.error=undefined;this.phase={step:"PLACING",kind,references:Object.freeze(references.map(r=>Object.freeze({...r})))};}
  private override?:SmartDimensionKind;
+ private arc=false;
+ private outline=false;
  private choices():SmartDimensionKind[]{
-  if(this.phase.step!=="PLACING")return [];
-  if(this.phase.kind==="RADIUS")return ["RADIUS","DIAMETER"];
+  if(this.phase.step==="SELECTING")return [];
+  if(this.phase.kind==="MAJOR_RADIUS")return ["MAJOR_RADIUS","MINOR_RADIUS"];
+  if(this.phase.kind==="RADIUS")return this.arc?["RADIUS","DIAMETER","ARC_LENGTH"]:["RADIUS","DIAMETER"];
+  if(this.phase.kind==="DISTANCE"&&this.outline){
+   const kinds:SmartDimensionKind[]=["DISTANCE","MIN_CLEARANCE","MAX_SPAN"];
+   if(this.phase.references.every(r=>!["WHOLE","DIRECTION"].includes(r.subElement)))kinds.push("HORIZONTAL_DISTANCE","VERTICAL_DISTANCE");
+   return kinds;
+  }
   if(this.phase.kind==="DISTANCE"&&this.phase.references.every(r=>!["WHOLE","DIRECTION"].includes(r.subElement)))return ["DISTANCE","HORIZONTAL_DISTANCE","VERTICAL_DISTANCE"];
   return [];
  }
  private placement(c:ToolContext,position?:Vec2){
   const entities=c.viewport.currentSketchReferenceEntities?.()??c.viewport.currentSketchEntities?.()??[];
   const refs=[...this.phase.references];
-  let kind:SmartDimensionKind=this.override??(this.phase.step==="PLACING"?this.phase.kind:"LENGTH");
-  if(!this.override&&this.choices().length===3&&position){
+  let kind:SmartDimensionKind=this.override??(this.phase.step!=="SELECTING"?this.phase.kind:"LENGTH");
+  if(!this.override&&!this.outline&&this.choices().includes("HORIZONTAL_DISTANCE")&&position){
    const [a,b]=refs.map(r=>{
     if(r.target==="SKETCH_ORIGIN")return [0,0] as Vec2;
     const e=entities.find(e=>e.id===r.entityId);
@@ -1797,8 +1832,8 @@ export class LinearDimensionSketchTool implements CadTool {
    c.viewport.showConstraintPreview(kind,refs,value,position,sector);
   }else if(this.phase.references.length)c.viewport.showReferencePreview(this.phase.references.at(-1)!,this.phase.references);
  }
- private publish(c:ToolContext){const step=this.phase.step,refs=[...this.phase.references],role=step==="LINE_PENDING"?"暂定线长或选择第二对象":step==="PLACING"?(this.choices().length?"放置尺寸 · Tab 切换类型":"放置尺寸"):"选择点、直线、圆或圆弧";
-  c.viewport.setSketchCommandState?.({toolId:this.id,operation:"智能尺寸",phase:step==="PLACING"?"placement":step==="LINE_PENDING"?"definition":"selection",presentation:"inline",role,selectedIds:refs.flatMap(r=>r.entityId?[r.entityId]:[]),references:refs,count:{accepted:refs.length,required:step==="SELECTING"?2:undefined},completion:{label:step==="LINE_PENDING"?"锁定长度":"放置尺寸"},fields:[],options:this.choices().length?[{name:"dimension",label:"尺寸类型",value:this.override??"AUTO",choices:[{label:"自动",value:"AUTO"},...this.choices().map(value=>({value,label:constraintDefinition(value).label}))]}]:[],canConfirm:step==="LINE_PENDING"||step==="PLACING"&&!!this.cursor,next:role,error:this.error,preview:"approximate"});c.viewport.setToolPrompt(role);
+ private publish(c:ToolContext){const step=this.phase.step,refs=[...this.phase.references],role=step==="SINGLE_PENDING"?"放置尺寸或选择第二对象":step==="PLACING"?(this.choices().length?"放置尺寸 · Tab 切换类型":"放置尺寸"):"选择点、直线、圆或圆弧";
+  c.viewport.setSketchCommandState?.({toolId:this.id,operation:"智能尺寸",phase:step==="PLACING"?"placement":step==="SINGLE_PENDING"?"definition":"selection",presentation:"inline",role,selectedIds:refs.flatMap(r=>r.entityId?[r.entityId]:[]),references:refs,count:{accepted:refs.length,required:step==="SELECTING"?2:undefined},completion:{label:step==="SINGLE_PENDING"?this.phase.step==="SINGLE_PENDING"&&this.phase.kind==="LENGTH"?"锁定长度":"锁定尺寸":"放置尺寸"},fields:[],options:this.choices().length?[{name:"dimension",label:"尺寸类型",value:this.override??"AUTO",choices:[{label:"自动",value:"AUTO"},...this.choices().map(value=>({value,label:constraintDefinition(value).label}))]}]:[],canConfirm:step==="SINGLE_PENDING"||step==="PLACING"&&!!this.cursor,next:role,error:this.error,preview:"approximate"});c.viewport.setToolPrompt(role);
  }
  private validPair(refs:readonly SketchGeometryRef[],c:ToolContext){
   if(refs.every(r=>r.subElement==="WHOLE"||r.subElement==="DIRECTION")){
@@ -1810,13 +1845,26 @@ export class LinearDimensionSketchTool implements CadTool {
   }return "DISTANCE";
  }
  private accept(refs:SketchGeometryRef[],c:ToolContext){
+  this.firstPick=refs[0];
+  const entities=c.viewport.currentSketchReferenceEntities?.()??c.viewport.currentSketchEntities?.()??[];
+  const shape=(r:SketchGeometryRef)=>r.subElement==="WHOLE"?entities.find(e=>e.id===r.entityId)?.kind:undefined;
+  const centered=(r:SketchGeometryRef)=>["ARC","CIRCLE","ELLIPSE","ELLIPTICAL_ARC"].includes(shape(r)??"");
+  if(refs.length===2){
+   refs=refs.map(r=>centered(r)?{...r,subElement:"CENTER"}:r);
+   if(sameSketchReference(refs[0],refs[1])){this.error="请选择不同的测量对象";this.publish(c);return false;}
+  }
   const pair=refs.length===2?this.validPair(refs,c):"DISTANCE";
   if(!pair)return false;
-  const round=refs.find(r=>r.subElement==="WHOLE"&&(c.viewport.currentSketchReferenceEntities?.()??c.viewport.currentSketchEntities?.())?.some(e=>e.id===r.entityId&&["CIRCLE","ARC"].includes(e.kind)));
-  if(round&&refs.length>1){this.error="请选择一个圆或圆弧，中心距请选两个圆心";this.publish(c);return false;}
   this.override=undefined;
   const scope=c.viewport.currentSketchIdentity?.();if(!this.scope&&scope)this.scope={...scope};this.error=undefined;
-  if(round)this.freeze("RADIUS",refs);else if(refs.length===2)this.freeze(pair,refs);else if(refs[0]?.target==="ENTITY"&&refs[0].subElement==="WHOLE")this.phase={step:"LINE_PENDING",references:Object.freeze(refs.map(r=>Object.freeze({...r})))};else this.phase={step:"SELECTING",references:refs};this.preview(c);this.publish(c);return true;
+  this.arc=refs.length===1&&shape(refs[0])==="ARC";
+  this.outline=refs.length===2&&refs.some(r=>r.subElement==="CENTER"&&entities.some(e=>e.id===r.entityId&&e.kind==="CIRCLE"));
+  if(refs.length===2)this.freeze(pair,refs);
+  else if(centered(refs[0])||refs[0].target==="ENTITY"&&refs[0].subElement==="WHOLE"){
+   const kind=centered(refs[0])?(shape(refs[0])==="CIRCLE"||shape(refs[0])==="ARC"?"RADIUS":"MAJOR_RADIUS"):"LENGTH";
+   this.phase={step:"SINGLE_PENDING",kind,references:Object.freeze(refs.map(r=>Object.freeze({...r})))};
+  }else this.phase={step:"SELECTING",references:refs};
+  this.preview(c);this.publish(c);return true;
  }
  selectionInput(selections:readonly SelectionItem[],c:ToolContext,source:SelectionInputSource="selection"):SelectionInputResult{
   if(source==="command"||source==="result")return SelectionInputResult.Unhandled;if(this.phase.step==="PLACING")return SelectionInputResult.Rejected;
@@ -1834,9 +1882,9 @@ export class LinearDimensionSketchTool implements CadTool {
  }
  pointerDown(e:CadPointerEvent,c:ToolContext):InputResult{if(e.button!==0||this.capturedPointerID!==undefined||e.state.buttons.middle||e.state.buttons.right||!c.viewport.hasActiveSketch())return InputResult.Ignored;
   this.anchor=[e.x,e.y];
-  if(this.phase.step==="LINE_PENDING"){
+  if(this.phase.step==="SINGLE_PENDING"){
    const r=c.viewport.sketchReferenceAt(e.x,e.y,"LINEAR_DIMENSION",this.phase.references[0],ref=>!this.phase.references.some(item=>sameSketchReference(item,ref)));
-   if(r){if(this.accept([...this.phase.references,{...r}],c)){this.capturedPointerID=e.pointerId;return InputResult.Capture;}return InputResult.Consumed;}this.freeze("LENGTH",this.phase.references);
+   if(r){if(this.accept([...this.phase.references,{...r}],c)){this.capturedPointerID=e.pointerId;return InputResult.Capture;}return InputResult.Consumed;}this.freeze(this.phase.kind,this.phase.references);
   }
   if(this.phase.step==="PLACING"){const p=c.viewport.sketchPlacementPoint(e.x,e.y);if(p){this.cursor=p;this.place(c,p);}return InputResult.Consumed;}
   const r=c.viewport.sketchReferenceAt(e.x,e.y,"LINEAR_DIMENSION",this.phase.references[0],ref=>!this.phase.references.some(item=>sameSketchReference(item,ref)));if(!r||!this.accept([...this.phase.references,{...r}],c))return InputResult.Consumed;
@@ -1844,12 +1892,33 @@ export class LinearDimensionSketchTool implements CadTool {
  }
  pointerMove(e:CadPointerEvent,c:ToolContext):InputResult{if(e.state.buttons.middle||e.state.buttons.right)return InputResult.Ignored;const p=c.viewport.sketchPlacementPoint(e.x,e.y);if(p){this.cursor=p;this.anchor=[e.x,e.y];}
   if(this.phase.step==="PLACING"){c.viewport.clearReferenceHover?.();if(p)this.preview(c,p);return InputResult.Consumed;}
-  if(this.phase.step==="LINE_PENDING"&&p)this.preview(c,p);const r=c.viewport.sketchReferenceAt(e.x,e.y,"LINEAR_DIMENSION",this.phase.references[0],ref=>!this.phase.references.some(item=>sameSketchReference(item,ref)));if(r)c.viewport.showReferencePreview(r,this.phase.references);else c.viewport.clearReferenceHover?.();return InputResult.Consumed;
+  const r=c.viewport.sketchReferenceAt(e.x,e.y,"LINEAR_DIMENSION",this.phase.references[0],ref=>!this.phase.references.some(item=>sameSketchReference(item,ref)));if(r)c.viewport.showReferencePreview(r,this.phase.references);else c.viewport.clearReferenceHover?.();
+  if(p&&this.phase.references.length===1&&r){
+   const entities=c.viewport.currentSketchReferenceEntities?.()??c.viewport.currentSketchEntities?.()??[];
+   const refs=[this.phase.references[0],r].map(ref=>ref.subElement==="WHOLE"&&entities.some(e=>e.id===ref.entityId&&e.center)?{...ref,subElement:"CENTER" as const}:ref);
+   const kind=this.validPair(refs,c);
+   if(kind&&!sameSketchReference(refs[0],refs[1])){
+    const sector=kind==="ANGLE"?chooseSketchAngleSector(refs,entities,p):undefined;
+    c.viewport.showConstraintPreview(kind,refs,c.viewport.measureDimension(kind,refs,sector),p,sector);
+    return InputResult.Consumed;
+   }
+  }
+  if(this.phase.step==="SINGLE_PENDING"&&p)this.preview(c,p);
+  return InputResult.Consumed;
  }
  pointerUp(e:CadPointerEvent):InputResult{if(e.button!==0||e.pointerId!==this.capturedPointerID)return InputResult.Ignored;this.capturedPointerID=undefined;return InputResult.ReleaseCapture;}
  pointerCancel(_e:CadPointerEvent,c:ToolContext){this.cancel(c);return InputResult.Consumed;}
- private back(c:ToolContext){this.override=undefined;const refs=[...this.phase.references];this.phase=this.phase.step==="PLACING"&&this.phase.kind==="LENGTH"&&refs.length===1&&refs[0].subElement==="WHOLE"?{step:"LINE_PENDING",references:refs}:{step:"SELECTING",references:refs.slice(0,-1)};this.error=undefined;c.viewport.clearReferencePreview();this.preview(c);this.publish(c);}
- private confirm(c:ToolContext){if(this.phase.step==="LINE_PENDING"){this.freeze("LENGTH",this.phase.references);this.preview(c,this.cursor);this.publish(c);}else if(this.phase.step==="PLACING"&&this.cursor)this.place(c,this.cursor);}
+ private back(c:ToolContext){
+  this.override=undefined;
+  const refs=this.phase.references.slice();
+  c.viewport.clearReferencePreview();
+  if(this.phase.step==="PLACING"&&refs.length===1)this.phase={step:"SINGLE_PENDING",kind:this.phase.kind,references:refs};
+  else if(refs.length===2){this.accept([this.firstPick??refs[0]],c);return;}
+  else this.phase={step:"SELECTING",references:[]};
+  this.error=undefined;this.preview(c);this.publish(c);
+ }
+ private firstPick?:SketchGeometryRef;
+ private confirm(c:ToolContext){if(this.phase.step==="SINGLE_PENDING"){this.freeze(this.phase.kind,this.phase.references);this.preview(c,this.cursor);this.publish(c);}else if(this.phase.step==="PLACING"&&this.cursor)this.place(c,this.cursor);}
  commandAction(a:SketchCommandAction,c:ToolContext){
   if(a.type==="option"&&a.name==="dimension"){this.override=this.choices().find(k=>k===a.value);this.preview(c,this.cursor);this.publish(c);return;}
   if(a.type==="cancel"){this.cancel(c);c.viewport.finishToolUse(true);}else if(a.type==="back")this.back(c);else if(a.type==="confirm")this.confirm(c);}

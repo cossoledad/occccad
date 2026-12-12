@@ -87,7 +87,7 @@ export function resolveSketchReference(cursor: ScreenPoint, entities: SketchEnti
       }
       if (mode === "POINT") continue;
     }
-    if (mode === "LINEAR_DIMENSION" && entity.kind !== "LINE" && (retained || !["CIRCLE","ARC"].includes(entity.kind))) continue;
+    if (mode === "LINEAR_DIMENSION" && entity.kind !== "LINE" && !["CIRCLE","ARC","ELLIPSE","ELLIPTICAL_ARC"].includes(entity.kind)) continue;
     if (mode === "LINE" && entity.kind !== "LINE") continue;
     if (mode === "SYMMETRY_CENTER" && entity.kind !== "LINE") continue;
     if (mode === "CIRCULAR" && entity.kind !== "CIRCLE" && entity.kind !== "ARC") continue;
@@ -140,7 +140,7 @@ export function preselectedSketchReference(entity:SketchEntity,pick:SketchRefere
  if(entity.infinite)return ["LINE","LINEAR_DIMENSION","SOLVER_CURVE","TANGENT_CURVE","SYMMETRY_CENTER","ENTITY","CURVE"].includes(pick)?{target:"ENTITY",entityId:entity.id,subElement:"DIRECTION"}:undefined;
  const ref=(subElement:SketchGeometryRef["subElement"]):SketchGeometryRef=>({target:"ENTITY",entityId:entity.id,subElement});
  if(pick==="POINT"||pick==="EDIT_POINT")return entity.kind==="POINT"?ref("POINT"):undefined;
- if(pick==="LINEAR_DIMENSION")return entity.kind==="POINT"?ref("POINT"):["LINE","CIRCLE","ARC"].includes(entity.kind)?ref("WHOLE"):undefined;
+ if(pick==="LINEAR_DIMENSION")return entity.kind==="POINT"?ref("POINT"):["LINE","CIRCLE","ARC","ELLIPSE","ELLIPTICAL_ARC"].includes(entity.kind)?ref("WHOLE"):undefined;
  if(pick==="LINE"||pick==="SYMMETRY_CENTER")return entity.kind==="LINE"?ref("DIRECTION"):undefined;
  if(pick==="CIRCULAR")return ["CIRCLE","ARC"].includes(entity.kind)?ref("WHOLE"):undefined;
  if(pick==="ELLIPTICAL")return ["ELLIPSE","ELLIPTICAL_ARC"].includes(entity.kind)?ref("WHOLE"):undefined;

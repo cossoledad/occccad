@@ -454,8 +454,20 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 					}
 				}
 				kind := strings.ToUpper(strings.TrimSpace(operation.TopologyKind))
-				if kind != "EDGE" && kind != "VERTEX" {
-					return "", nil, fmt.Errorf("%w: external geometry source must be an edge or vertex", ErrValidation)
+				if kind == "FACE" && operation.Type == "ADD_EXTERNAL_GEOMETRY" {
+					operation.SourceVersionID = sourceVersionID
+					boundary, err := service.sketchFaceBoundary(ctx, documentID, request, operation, modelJSON)
+					if err != nil {
+						return "", nil, err
+					}
+					operations = append(operations, boundary...)
+					continue
+				}
+				projection := "ORTHOGONAL"
+				if kind == "FACE" && operation.Type == "RECONNECT_EXTERNAL_GEOMETRY" {
+					projection = "SECTION"
+				} else if kind != "EDGE" && kind != "VERTEX" {
+					return "", nil, fmt.Errorf("%w: invalid external geometry source", ErrValidation)
 				}
 				var head string
 				if err := service.database.QueryRow(ctx, `SELECT head_version_id::text FROM occccad.documents WHERE id=$1`, documentID).Scan(&head); err != nil {
@@ -498,7 +510,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 					externalID = commandEntityID("external", request.RequestID+fmt.Sprintf("/%d", index))
 				}
 				operation.ExternalID = externalID
-				operation.ExternalGeometry = &SketchExternalGeometry{ID: externalID, ProjectionKind: "ORTHOGONAL",
+				operation.ExternalGeometry = &SketchExternalGeometry{ID: externalID, ProjectionKind: projection,
 					PersistentSelection: input.Selection.Selection, SourceVersionID: sourceVersionID, SourceFeatureID: input.SourceFeatureID, Status: "PENDING"}
 				operations = append(operations, operation)
 				continue

@@ -383,6 +383,33 @@ func measureSketchConstraint(constraint SketchConstraint, entities map[string]Sk
 		}
 		return b.Y - a.Y, true
 	}
+	if constraint.Kind == "ARC_LENGTH" {
+		e, ok := entities[refs[0].EntityID]
+		return e.Radius * math.Abs(e.EndAngle-e.StartAngle), ok && e.Kind == "ARC" && e.Radius > 0
+	}
+	if (constraint.Kind == "MIN_CLEARANCE" || constraint.Kind == "MAX_SPAN") && len(refs) == 2 {
+		base := constraint
+		base.Kind = "DISTANCE"
+		d, ok := measureSketchConstraint(base, entities)
+		var radius [2]float64
+		isLine := false
+		for i, r := range refs {
+			if e := entities[r.EntityID]; e.Kind == "CIRCLE" && r.SubElement == "CENTER" {
+				radius[i] = e.Radius
+			}
+			if _, _, found := line(r); found {
+				isLine = true
+			}
+		}
+		sum := radius[0] + radius[1]
+		if constraint.Kind == "MAX_SPAN" {
+			return d + sum, ok
+		}
+		if isLine {
+			return math.Max(0, d-sum), ok
+		}
+		return math.Max(0, math.Max(d-sum, math.Abs(radius[0]-radius[1])-d)), ok
+	}
 	if constraint.Kind == "DISTANCE" && len(refs) == 2 {
 		a1, a2, aLine := line(refs[0])
 		b1, b2, bLine := line(refs[1])

@@ -170,13 +170,13 @@ func TestMasterSketchRegionsDriveShellAndLinkedOffsetBodies(t *testing.T) {
 	expression := "wall"
 	apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: master, Operations: []workspace.SketchOperation{{Type: "CREATE_OFFSET", Offset: &workspace.SketchOffset{ID: "inside", EntityIDs: []string{"outer"}, Distance: 2, Join: "MITER"}, ParameterSource: &expression}}})
 	a := view.SketchAnalyses[master]
-	if !a.GeometryVerified || len(a.RegionIDs) != 2 || a.Status == "CLOSED" {
+	if !a.GeometryVerified || len(a.RegionIDs) != 3 || a.Status == "CLOSED" {
 		t.Fatal("available components lost", a)
 	}
 	ring := ""
-	for _, id := range a.RegionIDs {
-		if id != rectangle {
-			ring = id
+	for _, r := range a.RegionViews {
+		if r.ID != rectangle && !r.Interior && len(r.Holes) == 1 {
+			ring = r.ID
 		}
 	}
 	if ring == "" {

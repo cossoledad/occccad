@@ -1,3 +1,4 @@
+import {dimensionLinks,roundMeasurements} from './sketch-links';
 import {boundContextParameter,ContextInputSource} from '../../features/workbench/context-input-source';
 import {CommandField,CommandFormItem} from "../overlay/command-form";
 import {FeaturePickField} from "../../features/workbench/feature-pick-field";
@@ -36,7 +37,7 @@ export function constraintReferenceChoices(constraint:SketchConstraint,index:num
  const pick=constraintDefinition(constraint.kind).picks[index],retained=entities.find(entity=>entity.id===constraint.references[index===0?1:0]?.entityId);
  const choices:SketchGeometryRef[]=[];
  for(const entity of entities){if(entity.suppressed)continue;
-  const whole=preselectedSketchReference(entity,pick,retained);if(whole)choices.push(whole);
+  const whole=preselectedSketchReference(entity,pick,retained);if(whole&&(pick!=="LINEAR_DIMENSION"||entity.kind==="LINE"||entity.kind==="POINT")&&(constraint.kind!=="ARC_LENGTH"||entity.kind==="ARC"))choices.push(whole);
   if(["POINT","LINEAR_DIMENSION","SYMMETRY_CENTER"].includes(pick)){
    for(const subElement of ["POINT","START","END","CENTER"] as const){if(!sketchEntityPoint(entity,subElement))continue;const pointId=subElement==="START"?entity.startPointId:subElement==="END"?entity.endPointId:undefined;
     choices.push({target:"ENTITY",entityId:entity.id,subElement,...(pointId?{pointId}:{})});}
@@ -47,7 +48,12 @@ export function constraintReferenceChoices(constraint:SketchConstraint,index:num
  }
  if(["POINT","LINEAR_DIMENSION","SYMMETRY_CENTER"].includes(pick))choices.push({target:"SKETCH_ORIGIN",subElement:"POINT"});
  if(["LINE","LINEAR_DIMENSION","SOLVER_CURVE","SYMMETRY_CENTER"].includes(pick)||pick==="TANGENT_CURVE"&&retained?.kind!=="LINE")choices.push({target:"SKETCH_X_AXIS",subElement:"DIRECTION"},{target:"SKETCH_Y_AXIS",subElement:"DIRECTION"});
- return [...new Map(choices.map(ref=>[JSON.stringify(ref),ref])).values()];
+ const unique=[...new Map(choices.map(ref=>[JSON.stringify(ref),ref])).values()];
+ if(constraint.kind==="MIN_CLEARANCE"||constraint.kind==="MAX_SPAN"){
+  const circleCenter=(r:SketchGeometryRef)=>r.subElement==="CENTER"&&entities.some(e=>e.id===r.entityId&&e.kind==="CIRCLE");
+  if(!constraint.references.some((r,i)=>i!==index&&circleCenter(r)))return unique.filter(circleCenter);
+ }
+ return unique;
 }
 export function logicalDefinitionOperation(original:SketchConstraint,references:SketchGeometryRef[],suppressed:boolean):SketchOperation{
  if(isDimensionConstraintKind(original.kind)||original.internal||["MIRROR","SAME_SUPPORT"].includes(original.kind))throw new CommandInputError("派生/内部关系须通过对应几何编辑显式解除，不能直接改写");
@@ -103,7 +109,8 @@ export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectRef
  const initialSource=parameter?.source.literal?formatDimensionValue(Number(parameterText)):parameterText??(request.value===undefined?"":formatDimensionValue(dimensionDisplayValue(request.value,inputUnit)));
  const valueFocused=useRef<HTMLInputElement|null>(null);
  const [source,setSource]=useState(initialSource),[name,setName]=useState(parameter?.key??"");
- const [reference,setReference]=useState(original?.reference??false);
+ const derived=["MIN_CLEARANCE","MAX_SPAN","ARC_LENGTH"].includes(kind);
+ const [reference,setReference]=useState(original?.reference??derived);
  const hasOriginal=!!parameter?.source.literal||!!parameter?.source.expression||!!parameter?.source.external;
  const [restore,setRestore]=useState<"ORIGINAL"|"MEASUREMENT">(hasOriginal?"ORIGINAL":"MEASUREMENT");
  const [angleSector,setAngleSector]=useState(original?.angleSector??(request.mode==="create"?request.angleSector:undefined));
@@ -118,6 +125,9 @@ export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectRef
  const draft={...(original??{id:"candidate",kind}),references,angleSector};
  const measured=measureSketchDimension(kind,references,sketchReferenceEntities(feature),angleSector);
  const measurement=measured!==undefined&&Number.isFinite(measured)?measured:undefined;
+ const links=parameter&&dimensionLinks(view.part?.parameters??[],parameter.parameterId);
+ const readouts=roundMeasurements(sketchReferenceEntities(feature),references,kind==='DISTANCE'?measurement:undefined);
+ const suggestReference=!original&&sketch?.solve.definitionStatus==='FULLY_CONSTRAINED';
  const current=useRef({view,references,draft,sketch,onHighlightReference});
  current.current={view,references,draft,sketch,onHighlightReference};
  const activeSlot=useRef<number|undefined>(undefined);
@@ -185,6 +195,12 @@ export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectRef
     <ParameterReferenceInput autoFocus label="尺寸值或表达式" value={source} parameters={view.part?.parameters??[]} excludeId={parameter?.parameterId} unit={inputUnit==='deg'?undefined:inputUnit} disabled={pending||unknown||reference||readonly}
      onFocus={e=>selectInitialDimensionValue(e.currentTarget,valueFocused)} onChange={setSource} onConfirm={()=>void submit().catch(cause=>setPreviewError(engineeringProblem(cause)))}/>
    </CommandFormItem>}
+   {!logical&&!!readouts.length&&<small>当前几何 · {readouts.map(r=>r.label+' '+Number(r.value.toPrecision(6))+' '+r.unit).join(' · ')}</small>}
+   {links&&!!(links.inputs.length+links.outputs.length)&&<div aria-label="尺寸依赖">
+    {!!links.inputs.length&&<div>取值自 {links.inputs.map(p=>p.qualifiedDisplayPath||p.key).join('、')}</div>}
+    {!!links.outputs.length&&<div>用于 {links.outputs.map(p=>p.qualifiedDisplayPath||p.key).join('、')}</div>}
+   </div>}
+   {suggestReference&&!reference&&<Typography.Text type="warning">草图已完全约束，建议使用参考尺寸。</Typography.Text>}
    <ContextInputSource view={view} binding={contextBinding}/>
    {kind==="ANGLE"&&angleSector&&<CommandFormItem label="弧线方向" layout="horizontal"><Select aria-label="弧线方向" value={angleSector.clockwise?"CW":"CCW"} options={[{value:"CCW",label:"逆时针"},{value:"CW",label:"顺时针"}]} onChange={v=>{const next={...angleSector,clockwise:v==="CW"};setAngleSector(next);if(!parameter?.source.expression){const measured=measureSketchDimension(kind,references,sketchReferenceEntities(feature),next);if(measured!==undefined)setSource(String(measured));}}}/></CommandFormItem>}
    {!logical&&<CommandFormItem className="sketch-dimension-name" label="名称" layout="horizontal">
@@ -201,7 +217,7 @@ export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectRef
     </div>)}
    </div>
    <div className="sketch-dimension-options">
-    {!logical&&<Checkbox disabled={pending||unknown||!!contextBinding} checked={reference} onChange={e=>setReference(e.target.checked)}>参考尺寸</Checkbox>}
+    {!logical&&<Checkbox disabled={pending||unknown||derived||!!contextBinding} checked={reference} onChange={e=>setReference(e.target.checked)}>参考尺寸</Checkbox>}
     {original&&<Checkbox disabled={pending||unknown} checked={suppressed} onChange={e=>setSuppressed(e.target.checked)}>停用</Checkbox>}
    </div>
    {!logical&&reference&&<Typography.Text type="secondary" aria-live="polite">草稿测量：{measurement===undefined?"不可测":`${formatDimensionValue(dimensionDisplayValue(measurement,inputUnit))} ${inputUnit}`} · 不驱动几何</Typography.Text>}

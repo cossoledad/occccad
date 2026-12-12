@@ -13,3 +13,7 @@
 .sk-review .sk-entry:hover, .sk-review .sk-link:hover { background:rgba(53,139,227,.1); }
 .sk-review [role=alert] { color:var(--ant-color-error-text,#d45836); }
 .sk-review svg { flex-shrink:0; }
+
+.sk-review .sk-proposals { display:flex; flex-direction:column; gap:10px; min-width:0; margin:0; padding:0; border:0; }
+.sk-review summary { cursor:pointer; margin-block:3px; opacity:.8; }
+.sk-review .sk-row:hover { background:color-mix(in srgb,currentColor 5%,transparent); }

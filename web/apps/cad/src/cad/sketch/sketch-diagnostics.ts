@@ -18,6 +18,7 @@ export type InspectionRegion=NonNullable<SketchProfileAnalysis['regionViews']>[n
 export type SketchInspection={
  points?:SketchPoint2[];
  region?:InspectionRegion;
+ regions?:InspectionRegion[];
  curves?:SketchEntity[];
 };
 

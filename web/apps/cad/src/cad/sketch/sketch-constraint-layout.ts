@@ -112,6 +112,9 @@ export function sketchDimensionText(constraint: SketchConstraint): string {
   const value = constraint.reference ? `(${measured})` : measured;
   if (constraint.kind === "HORIZONTAL_DISTANCE") return `ΔX ${value}`;
   if (constraint.kind === "VERTICAL_DISTANCE") return `ΔY ${value}`;
+  if(constraint.kind==="ARC_LENGTH")return `⌒ ${value}`;
+  if(constraint.kind==="MAX_SPAN")return `max ${value}`;
+  if(constraint.kind==="MIN_CLEARANCE")return `min ${value}`;
   if (constraint.kind === "RADIUS") return `R ${value}`;
   if (constraint.kind === "MAJOR_RADIUS") return `a ${value}`;
   if (constraint.kind === "MINOR_RADIUS") return `b ${value}`;
@@ -135,6 +138,18 @@ export function measureSketchDimension(kind: SketchConstraint["kind"], reference
     const a = references[0] ? sketchReferencePoint(references[0], entities) : undefined;
     const b = references[1] ? sketchReferencePoint(references[1], entities) : undefined;
     if (a && b) return kind === "HORIZONTAL_DISTANCE" ? b[0] - a[0] : b[1] - a[1];
+  }
+  if(kind==="ARC_LENGTH"){
+    const e=entities.get(references[0]?.entityId??'');
+    if(e?.kind==="ARC"&&e.radius&&e.endAngle!==undefined&&e.startAngle!==undefined)return e.radius*Math.abs(e.endAngle-e.startAngle);
+  }
+  if(kind==="MIN_CLEARANCE"||kind==="MAX_SPAN"){
+    const d=measureSketchDimension("DISTANCE",references,sketchEntities);
+    if(d===undefined)return;
+    const radii=references.map(r=>{const e=entities.get(r.entityId??"");return r.subElement==="CENTER"&&e?.kind==="CIRCLE"?e.radius??0:0});
+    const sum=radii[0]+radii[1];
+    if(!sum)return;
+    return kind==="MAX_SPAN"?d+sum:Math.max(0,d-sum,references.some(r=>linePoints(r,entities))?0:Math.abs(radii[0]-radii[1])-d);
   }
   if (kind === "DISTANCE") {
     const lines=references.map((reference)=>linePoints(reference,entities));
@@ -187,7 +202,7 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
       segments.push(...dimension.segments); segments[1] = [b, segments[1][1]]; label = dimension.label;
     }
   }
-  if (constraint.kind === "DISTANCE") {
+  if (constraint.kind === "DISTANCE"||constraint.kind==="MIN_CLEARANCE"||constraint.kind==="MAX_SPAN") {
     const placement = constraint.labelPosition ? [constraint.labelPosition.x, constraint.labelPosition.y] as Vec2 : undefined;
     const lines=constraint.references.map((reference)=>linePoints(reference,entities));
     const pointReferences=constraint.references.map((reference,index)=>lines[index]?undefined:sketchReferencePoint(reference,entities));
@@ -202,6 +217,15 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
         const t=((p[0]-line[0][0])*direction[0]+(p[1]-line[0][1])*direction[1])/length2;
         endpoints=[p,add(line[0],scale(direction,t))];}
     }
+    if(endpoints&&constraint.kind!=="DISTANCE"){
+      const a=endpoints[0],b=endpoints[1],d=Math.hypot(...sub(b,a)),axis:Vec2=d?scale(sub(b,a),1/d):[1,0];
+      const radii=constraint.references.map(r=>{const e=entities.get(r.entityId??"");return r.subElement==="CENTER"&&e?.kind==="CIRCLE"?e.radius??0:0});
+      if(lines[0])radii.reverse();
+      const far=constraint.kind==="MAX_SPAN";
+      const left=add(a,scale(axis,radii[0]*(far||radii[1]>d+radii[0]?-1:1)));
+      const right=add(b,scale(axis,radii[1]*(far||!lines.some(Boolean)&&radii[0]>d+radii[1]?1:-1)));
+      endpoints=!far&&constraint.value===0?[left,left]:[left,right];
+    }
     if(endpoints){const dimension = linearDimension(endpoints[0], endpoints[1], sketchDimensionText(constraint), placement);
       segments.push(...dimension.segments); label = dimension.label;}
   }
@@ -210,7 +234,7 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
     if (line) { const placement = constraint.labelPosition ? [constraint.labelPosition.x, constraint.labelPosition.y] as Vec2 : undefined;
       const dimension = linearDimension(line[0], line[1], sketchDimensionText(constraint), placement); segments.push(...dimension.segments); label = dimension.label; }
   }
-  if (constraint.kind === "RADIUS" || constraint.kind === "DIAMETER") {
+  if (constraint.kind === "RADIUS" || constraint.kind === "DIAMETER"||constraint.kind==="ARC_LENGTH") {
     const circular = circularData(constraint.references[0], entities);
     if (circular) {
       const placement = constraint.labelPosition ? [constraint.labelPosition.x, constraint.labelPosition.y] as Vec2 : undefined;

@@ -950,7 +950,7 @@
     {
       "id": "sketch.project",
       "name": "投影",
-      "helpText": "将已有实体的边或顶点关联投影为外部几何。",
+      "helpText": "投影实体边、顶点或基准。选中面后按 Enter 投影全部边界。",
       "iconKey": "project",
       "repeatable": true,
       "visibleWhen": {
@@ -3609,7 +3609,7 @@
     },
     {
       "id": "sketch.dimension.linear",
-      "name": "线性尺寸",
+      "name": "智能尺寸",
       "helpText": "按所选对象与放置位置推断距离、夹角、半径等尺寸，Tab 切换候选。",
       "iconKey": "distance",
       "repeatable": true,
@@ -8017,7 +8017,7 @@
         }
       ],
       "variants": {
-        "variants:linear": "线性尺寸",
+        "variants:linear": "智能尺寸",
         "variants:axis": "轴尺寸",
         "variants:angle": "角度"
       }

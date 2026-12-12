@@ -11,7 +11,7 @@ export function isExternalProjectionSource(selection:SelectionItem | null | unde
   if(!selection || !scope || !selection.versionId || selection.versionId!==scope.versionId ||
     (selection.ownerDocumentId??selection.documentId)!==scope.documentId ||
     (selection.occurrencePath??"")!==(scope.occurrencePath??""))return false;
-  if(selection.kind==="edge" || selection.kind==="vertex")return !!selection.geometryKey && !!selection.topologyId && (!scope.geometryKeys||scope.geometryKeys.includes(selection.geometryKey));
+  if(selection.kind==="edge" || selection.kind==="vertex" || selection.kind==="face")return !!selection.geometryKey && !!selection.topologyId && (!scope.geometryKeys||scope.geometryKeys.includes(selection.geometryKey));
   if(!selection.entityId)return false;
   return (selection.kind==="axis" || selection.kind==="axis-system" || selection.kind==="datum-point") && (!scope.datumIds||scope.datumIds.includes(selection.entityId));
 }

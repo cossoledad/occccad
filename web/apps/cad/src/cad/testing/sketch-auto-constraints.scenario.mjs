@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 const server=await createServer({server:{middlewareMode:true},appType:'custom',logLevel:'silent'});
 try {
- const {inferSketchRelations,checkRelationSolve}=await server.ssrLoadModule('/src/cad/sketch/sketch-auto-constraints.ts');
+ const {inferSketchRelations,checkRelationSolve,locationDimensions,optimizeRelations}=await server.ssrLoadModule('/src/cad/sketch/sketch-auto-constraints.ts');
  const line=(id,x,y,u,v)=>({id,kind:'LINE',role:'PROFILE',start:{x,y},end:{x:u,y:v}});
  const a=line('a',0,0,10,.01),b=line('b',10,.02,10,10),c=line('c',40,40,41,41);
  const sketch={entities:[b,a,c,{...a,id:'hidden',visible:false},{...a,id:'off',suppressed:true}],constraints:[]};
@@ -25,4 +25,22 @@ try {
  assert(checkRelationSolve({status:'CONFLICTING',degreesOfFreedom:0},[]).blocked);
  assert(checkRelationSolve({status:'REDUNDANT',redundantConstraintIds:['r']},[]).blocked);
  assert(!checkRelationSolve({status:'UNDER_CONSTRAINED',degreesOfFreedom:2},[]).blocked);
+ const disk=(id,x,y,radius)=>({id,kind:'CIRCLE',center:{x,y},radius});
+ const pair=[disk('left',-3,1,3),disk('right',3,1,3)];
+ const extended=entities=>inferSketchRelations({entities,constraints:[]},[],.01,1,true).items.map(c=>c.kind);
+ assert.deepEqual(extended(pair).sort(),['EQUAL','TANGENT']);
+ assert(extended([pair[0],line('l',-5,4,5,4)]).includes('TANGENT'));
+ assert(!extended([pair[0],line('l',1,4,5,4)]).includes('TANGENT'));
+ assert(extended([-1,1].map(x=>({id:String(x),kind:'POINT',point:{x,y:2}}))).includes('SYMMETRY'));
+ const locations=locationDimensions({entities:pair,constraints:[]},[],'left');
+ assert.deepEqual(locations.filter(c=>c.kind==='HORIZONTAL_DISTANCE').map(c=>c.value),[-3,6]);
+ assert(!locations.some(c=>c.kind.startsWith('FIXED')));
+ const controller=new AbortController();
+ const subset=await optimizeRelations(['a','x','c'],2,async rows=>rows.includes('x')?undefined:2-rows.length,controller.signal);
+ assert.deepEqual(subset.kept,['a','c']);
+ assert.equal(subset.dof,0);
+ const budget=await optimizeRelations(Array.from({length:100}),5,async()=>undefined,controller.signal);
+ assert.equal(budget.attempts,32);
+ const stopped=await optimizeRelations(['a'],1,async()=>{controller.abort();return 0},controller.signal);
+ assert.equal(stopped.kept.length,0);
 } finally {await server.close()}

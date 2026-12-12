@@ -237,7 +237,7 @@ export type Feature = {
 export type SketchPoint2 = { x: number; y: number };
 export type SketchGeometryRef = { target: "ENTITY" | "EXTERNAL" | "SKETCH_ORIGIN" | "SKETCH_X_AXIS" | "SKETCH_Y_AXIS"; entityId?: string; subElement: "WHOLE" | "POINT" | "START" | "END" | "CENTER" | "DIRECTION" | "CONTROL"; controlPointIndex?: number; controlPointId?: string; pointId?: string };
 export type SketchEntity = {name?:string; infinite?:boolean; id: string; createdByOperationId?: string; sourceEntityId?: string; startPointId?:string; endPointId?:string; kind: "POINT" | "LINE" | "CIRCLE" | "ARC" | "ELLIPSE" | "ELLIPTICAL_ARC" | "SPLINE"; role: "PROFILE" | "CONSTRUCTION"; visible?: boolean; suppressed?: boolean; point?: SketchPoint2; start?: SketchPoint2; end?: SketchPoint2; center?: SketchPoint2; radius?: number; majorRadius?: number; minorRadius?: number; rotation?: number; startAngle?: number; endAngle?: number; controlPoints?: SketchPoint2[]; controlPointIds?: string[]; degree?: number; closed?: boolean; mode?: "FIT" | "CONTROL"; poles?: SketchPoint2[]; poleIds?: string[]; knots?: number[]; multiplicities?: number[]; weights?: number[]; periodic?: boolean; parameterStart?: number; parameterEnd?: number };
-export type SketchExternalGeometry = { sourceFeatureId?:string; localInput?:ContextInputLocalValue; contextInputId?:string; name?:string;datumReference?:DatumReference;id:string;projectionKind:"ORTHOGONAL";geometryKind?:"POINT"|"LINE"|"CIRCLE"|"ARC"|"ELLIPSE"|"ELLIPTICAL_ARC";persistentSelection:PersistentSelection;sourceVersionId:string;
+export type SketchExternalGeometry = { sourceFeatureId?:string; localInput?:ContextInputLocalValue; contextInputId?:string; name?:string;datumReference?:DatumReference;id:string;projectionKind:"ORTHOGONAL"|"SECTION";geometryKind?:"POINT"|"LINE"|"CIRCLE"|"ARC"|"ELLIPSE"|"ELLIPTICAL_ARC";persistentSelection:PersistentSelection;sourceVersionId:string;
   sourceDocumentId?:string;contextReferenceId?:string;
   status:"PENDING"|"CONNECTED"|"UNRESOLVED_EXTERNAL";diagnosticCode?:string;diagnostic?:string;resolvedSourceDigest?:string;
   snapshot?:{kind:"POINT"|"LINE"|"CIRCLE"|"ARC"|"ELLIPSE"|"ELLIPTICAL_ARC";point?:SketchPoint2;start?:SketchPoint2;end?:SketchPoint2;center?:SketchPoint2;radius?:number;majorRadius?:number;minorRadius?:number;rotation?:number;startAngle?:number;endAngle?:number};
@@ -245,8 +245,9 @@ export type SketchExternalGeometry = { sourceFeatureId?:string; localInput?:Cont
   affectedConstraintIds?:string[];affectedProfileRegionIds?:string[];downstreamFeatureIds?:string[] };
 export type SketchPointCapture={kind:"COINCIDENT"|"POINT_ON_OBJECT"|"MIDPOINT";references:SketchGeometryRef[]};
 export type SketchAngleSector={firstReversed:boolean;secondReversed:boolean;clockwise:boolean};
-export type SketchConstraint = {angleSector?:SketchAngleSector;name?:string; id: string; kind: "COINCIDENT" | "PARALLEL" | "COLLINEAR" | "FIXED" | "FIXED_POINT" | "HORIZONTAL" | "VERTICAL" | "PERPENDICULAR" | "TANGENT" | "EQUAL" | "DISTANCE" | "HORIZONTAL_DISTANCE" | "VERTICAL_DISTANCE" | "LENGTH" | "RADIUS" | "DIAMETER" | "MAJOR_RADIUS" | "MINOR_RADIUS" | "ANGLE" | "CONCENTRIC" | "POINT_ON_OBJECT" | "MIDPOINT" | "SYMMETRY" | "MIRROR" | "SAME_SUPPORT"; references: SketchGeometryRef[]; reference?: boolean; suppressed?: boolean; fixedPoint?: SketchPoint2; value?: number; unit?: "mm" | "deg"; parameterId?: string; labelPosition?: SketchPoint2; internal?: boolean; selfMirrorMode?: "ON_AXIS" | "PAIRED" | "MAJOR_PARALLEL" | "MAJOR_PERPENDICULAR" };
+export type SketchConstraint = {angleSector?:SketchAngleSector;name?:string; id: string; kind: "COINCIDENT" | "PARALLEL" | "COLLINEAR" | "FIXED" | "FIXED_POINT" | "HORIZONTAL" | "VERTICAL" | "PERPENDICULAR" | "TANGENT" | "EQUAL" | "DISTANCE" | "HORIZONTAL_DISTANCE" | "VERTICAL_DISTANCE" | "LENGTH" | "RADIUS" | "DIAMETER" | "ARC_LENGTH" | "MIN_CLEARANCE" | "MAX_SPAN" | "MAJOR_RADIUS" | "MINOR_RADIUS" | "ANGLE" | "CONCENTRIC" | "POINT_ON_OBJECT" | "MIDPOINT" | "SYMMETRY" | "MIRROR" | "SAME_SUPPORT"; references: SketchGeometryRef[]; reference?: boolean; suppressed?: boolean; fixedPoint?: SketchPoint2; value?: number; unit?: "mm" | "deg"; parameterId?: string; labelPosition?: SketchPoint2; internal?: boolean; selfMirrorMode?: "ON_AXIS" | "PAIRED" | "MAJOR_PARALLEL" | "MAJOR_PERPENDICULAR" };
 export type SketchSupport = {
+ placement?:{mode:"LOCAL";x:number;y:number;rotation:number};
  sourceFeatureId?:string; type: "DATUM_PLANE" | "PLANAR_FACE"; datumPlaneId?: string; plane: PlaneName | "CUSTOM";
   persistentSelection?: PersistentSelection; sourceVersionId?: string; origin?: Vec3; xDirection?: Vec3; normal?: Vec3;
   orientationRule?: string; status?: "CONNECTED" | "FAILED_SUPPORT" | "BLOCKED"; diagnosticCode?: string; diagnostic?: string;
@@ -255,8 +256,8 @@ export type SketchOffset={id:string;name?:string;entityIds:string[];distance:num
 export type SketchFeature = { offsets?:SketchOffset[]; patterns?:SketchPattern[]; schemaVersion: 2; support: SketchSupport; entities: SketchEntity[]; externalGeometry?:SketchExternalGeometry[]; constraints: SketchConstraint[]; solve: { status: string; definitionStatus?: "FULLY_CONSTRAINED"|"UNDER_CONSTRAINED"|"UNRESOLVED"; degreesOfFreedom: number; diagnostic?: string; conflictingConstraintIds?: string[]; redundantConstraintIds?: string[]; components?: Array<{entityIds:string[];constraintIds:string[];status:string;definitionStatus?:"FULLY_CONSTRAINED"|"UNDER_CONSTRAINED"|"UNRESOLVED";degreesOfFreedom:number}> } };
 export type SketchOperation = {type:"CREATE_OFFSET"|"EDIT_OFFSET";offset:SketchOffset;offsetId?:string;parameterSource?:string}|{type:"DELETE_OFFSET"|"DETACH_OFFSET";offsetId:string}|{type:"CREATE_INTERSECTION"|"SPLIT_INTERSECTION";operationId:string;entityIds:string[];parameters:number[];mode?:string}| {type:"CREATE_PATTERN"|"EDIT_PATTERN";pattern:SketchPattern;patternId?:string;patternParameterExpressions?:Record<string,string>} | {type:"DELETE_PATTERN"|"DETACH_PATTERN";patternId:string} | { type: "ADD_ENTITY"; entity: SketchEntity } | { type: "ADD_CONSTRAINT"; constraint: SketchConstraint; parameterSource?: string; parameterKey?: string }
   | { type: "UPDATE_CONSTRAINT"; constraintId: string; constraint: SketchConstraint; parameterSource?: string; parameterKey?: string; restoreMode?: "ORIGINAL" | "MEASUREMENT" }
-  | {type:"ADD_EXTERNAL_GEOMETRY";externalId:string;geometryKey?:string;topologyId?:number;topologyKind?:"EDGE"|"VERTEX";datumReference?:DatumReference;sourceVersionId:string}
-  | {type:"RECONNECT_EXTERNAL_GEOMETRY";externalId:string;geometryKey?:string;topologyId?:number;topologyKind?:"EDGE"|"VERTEX";datumReference?:DatumReference;sourceVersionId:string}
+  | {type:"ADD_EXTERNAL_GEOMETRY";mode?:"BOUNDARY"|"SECTION"|"OUTLINE";externalId:string;geometryKey?:string;topologyId?:number;topologyKind?:"EDGE"|"VERTEX"|"FACE";datumReference?:DatumReference;sourceVersionId:string}
+  | {type:"RECONNECT_EXTERNAL_GEOMETRY";externalId:string;geometryKey?:string;topologyId?:number;topologyKind?:"EDGE"|"VERTEX"|"FACE";datumReference?:DatumReference;sourceVersionId:string}
   | {type:"DETACH_EXTERNAL_GEOMETRY";externalId:string}
   | { type: "UPDATE_CONSTRAINT_VALUE"; constraintId: string; value: number }
   | {type:"CREATE_POLYGON";operationId:string;point:SketchPoint2;value:number;angle:number;sides:number;mode:"INSCRIBED"|"CIRCUMSCRIBED";role:"PROFILE"|"CONSTRUCTION";firstReference?:SketchGeometryRef;firstCapture?:SketchPointCapture}
@@ -494,7 +495,7 @@ export type SketchProfileAnalysis = {
   regionCount: number;
   loopCount: number;
   regionIds?: string[];
-  regionViews?: {id:string;entityIds?:string[];outer:SketchPoint2[];holes?:SketchPoint2[][]}[];
+  regionViews?: {id:string;interior?:boolean;entityIds?:string[];outer:SketchPoint2[];holes?:SketchPoint2[][]}[];
   issues: Array<{ code: string; regionId?:string; message: string; entityIds: string[]; references?: SketchGeometryRef[]; position?: SketchPoint2 }>;
 };
 

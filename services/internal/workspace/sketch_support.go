@@ -181,7 +181,11 @@ func validatedSupportFrame(origin, xDirection, normal [3]float64) ([3]float64, [
 func datumSupportFrame(model PartModel, support SketchSupport) ([3]float64, [3]float64, [3]float64, bool) {
 	for _, datum := range model.DatumPlanes {
 		if datum.ID == support.DatumPlaneID {
-			return datum.Origin, datum.UDirection, datum.Normal, true
+			origin, x := datum.Origin, datum.UDirection
+			if support.Placement != nil {
+				origin, x = localSketchFrame(origin, x, datum.Normal, *support.Placement)
+			}
+			return origin, x, datum.Normal, true
 		}
 	}
 	return [3]float64{}, [3]float64{}, [3]float64{}, false
@@ -654,13 +658,32 @@ func (service *Service) resolveExternalGeometry(ctx context.Context, documentID,
 		}
 		candidate := resolution.Candidates[0]
 		origin, direction := pointByPose(sourcePose, candidate.Evidence.Origin), rotateByPose(sourcePose, candidate.Evidence.Direction)
-		projected, err := service.projectExternalGeometry(ctx, requestID, model.Features[featureIndex].ID, external.ID,
-			geometry.ExternalProjectionSource{GeometryID: candidate.GeometryID, GeometryKey: candidate.GeometryKey,
-				TopologyType: string(candidate.Type), LocalID: candidate.LocalID, GeometryType: candidate.Evidence.GeometryType,
-				EvidenceDigest: candidate.Evidence.EvidenceDigest, MeasureSI: candidate.Evidence.MeasureSI,
-				ParameterStart: candidate.Evidence.ParameterStart, ParameterEnd: candidate.Evidence.ParameterEnd,
-				Origin: origin, Direction: direction, XDirection: rotateByPose(sourcePose, candidate.Evidence.XDirection), RadiusMM: candidate.Evidence.RadiusMM, MinorRadiusMM: candidate.Evidence.MinorRadiusMM},
-			geometry.ExternalProjectionFrame{Origin: sketch.Support.Origin, XDirection: sketch.Support.XDirection, Normal: sketch.Support.Normal})
+		var projected geometry.ProjectedExternalGeometry
+		if external.ProjectionKind == "SECTION" {
+			manifest, _, e := service.topologyManifestForGeometryKey(ctx, sourceGeometryKey)
+			if e != nil {
+				return e
+			}
+			edges := sectionEdges(manifest, external.PersistentSelection.SourceBodyID, candidate.SemanticRef)
+			line, found, e := planarSection(edges, direction, sketch.Support)
+			if e != nil || !found || candidate.Evidence.GeometryType != "PLANE" {
+				message := "来源面与当前支撑不再相交"
+				if e != nil {
+					message = e.Error()
+				}
+				markBroken(external, "EXTERNAL_SECTION_UNRESOLVED", message)
+				continue
+			}
+			projected = line
+		} else {
+			projected, err = service.projectExternalGeometry(ctx, requestID, model.Features[featureIndex].ID, external.ID,
+				geometry.ExternalProjectionSource{GeometryID: candidate.GeometryID, GeometryKey: candidate.GeometryKey,
+					TopologyType: string(candidate.Type), LocalID: candidate.LocalID, GeometryType: candidate.Evidence.GeometryType,
+					EvidenceDigest: candidate.Evidence.EvidenceDigest, MeasureSI: candidate.Evidence.MeasureSI,
+					ParameterStart: candidate.Evidence.ParameterStart, ParameterEnd: candidate.Evidence.ParameterEnd,
+					Origin: origin, Direction: direction, XDirection: rotateByPose(sourcePose, candidate.Evidence.XDirection), RadiusMM: candidate.Evidence.RadiusMM, MinorRadiusMM: candidate.Evidence.MinorRadiusMM},
+				geometry.ExternalProjectionFrame{Origin: sketch.Support.Origin, XDirection: sketch.Support.XDirection, Normal: sketch.Support.Normal})
+		}
 		if err != nil {
 			return err
 		}

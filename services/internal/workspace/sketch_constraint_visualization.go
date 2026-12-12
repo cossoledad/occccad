@@ -120,6 +120,12 @@ func constraintValueLabel(constraint SketchConstraint) string {
 		return "ΔY " + value
 	case "RADIUS":
 		return "R " + value
+	case "ARC_LENGTH":
+		return "⌒ " + value
+	case "MIN_CLEARANCE":
+		return "min " + value
+	case "MAX_SPAN":
+		return "max " + value
 	case "DIAMETER":
 		return "Ø " + value
 	case "ANGLE":
@@ -186,7 +192,7 @@ func constraintVisual(constraint SketchConstraint, entities map[string]SketchEnt
 			visual.Positions[2] = points[1]
 			return visual, true
 		}
-	case "DISTANCE":
+	case "DISTANCE", "MIN_CLEARANCE", "MAX_SPAN":
 		if len(constraint.References) == 2 {
 			firstLineA, firstLineB, firstIsLine := constraintLine(constraint.References[0], entities)
 			secondLineA, secondLineB, secondIsLine := constraintLine(constraint.References[1], entities)
@@ -224,7 +230,7 @@ func constraintVisual(constraint SketchConstraint, entities map[string]SketchEnt
 				return linearConstraintVisual(first, second, constraintValueLabel(constraint), constraint.LabelPosition), true
 			}
 		}
-	case "RADIUS", "DIAMETER":
+	case "RADIUS", "DIAMETER", "ARC_LENGTH":
 		if len(constraint.References) == 0 {
 			break
 		}

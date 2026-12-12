@@ -369,7 +369,17 @@ func TestSketchWorkflowHolesIslandsDisconnectedSolidsOneBody(t *testing.T) {
 		t.Fatalf("disconnected solids split Body: bodies=%d artifacts=%d", len(view.Part.Bodies), len(view.Artifacts))
 	}
 	analysis := view.SketchAnalyses[f.sketchID]
-	if !analysis.GeometryVerified || analysis.RegionCount != 3 || analysis.LoopCount != 4 {
+	// The void between the hole and its island is explicitly pickable.
+	interior := 0
+	for _, cell := range analysis.RegionViews {
+		if cell.Interior {
+			interior++
+			if len(cell.Holes) != 1 {
+				t.Fatal("void lost its island")
+			}
+		}
+	}
+	if !analysis.GeometryVerified || analysis.RegionCount != 4 || interior != 1 || analysis.LoopCount != 4 {
 		t.Fatalf("exact region analysis %+v", analysis)
 	}
 }
@@ -880,7 +890,13 @@ func TestSketchWorkflowMixedPartitionWithHole(t *testing.T) {
 		workflowEntity(SketchEntity{ID: "oval", Kind: "ELLIPSE", Center: &SketchPoint2{}, MajorRadius: 6, MinorRadius: 3, Role: "PROFILE"}),
 		workflowEntity(SketchEntity{ID: "hole", Kind: "CIRCLE", Center: &SketchPoint2{X: -3}, Radius: 1, Role: "PROFILE"}))
 	profile := v.SketchAnalyses[f.sketchID]
-	if profile.RegionCount != 3 || !profile.GeometryVerified {
+	interior := 0
+	for _, cell := range profile.RegionViews {
+		if cell.Interior {
+			interior++
+		}
+	}
+	if profile.RegionCount != 4 || interior != 1 || !profile.GeometryVerified {
 		t.Fatalf("mixed partition: %v", profile.Issues)
 	}
 	for _, region := range profile.RegionViews {

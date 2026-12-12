@@ -36,7 +36,7 @@ try {
  const click=(x,y)=>{pointer('pointerdown',x,y,1);pointer('pointerup',x,y,0);};
  const key=(value,target=surface,composing=false)=>{const event=new Event('keydown',{cancelable:true});Object.assign(event,{key:value,code:value,repeat:false,isComposing:composing,keyCode:composing?229:0,ctrlKey:false,metaKey:false,shiftKey:false,altKey:false});Object.defineProperty(event,'target',{value:target});window.dispatchEvent(event);return event;};
  manager.activate('sketch.dimension.linear');click(5,0);hit={target:'ENTITY',entityId:'other',subElement:'WHOLE'};
- pointer('pointermove',5,10);assert.equal(previews.at(-1).kind,'LENGTH');assert.deepEqual(previews.at(-1).refs.map(ref=>ref.entityId),['line']);assert.equal(surface.captures.size,0,'hover never gains physical capture');
+ pointer('pointermove',5,10);assert.equal(previews.at(-1).kind,'DISTANCE');assert.deepEqual(previews.at(-1).refs.map(ref=>ref.entityId),['line','other']);assert.equal(surface.captures.size,0,'hover never gains physical capture');
  key('Enter');click(5,10);assert.equal(requests.length,1,'placing opens the shared dimension editor without submitting');await settle();assert.equal(requests.at(-1).rest[0],10,'editor receives exact measured value');assert.equal(requests.at(-1).kind,'LENGTH');assert.deepEqual(requests.at(-1).refs.map(ref=>ref.entityId),['line']);assert.equal(finishes,1);assert.equal(manager.activeToolID,'select');assert.equal(picks,0,'completing tool consumes its pointerup even after synchronous Select activation');assert.equal(surface.captures.size,0);
  selected=[selection('line'),selection('other')];manager.activate('sketch.dimension.linear');pointer('pointermove',9,7);click(9,7);key('Enter');await settle();assert.equal(requests.at(-1).kind,'DISTANCE');assert.equal(requests.at(-1).refs.length,2);assert.equal(finishes,2);
  selected=[];manager.activate('sketch.constraint.distance');hit={target:'ENTITY',entityId:'line',subElement:'WHOLE'};click(1,0);hit={target:'ENTITY',entityId:'other',subElement:'WHOLE'};click(1,10);click(5,5);assert.equal(requests.at(-1).kind,'DISTANCE');assert.equal(finishes,3);
@@ -113,6 +113,18 @@ try {
  port.selectionAt=()=>external;port.commitExternalProjection=source=>{projections.push(structuredClone(source));return new Promise((resolve,reject)=>{resolveCommit=resolve;rejectCommit=reject;});};
  selected=[];manager.activate('sketch.project');const projectionFinish=finishes;click(5,5);assert.equal(finishes,projectionFinish);key('Enter');assert.equal(projections.length,1,'pending projection cannot duplicate a submission');rejectCommit(Object.assign(new Error('projection rejected'),{code:'VALIDATION_ERROR'}));await settle();key('Enter');assert.deepEqual(projections.at(-1),external,'failed projection retains original stable topology reference');scope.versionId='projection-authority';resolveCommit({document:{id:'part',versionId:scope.versionId}});await settle();assert.equal(finishes,projectionFinish+1);assert.equal(manager.activeToolID,'select');
  external.versionId=scope.versionId;manager.activate('sketch.project');click(5,5);const cancelledProjectionFinish=finishes;key('Escape');resolveCommit({document:{id:'part',versionId:'late-projection'}});await settle();assert.equal(manager.activeToolID,'select');assert.equal(finishes,cancelledProjectionFinish,'cancelled projection has no late finish callback');
+
+ const faceModes=[];
+ port.selectionAt=()=>({...external,kind:'face',id:'face:1'});
+ port.commitExternalProjection=(_,mode)=>{faceModes.push(mode)};
+ for(const tabs of [0,1,2]){
+  manager.activate('sketch.project');click(5,5);
+  assert.equal(faceModes.length,tabs,'face pick waits for explicit confirmation');
+  for(let i=0;i<tabs;i++)key('Tab');
+  key('Enter');manager.activate('select');
+ }
+ assert.deepEqual(faceModes,['BOUNDARY','SECTION','OUTLINE']);
+ port.selectionAt=()=>external;
 
  const spline={id:'quick-spline',kind:'SPLINE',role:'PROFILE',mode:'CONTROL',poles:[{x:0,y:0},{x:5,y:5},{x:10,y:0}],degree:2,knots:[0,1],multiplicities:[3,3],weights:[1,1,1],parameterStart:0,parameterEnd:1};
  let currentCurves=[spline,other],resolvePreview;const previewCalls=[];

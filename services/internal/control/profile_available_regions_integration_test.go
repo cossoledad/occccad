@@ -37,7 +37,7 @@ func TestExplicitProfileWithUnfinishedSketchThroughRouter(t *testing.T) {
 		workspace.SketchOperation{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "hole", Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{}, Radius: 3}},
 		workspace.SketchOperation{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "unfinished", Kind: "LINE", Role: "PROFILE", Start: &workspace.SketchPoint2{X: 30}, End: &workspace.SketchPoint2{X: 40}}})
 	analysis := view.SketchAnalyses[sketchID]
-	if analysis.Status != "OPEN" || !analysis.GeometryVerified || analysis.RegionCount != 1 || analysis.LoopCount != 2 || len(analysis.Issues) == 0 {
+	if analysis.Status != "OPEN" || !analysis.GeometryVerified || analysis.RegionCount != 2 || analysis.LoopCount != 2 || len(analysis.Issues) == 0 {
 		t.Fatalf("partial analysis lost exact regions or diagnostics: %+v", analysis)
 	}
 	regionID := analysis.RegionIDs[0]
@@ -106,7 +106,7 @@ func TestExplicitProfileWithUnfinishedSketchThroughRouter(t *testing.T) {
 		t.Fatal("missing pad")
 		return workspace.Feature{}
 	}
-	if saved().ProfileSelection.RegionIDs[0] != regionID || len(view.SketchAnalyses[sketchID].RegionIDs) != 2 {
+	if saved().ProfileSelection.RegionIDs[0] != regionID || len(view.SketchAnalyses[sketchID].RegionIDs) != 3 {
 		t.Fatal("explicit region set changed")
 	}
 	edit(workspace.SketchOperation{Type: "DELETE_ENTITIES", EntityIDs: []string{"outer"}})

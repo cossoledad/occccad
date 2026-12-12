@@ -2,7 +2,7 @@ package workspace
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
 	"sort"
 
 	"github.com/occccad/occccad/internal/modelcore"
@@ -13,29 +13,8 @@ import (
 // The guard travels with sketch.model, so replay needs no mutable history lookup.
 func (s *Service) protectInterruptedHoles(ctx context.Context, command modelcore.DomainCommand, before, after PartModel, request string) error {
 	switch command.TypeURI {
-	case typeEditSketch:
-		// Pointer drags and dimension edits preserve the formal incidence graph.
-		// Decode only operation names, not the full candidate geometry again.
-		var edit struct {
-			Operations []struct {
-				Type string `json:"type"`
-			} `json:"operations"`
-		}
-		if err := json.Unmarshal(command.Payload, &edit); err != nil {
-			return err
-		}
-		inspect := false
-		for _, op := range edit.Operations {
-			switch op.Type {
-			case "APPLY_DRAG_RESULT", "UPDATE_ENTITY_POINT", "EDIT_SPLINE_POINT", "UPDATE_CONSTRAINT_VALUE":
-			default:
-				inspect = true
-			}
-		}
-		if !inspect {
-			return nil
-		}
-	case typeDeletePartNode, typeDeletePartNodes:
+	case typeEditSketch, typeDeletePartNode, typeDeletePartNodes:
+	// Geometry edits can open a virtual hole even if incidence is unchanged.
 	default:
 		return nil // compensation already restores the recorded sketch.model
 	}
@@ -91,8 +70,29 @@ func (s *Service) protectInterruptedHoles(ctx context.Context, command modelcore
 		if len(remaining) == 0 {
 			continue
 		}
+		// A virtual hole needs source-edge evidence too. Remove the sources
+		// still forming a hole on this same region from the interrupted set.
+		intact := map[string]map[string]bool{}
+		sourceID := func(m map[string]string, id string) string {
+			if source := m[id]; source != "" {
+				return source
+			}
+			return id
+		}
+		parents := map[string]string{}
+		current, e := s.availableProfileRegions(ctx, f, request+"/current-holes/"+f.ID, parents)
+		if e == nil {
+			for _, r := range current {
+				intact[r.ID] = map[string]bool{}
+				for _, h := range r.Holes {
+					for _, c := range h.Curves {
+						intact[r.ID][sourceID(parents, c.EntityID)] = true
+					}
+				}
+			}
+		}
 		add := func(region, id string) {
-			if !remaining[id] || !selected[region] {
+			if !remaining[id] || !selected[region] || intact[region][id] || slices.Contains(f.Sketch.InterruptedHoles[region], id) {
 				return
 			}
 			if f.Sketch.InterruptedHoles == nil {
@@ -105,24 +105,8 @@ func (s *Service) protectInterruptedHoles(ctx context.Context, command modelcore
 				add(region, id)
 			}
 		}
-		// Avoid an exact classification for unrelated edits and for free sketches.
-		prior, err := buildAvailableProfileLoops(old, true)
-		if err != nil {
-			continue
-		}
-		opened := false
-		for _, loop := range prior {
-			for _, c := range loop.value.Curves {
-				if remaining[c.EntityID] {
-					opened = true
-					break
-				}
-			}
-		}
-		if !opened {
-			continue
-		}
-		regions, err := s.buildAvailableProfileRegions(ctx, old, request+"/previous-holes/"+f.ID)
+		priorSources := map[string]string{}
+		regions, err := s.availableProfileRegions(ctx, old, request+"/previous-holes/"+f.ID, priorSources)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -143,7 +127,7 @@ func (s *Service) protectInterruptedHoles(ctx context.Context, command modelcore
 		for _, r := range regions {
 			for _, h := range r.Holes {
 				for _, c := range h.Curves {
-					add(r.ID, c.EntityID)
+					add(r.ID, sourceID(priorSources, c.EntityID))
 				}
 			}
 		}

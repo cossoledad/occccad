@@ -1,3 +1,5 @@
+import {defaultRegionIDs} from './profile-region-selection';
+import {sketchRoles} from '../../cad/sketch/sketch-links';
 import {featureSuppressionCommand} from "./feature-suppression";
 import {useAppNavigation, useReplaceRouteQuery} from "../../app/navigation";
 import {deferredPanel} from "../../components/deferred-panel";
@@ -548,7 +550,14 @@ export function Workbench() {
   const activeVariant=view?.contextVariants?.find(v=>v.owningInstancePath.canonical===activeInstancePath);
   const editingView=baseEditingView&&view&&activeInstancePath&&activeVariant?acceptedContextView(baseEditingView,view,activeInstancePath):baseEditingView;
   sketchCreationScope.current.activate("create-sketch",JSON.stringify([documentID,activeID,activeInstancePath]));
-  const historicalSketchId=editingView?.part&&editingView.part.features.some(f=>f.id===store.activeSketchID)&&(!activeInstancePath||editSession?.editTarget.instancePath?.segments.length===1)&&store.activeSketchID&&editingView.part.features.findIndex(f=>f.id===store.activeSketchID)<editingView.part.features.length-1?store.activeSketchID:undefined;
+  // Even the last sketch can have a different input artifact from the
+  // displayed Body (for example after adding its datum). Bind a pick only
+  // against the same upstream stage that validates external geometry.
+  const sketchIndex=editingView?.part?.features.findIndex(f=>f.id===store.activeSketchID)??-1;
+  const historicalSketchId=editingView?.part&&sketchIndex>=0&&
+    (!activeInstancePath||editSession?.editTarget.instancePath?.segments.length===1)&&
+    (sketchIndex<editingView.part.features.length-1||store.activeToolID==="sketch.project")
+    ?store.activeSketchID:undefined;
   const historicalScopeKey=editingView?viewContextKey(editingView):"";
   useEffect(()=>{
     setSketchStage(undefined);
@@ -1471,7 +1480,7 @@ onInsertAfter:(node,type)=>{
  if(type==="SKETCH"){setSketchInsertion(insertion);return;}
  if(type==="EXTRUDE_ADD"||type==="EXTRUDE_REMOVE"){
    const operation=type==="EXTRUDE_ADD"?"ADD":"REMOVE";
-   setSolidEditor({feature:{id:"",type:"LINEAR_EXTRUDE",profile:anchor.sketch?anchor.id:undefined,profileSelection:anchor.sketch?{mode:"REGIONS",regionIds:[...(editingView.sketchAnalyses?.[anchor.id]?.regionIds??[])]}:undefined,bodyId:anchor.bodyId,operation,length:10,extent:"FINITE",reversed:defaultSolidReversed("LINEAR_EXTRUDE",operation)},insertion});return;
+   setSolidEditor({feature:{id:"",type:"LINEAR_EXTRUDE",profile:anchor.sketch?anchor.id:undefined,profileSelection:anchor.sketch?{mode:"REGIONS",regionIds:defaultRegionIDs(editingView.sketchAnalyses?.[anchor.id])}:undefined,bodyId:anchor.bodyId,operation,length:10,extent:"FINITE",reversed:defaultSolidReversed("LINEAR_EXTRUDE",operation)},insertion});return;
  }
  if(type==="SOLID_PATTERN"||type==="MIRROR"){
    const mirror=type==="MIRROR";
@@ -1479,7 +1488,7 @@ onInsertAfter:(node,type)=>{
  }
  if(type==="SWEEP"){setSolidEditor({feature:{id:"",type,bodyId:anchor.bodyId,operation:"ADD",sweep:{path:{sketchId:"",entityIds:[]},frameMode:"CORRECTED_FRENET",cornerMode:"MITER"}},insertion});return;}
  if(type==="REVOLVE"||type==="HOLE"||type==="LOFT"){
-   const feature:Feature=type==="HOLE"?{id:"",type,bodyId:anchor.bodyId,operation:"REMOVE",extent:"BLIND",diameter:5,depth:10,reversed:true}:type==="LOFT"?{id:"",type,bodyId:anchor.bodyId,operation:"ADD",sections:[]}: {id:"",type,bodyId:anchor.bodyId,operation:"ADD",profile:anchor.sketch?anchor.id:undefined,profileSelection:anchor.sketch?{mode:"REGIONS",regionIds:[...(editingView.sketchAnalyses?.[anchor.id]?.regionIds??[])]}:undefined,angle:360,extent:"FINITE"};
+   const feature:Feature=type==="HOLE"?{id:"",type,bodyId:anchor.bodyId,operation:"REMOVE",extent:"BLIND",diameter:5,depth:10,reversed:true}:type==="LOFT"?{id:"",type,bodyId:anchor.bodyId,operation:"ADD",sections:[]}: {id:"",type,bodyId:anchor.bodyId,operation:"ADD",profile:anchor.sketch?anchor.id:undefined,profileSelection:anchor.sketch?{mode:"REGIONS",regionIds:defaultRegionIDs(editingView.sketchAnalyses?.[anchor.id])}:undefined,angle:360,extent:"FINITE"};
    setSolidEditor({feature,insertion});return;
  }
  setSolidEditor({feature:defaultModifierFeature(type,anchor.bodyId),insertion});
@@ -2262,13 +2271,13 @@ onToggleConstruction:(node)=>{
          if(node.selection)store.setSelections([node.selection]);
        },
        analysis:editingView.sketchAnalyses?.[store.activeSketchID],
-       dependents:editingView.part.features.filter(f=>f.profile===store.activeSketchID||f.sections?.some(section=>section.sketchId===store.activeSketchID)),
+       dependents:editingView.part.features.filter(f=>sketchRoles(f,store.activeSketchID!).length>0),
        preview:(operations,signal)=>{
         if(historicalSketchId&&activeInstancePath&&!contextScopeForView(editingView))throw new Error("关联输入尚未就绪");
         return api.previewCommand(editingView.document.id,commandForView(editingView,{type:"EDIT_SKETCH",versionId:editingView.document.versionId,sketchId:store.activeSketchID,analyzeSketchPreview:true,operations}),signal)
        },
        apply:(operations,previewId,requestId)=>editSketch(store.activeSketchID!,operations,{requestId,previewId,baseVersionId:editingView.document.versionId}),
-       reconnect:id=>{setSketchDiagnosticsOpen(false);store.setActiveTool("sketch.project","once");viewport.current?.beginExternalReconnect(id)},
+       reconnect:(id,queue)=>{setSketchDiagnosticsOpen(false);store.setActiveTool("sketch.project","once");viewport.current?.beginExternalReconnect(id,queue)},
        reselect:feature=>{setSketchDiagnosticsOpen(false);repairProfileRegion(feature)}
       }} feature={editingView.part.features.find(f=>f.id===store.activeSketchID)!} revision={editingView.document.versionId} canEdit={canEdit&&!sketchInteractionBusy&&!command.isPending} onClose={()=>setSketchDiagnosticsOpen(false)}
       onSelect={(ids,constraints,revision)=>showDiagnosticItems(ids,constraints,revision,false)}

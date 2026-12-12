@@ -621,6 +621,9 @@ func applySketchOperationsCandidate(sketch *SketchFeature, operations []SketchOp
 			found := false
 			for index := range sketch.ExternalGeometry {
 				if sketch.ExternalGeometry[index].ID == operation.ExternalID {
+					if (sketch.ExternalGeometry[index].ProjectionKind == "SECTION") != (operation.ExternalGeometry.ProjectionKind == "SECTION") {
+						return fmt.Errorf("%w: 截线只能重连到单个来源面，普通投影请选择边或点", ErrValidation)
+					}
 					replacement := *operation.ExternalGeometry
 					replacement.ID = operation.ExternalID
 					// Preserve only the prior kind long enough to validate existing
@@ -881,7 +884,7 @@ func applySketchOperationsCandidate(sketch *SketchFeature, operations []SketchOp
 }
 
 func isDimensionalConstraint(kind string) bool {
-	return kind == "DISTANCE" || kind == "LENGTH" || kind == "RADIUS" || kind == "DIAMETER" || kind == "ANGLE" || kind == "MAJOR_RADIUS" || kind == "MINOR_RADIUS" || kind == "HORIZONTAL_DISTANCE" || kind == "VERTICAL_DISTANCE"
+	return kind == "ARC_LENGTH" || kind == "MIN_CLEARANCE" || kind == "MAX_SPAN" || kind == "DISTANCE" || kind == "LENGTH" || kind == "RADIUS" || kind == "DIAMETER" || kind == "ANGLE" || kind == "MAJOR_RADIUS" || kind == "MINOR_RADIUS" || kind == "HORIZONTAL_DISTANCE" || kind == "VERTICAL_DISTANCE"
 }
 
 func validateSketch(sketch SketchFeature) error {
@@ -965,7 +968,8 @@ func validateSketch(sketch SketchFeature) error {
 		if external.ID == "" || entityKinds[external.ID] != "" {
 			return fmt.Errorf("%w: sketch external ids must be unique across geometry", ErrValidation)
 		}
-		if external.ProjectionKind != "ORTHOGONAL" || external.SourceVersionID == "" {
+		section := external.ProjectionKind == "SECTION" && external.PersistentSelection.ExpectedType == modelcore.PersistentTopologyFace && external.DatumReference == nil && external.ContextReferenceID == "" && external.ContextInputID == ""
+		if (!section && external.ProjectionKind != "ORTHOGONAL") || external.SourceVersionID == "" {
 			return fmt.Errorf("%w: external geometry %s has an incomplete source contract", ErrValidation, external.ID)
 		}
 		if external.ContextInputID != "" {
@@ -992,6 +996,9 @@ func validateSketch(sketch SketchFeature) error {
 			return fmt.Errorf("%w: unresolved external geometry %s cannot retain a stale snapshot", ErrValidation, external.ID)
 		}
 		kind := external.GeometryKind
+		if section {
+			kind = "LINE"
+		}
 		if external.Snapshot != nil {
 			kind = external.Snapshot.Kind
 			snapshot := external.Snapshot
@@ -1031,7 +1038,7 @@ func validateSketch(sketch SketchFeature) error {
 		}
 		counts := map[string]int{"COINCIDENT": 2, "PARALLEL": 2, "FIXED": 1, "FIXED_POINT": 1,
 			"HORIZONTAL": 1, "VERTICAL": 1, "PERPENDICULAR": 2, "TANGENT": 2, "EQUAL": 2,
-			"DISTANCE": 2, "LENGTH": 1, "RADIUS": 1, "DIAMETER": 1, "ANGLE": 2,
+			"MIN_CLEARANCE": 2, "MAX_SPAN": 2, "ARC_LENGTH": 1, "DISTANCE": 2, "LENGTH": 1, "RADIUS": 1, "DIAMETER": 1, "ANGLE": 2,
 			"CONCENTRIC": 2, "POINT_ON_OBJECT": 2, "MIDPOINT": 2, "SYMMETRY": 3, "MAJOR_RADIUS": 1, "MINOR_RADIUS": 1, "MIRROR": 3, "HORIZONTAL_DISTANCE": 2, "VERTICAL_DISTANCE": 2, "COLLINEAR": 2, "SAME_SUPPORT": 2}
 		expected, supported := counts[constraint.Kind]
 		if !supported || len(constraint.References) != expected {
@@ -1191,6 +1198,13 @@ func constraintReferencesCompatible(constraint SketchConstraint, entityKinds map
 		return refs[0].Target == "ENTITY" && refs[2].Target == "ENTITY" && refs[0].SubElement == "WHOLE" && refs[2].SubElement == "WHOLE" && entityKinds[refs[0].EntityID] == entityKinds[refs[2].EntityID] && line(refs[1])
 	case "COINCIDENT":
 		return point(refs[0]) && point(refs[1])
+	case "ARC_LENGTH":
+		return constraint.Reference && circular(refs[0]) && entityKinds[refs[0].EntityID] == "ARC"
+	case "MIN_CLEARANCE", "MAX_SPAN":
+		center := func(r SketchGeometryRef) bool {
+			return point(r) && r.SubElement == "CENTER" && entityKinds[r.EntityID] == "CIRCLE"
+		}
+		return constraint.Reference && (center(refs[0]) && (point(refs[1]) || line(refs[1])) || center(refs[1]) && (point(refs[0]) || line(refs[0])))
 	case "DISTANCE":
 		return (point(refs[0]) && (point(refs[1]) || line(refs[1]))) ||
 			(line(refs[0]) && (point(refs[1]) || line(refs[1])))

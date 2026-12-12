@@ -34,7 +34,7 @@ try{
  const key=(key,type='keydown',target=surface,repeat=false)=>{const event=new Event(type,{cancelable:true});Object.assign(event,{key,code:key,repeat,isComposing:false,keyCode:0,ctrlKey:false,metaKey:false,shiftKey:false,altKey:false});Object.defineProperty(event,'target',{value:target});window.dispatchEvent(event);return event;};
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
  const start=()=>{selected=[];source='selection';manager.activate('select');manager.activate('sketch.dimension.linear');};
- start();hit=whole('a');click(6,7);assert.equal(states.at(-1).completion.label,'锁定长度');hit=whole('b');pointer('pointermove',6,12);assert.equal(previews.at(-1).kind,'LENGTH');assert.deepEqual(states.at(-1).references.map(r=>r.entityId),['a']);
+ start();hit=whole('a');click(6,7);assert.equal(states.at(-1).completion.label,'锁定长度');hit=whole('b');pointer('pointermove',6,12);assert.equal(previews.at(-1).kind,'DISTANCE');assert.deepEqual(states.at(-1).references.map(r=>r.entityId),['a']);
  key('Shift','keyup');key('Alt','keyup');assert.equal(states.at(-1).references.length,1);click(6,12);assert.equal(states.at(-1).phase,'placement');
  hit=whole('slope');pointer('pointermove',11,11);click(11,11);assert.equal(requests.length,1);assert.deepEqual(requests[0].slice(0,5),['DISTANCE',[whole('a'),whole('b')],5,'mm',[11,11]]);assert.equal(finished,1);
  // Nonparallel lines use the same directed angle sector for preview and commit.
@@ -51,6 +51,9 @@ try{
  start();hit=whole('a');click(6,7);scope.versionId='changed-head';hit=null;const previous=requests.length;click(15,15);assert.equal(requests.length,previous);assert(states.at(-1).error.includes('版本'));key('Escape');
  const unrelated={kind:'sketch-constraint',id:'constraint-selection',featureId:'sketch',constraintId:'other-dimension',ownerDocumentId:'part',occurrencePath:'product/occurrence'};
  start();assert.equal(manager.selectionInput([visual('a'),unrelated]),SelectionInputResult.Rejected);assert.equal(states.at(-1).references.length,0);key('Escape');
+ entities.push({id:'c1',kind:'CIRCLE',center:{x:1,y:2},radius:2},{id:'c2',kind:'CIRCLE',center:{x:12,y:6},radius:3},{id:'el',kind:'ELLIPSE',center:{x:2,y:0},majorRadius:3,minorRadius:2});
+ start();hit=whole('c1');click(3,2);assert.equal(previews.at(-1).kind,'RADIUS');hit=whole('c2');click(15,6);assert.deepEqual(previews.at(-1).refs.map(r=>r.subElement),['CENTER','CENTER']);key('Backspace');assert.equal(previews.at(-1).kind,'RADIUS');key('Tab');assert.equal(previews.at(-1).kind,'DIAMETER');key('Escape');
+ start();hit=whole('el');click(5,0);key('Tab');assert.equal(previews.at(-1).kind,'MINOR_RADIUS');key('Escape');
  // The actual Engine tree-capture and render-projection path must retain manual provenance.
  key('Escape');scope.occurrencePath='product/occurrence';
  const {CadViewportEngine}=await server.ssrLoadModule('/src/viewport/cad-viewport-engine.ts');
@@ -62,5 +65,26 @@ try{
  engine.selectMany([visual('a')],false);assert.equal(engine.selectionSource,'selection','store-to-render notify=false projection preserves explicit tree provenance');manager.activate('sketch.dimension.linear');assert.deepEqual(states.at(-1).references.map(ref=>ref.entityId),['a'],'actual Engine command publication may clear global selections but frozen tree seed survives');assert.equal(engine.selectionSource,'command');
  hit=whole('b');assert.equal(engine.captureToolSelections([visual('b')]),true);assert.deepEqual(states.at(-1).references.map(ref=>ref.entityId),['a','b']);const committedSelectionSource=engine.selectionSource;assert.equal(engine.captureToolSelections([visual('slope')]),true,'rejected placement-stage tree pick is consumed');assert.equal(engine.selectionSource,committedSelectionSource,'rejected pick does not relabel old command highlights as manual preselection');key('Escape');
  engine.selectMany([visual('a')],true,'result');manager.activate('sketch.dimension.linear');assert.equal(states.at(-1).references.length,0,'actual result-origin selection cannot seed a new tool');key('Escape');
+ const {sketchChain,sketchRoles,dimensionLinks,roundMeasurements}=await server.ssrLoadModule('/src/cad/sketch/sketch-links.ts');
+ const {featureSketchPlane}=await server.ssrLoadModule('/src/cad/sketch/sketch-support-frame.ts');
+ const {defaultRegionIDs}=await server.ssrLoadModule('/src/features/workbench/profile-region-selection.ts');
+ const {measureSketchDimension}=await server.ssrLoadModule('/src/cad/sketch/sketch-constraint-layout.ts');
+ const segment=(id,x,y)=>({kind:'LINE',id,start:{x:0,y:0},end:{x,y},startPointId:'joint'});
+ const fork={entities:[segment('in',-1,0),segment('through',1,0),segment('up',0,2)],constraints:[]};
+ assert.deepEqual(sketchChain(fork,'in','continuous').branches.sort(),['through','up']);
+ assert.deepEqual(sketchChain(fork,'in','tangent').ids,['in','through']);
+ assert.equal(sketchChain(fork,'in','network').ids.length,3);
+ assert.deepEqual(sketchRoles({axisEntityId:'SKETCH_LINE:s:axis',profile:'s'},'s'),['整体轮廓','旋转轴']);
+ const parameters=['a','b','c'].map((id,i)=>({parameterId:id,source:{expression:{reads:i?['parameter:'+['a','b'][i-1]]:[]}}}));
+ assert.deepEqual(dimensionLinks(parameters,'b'),{inputs:[parameters[0]],outputs:[parameters[2]]});
+ const support={placement:{mode:'LOCAL'},origin:[2,3,0],normal:[0,0,1],xDirection:[0,1,0]};
+ assert.deepEqual(featureSketchPlane({},{id:'sk',sketch:{support}}).uDirection,[0,1,0]);
+ assert.deepEqual(defaultRegionIDs({regionIds:['ring','disk'],regionViews:[{id:'disk',interior:true}]}),['ring']);
+ const disks=[{id:'outer',radius:9,kind:'CIRCLE',center:{x:0,y:0}},{id:'inner',radius:2,kind:'CIRCLE',center:{x:1,y:0}}];
+ const centers=disks.map(e=>({...whole(e.id),subElement:'CENTER'}));
+ assert.deepEqual(roundMeasurements(disks,centers,1).map(m=>m.value),[6,12]);
+ assert.equal(measureSketchDimension('MIN_CLEARANCE',centers,disks),6);
+ assert.equal(measureSketchDimension('MAX_SPAN',centers,disks),12);
+ assert.equal(measureSketchDimension('ARC_LENGTH',[whole('arc')],[{id:'arc',kind:'ARC',radius:2,startAngle:Math.PI,endAngle:0}]),2*Math.PI);
  input.dispose();console.log('PASS linear selection, parallel validation, shared editor handoff, cancellation and frozen scope');
 }finally{await server.close();}

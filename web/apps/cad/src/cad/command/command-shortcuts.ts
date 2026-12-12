@@ -14,6 +14,7 @@ export const COMMAND_SHORTCUTS: readonly CommandShortcut[] = [
   { command: "view.front", key: "2", display: "2", aria: "2" },
   { command: "view.top", key: "3", display: "3", aria: "3" },
   { command: "view.right", key: "4", display: "4", aria: "4" },
+  { command:"sketch.dimension.linear",key:"d",display:"D",aria:"d" },
   { command: "sketch.line", key: "l", display: "L", aria: "l" },
   { command: "sketch.circle", key: "c", display: "C", aria: "c" },
   { command: "sketch.rectangle", key: "r", display: "R", aria: "r" },

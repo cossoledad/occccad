@@ -1,3 +1,4 @@
+import {sketchChain,sketchRoles} from '../../cad/sketch/sketch-links';
 import {Button, Select, Space, Tag} from 'antd';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import type {SketchEntity, SketchGeometryRef, SketchOperation, SketchProfileAnalysis} from '../../types';
@@ -62,6 +63,8 @@ export function SketchRepair(props:SketchReviewProps){
  const [pickTarget,setPickTarget]=useState(false),[ambiguous,setAmbiguous]=useState<string>();
  const [index,setIndex]=useState(0),[other,setOther]=useState<number>(),[regionId,setRegionId]=useState<string>();
  const {candidate,solved,error,pending,busy,reset,preview,apply,inspect}=useSketchProposal(props);
+ const cells=regions;
+ const [visible,setVisible]=useState<string[]>([]);
  const region=regions.find(r=>r.id===regionId);
  const issue=region?undefined:issues[index];
  const target=other===undefined?undefined:issues[other];
@@ -77,10 +80,12 @@ export function SketchRepair(props:SketchReviewProps){
   return [{value:i,gap,label:describe(row)+' · '+Number(gap.toPrecision(5))+' mm'}];
  }).sort((a,b)=>a.gap-b.gap);
  function choose(i:number,focus=true){
+  setVisible([]);
   reset();setPickTarget(false);setAmbiguous(undefined);setOther(undefined);setRegionId(undefined);setIndex(i);
   if(focus)locate(issues[i].entityIds,[],revision);
  }
  function chooseRegion(id:string,focus=true){
+  setVisible([]);
   reset();setPickTarget(false);setAmbiguous(undefined);setOther(undefined);setRegionId(id);
   const match=regions.find(r=>r.id===id);
   if(focus&&match?.entityIds?.length)locate(match.entityIds,[],revision);
@@ -112,9 +117,11 @@ export function SketchRepair(props:SketchReviewProps){
   else if(region)setRegionId(undefined);
  },[selection,busy,pickTarget]);
  useEffect(()=>{
-  inspect.current({region,points:[...(issue?.position?[issue.position]:[]),...(target?.position?[target.position]:[])],
+  inspect.current({region,regions:cells.filter(c=>visible.includes(c.id)),points:[...(issue?.position?[issue.position]:[]),...(target?.position?[target.position]:[])],
     curves:solved?changedSketchCurves(sketch.entities,solved.entities):undefined});
- },[inspect,region,issue,target,sketch,solved]);
+ },[inspect,region,issue,target,sketch,solved,visible,port.analysis]);
+ const seed=port.selected[0];
+ const chain=seed&&sketchChain(sketch,seed,"continuous");
  const relevant=port.dependents.filter(f=>!region||f.profileSelection?.mode!=='REGIONS'||f.profileSelection.regionIds?.includes(region.id));
  const blocked=solved&&(solved.solve.status==='CONFLICTING'||solved.solve.definitionStatus==='UNRESOLVED');
  const firstOpening=issues.findIndex(i=>i.code==='OPEN_ENDPOINT'&&issue?.entityIds.some(id=>i.entityIds.includes(id)));
@@ -123,6 +130,12 @@ export function SketchRepair(props:SketchReviewProps){
    <strong>{issues.length?issues.length+' 处需检查':regions.length?'轮廓已闭合':'尚无可用轮廓'}</strong>
    <span>{regions.length} 个可用区域 · {port.dependents.length} 个引用特征</span>
   </div>
+  {chain&&chain.ids.length>0&&<Space wrap>
+   <Button size="small" onClick={()=>locate(chain.ids,[],revision)}>{chain.closed?'选择闭环':'连续链'} · {chain.ids.length}</Button>
+   <Button size="small" onClick={()=>locate(sketchChain(sketch,seed,'tangent').ids,[],revision)}>相切链</Button>
+   {chain.branches.length>0&&<><Button size="small" onClick={()=>locate(sketchChain(sketch,seed,'network').ids,[],revision)}>包含分支</Button>
+    {chain.branches.map(id=><button className="sk-link" key={id} onClick={()=>locate([id,...chain.ids],[],revision)}>转至{geometryName(sketch,id)}</button>)}</>}
+  </Space>}
   {!!issues.length&&<div className="sk-list" aria-label="轮廓问题">
    {issues.map((row,i)=><button type="button" className="sk-entry" aria-pressed={row===issue} key={i} disabled={busy} onClick={()=>choose(i)}>
     <span>{label(row)}</span><span>{describe(row)}</span>
@@ -152,13 +165,15 @@ export function SketchRepair(props:SketchReviewProps){
    {candidate.preview.repairRequired?.map(f=><div key={f.featureId} role="alert">{f.name} 将无法更新，请检查引用的轮廓。</div>)}
    <Space><Button type="primary" disabled={!canEdit||!!blocked} loading={busy} onClick={()=>void apply()}>应用{candidate.repair.label}</Button><Button disabled={busy} onClick={reset}>取消预览</Button></Space>
   </>}
+  {cells.length>1&&<Button size="small" onClick={()=>setVisible(visible.length?[]:cells.map(c=>c.id))}>{visible.length?'清除填色':'显示全部区域'}</Button>}
   {regions.length>0&&<>
    <strong>可用于拉伸或旋转的区域</strong>
    <div className="sk-list">{regions.map((row,i)=><button type="button" className="sk-entry" key={row.id} aria-pressed={region===row} disabled={busy} onClick={()=>chooseRegion(row.id)}>
-    <span>区域 {i+1}{!region&&port.selected.some(id=>row.entityIds?.includes(id))?' · 含所选边':''}{row.holes?.length?' · 含 '+row.holes.length+' 个孔':''}</span>
+    <span>区域 {i+1}{row.interior?" · 内区":""}{!region&&port.selected.some(id=>row.entityIds?.includes(id))?' · 含所选边':''}{row.holes?.length?' · 含 '+row.holes.length+' 个孔':''}</span>
     <span>{row.entityIds?.slice(0,3).map(id=>geometryName(sketch,id)).join('、')}{(row.entityIds?.length??0)>3?' 等':''}</span>
    </button>)}</div>
   </>}
+  {external.length>1&&<Button disabled={!canEdit||busy} onClick={()=>port.reconnect(external[0].id,external.map(e=>e.id))}>依次重连 {external.length} 项投影</Button>}
   {external.map(e=><div key={e.id} className="sk-row">
    <button className="sk-link" onClick={()=>locate([e.id],[],revision)}>{e.name||'投影曲线'}</button>
    <span>找不到投影来源</span><Button size="small" disabled={!canEdit||busy} onClick={()=>port.reconnect(e.id)}>重连投影</Button>
@@ -169,7 +184,7 @@ export function SketchRepair(props:SketchReviewProps){
    const missing=f.profileSelection?.mode==='REGIONS'&&/PROFILE_REGION_(MISSING|AMBIGUOUS)/.test(f.diagnostic??'');
    const open=f.diagnostic?.includes('PROFILE_HOLE_OPEN');
    return <div key={f.id} className="sk-row">
-    <button type="button" className="sk-link" title="在结构树中定位" onClick={()=>port.showFeature(f)}>{f.name||'关联特征'}</button>
+    <button type="button" className="sk-link" title="在结构树中定位" onClick={()=>port.showFeature(f)}>{f.name||'关联特征'}</button><small>{sketchRoles(f,feature.id).join(' · ')}</small>
     <Tag color={open||missing||f.evaluationStatus==='FAILED'?'error':undefined}>{open?'等待修复内孔':missing?'原区域已失效':f.suppressed?'已停用':f.evaluationStatus==='FAILED'?'更新失败':f.evaluationStatus==='BLOCKED'?'等待上游恢复':f.profileSelection?.mode==='REGIONS'?'引用指定区域':'引用草图'}</Tag>
     {missing&&<Button size="small" disabled={!canEdit||busy||!port.analysis?.geometryVerified} onClick={()=>port.reselect(f)}>结束草图并重选区域</Button>}
    </div>;

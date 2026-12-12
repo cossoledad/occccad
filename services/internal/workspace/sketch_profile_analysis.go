@@ -15,6 +15,7 @@ import (
 // SketchProfileRegionView contains display samples of an exact classified region.
 // Coordinates are never used to identify or resolve a persisted selection.
 type SketchProfileRegionView struct {
+	Interior  bool             `json:"interior,omitempty"`
 	EntityIDs []string         `json:"entityIds"`
 	ID        string           `json:"id"`
 	Outer     []SketchPoint2   `json:"outer"`
