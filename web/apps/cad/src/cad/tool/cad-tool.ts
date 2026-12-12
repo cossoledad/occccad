@@ -40,12 +40,12 @@ export type ToolViewportPort = {
   sketchPlacementPoint(x: number, y: number): Vec2 | null;
   showPolylinePreview(points: Vec2[], closed?: boolean): void;
   showSplineControlPreview?(points: readonly Vec2[], mode: "FIT" | "CONTROL"): void;
-  showPointPreview(point: Vec2): void;
+  showPointPreview(point: Vec2,options?:{clearSnap:boolean}): void;
   showReferenceDimensions(geometry: readonly SketchReferenceGeometry[]): void;
   clearToolPreview(keepSnap?: boolean): void;
   commitSketchOperations(operations: SketchOperation[], intent?: SketchCommitIntent): Promise<SketchCommitResult> | void;
   previewSketchOperations?(operations:SketchOperation[],signal?:AbortSignal):Promise<{featureId:string;versionId:string;previewId?:string;entities:SketchEntity[]}>;
-  showSketchDefinitionCandidate?(operations:SketchOperation[],entities:SketchEntity[]):void;
+  showSketchDefinitionCandidate?(operations:SketchOperation[],entities:SketchEntity[],source?:"pointer"|"solved"):void;
   currentSketchReferenceEntities?():readonly SketchEntity[];
   showSketchEditCandidate?(candidate:import("../sketch/sketch-edit-preview").SketchEditCandidatePreview):void;
   setSketchCommandState?(state: SketchCommandState | undefined): void;
@@ -151,7 +151,7 @@ export class SelectTool implements CadTool {
     context.viewport.clearToolPreview();
   }
   private async previewPointDrag(drag:PointDrag,context:ToolContext) {
-    const current=()=>this.sketchPointPointer===drag && drag.scopeKey===this.sketchGestureScope(context);
+    const current=()=>this.sketchPointPointer===drag && !drag.abort.signal.aborted && drag.scopeKey===this.sketchGestureScope(context);
     drag.running=true;
     try {
       // Coalesce pointer moves while the solver is busy. Never display a
@@ -168,7 +168,7 @@ export class SelectTool implements CadTool {
           if(current()&&!drag.next){
             drag.failed={point,error};
             recordDeveloperEvidence("端点拖动预览失败",error);
-            context.viewport.clearToolPreview();
+            context.viewport.showSketchDefinitionCandidate?.(operations,[],"pointer");
           }
         }
       }
@@ -197,7 +197,7 @@ export class SelectTool implements CadTool {
       const operation:SketchOperation={type:"DRAG_ENTITIES",operationId:drag.operationId,entityIds:drag.entities.map(e=>e.id),
         origin:{x:drag.origin[0],y:drag.origin[1]},translation:{x:translation[0],y:translation[1]},angle:0};
       drag.target={translation,operation};
-      context.viewport.showSketchDefinitionCandidate?.([operation],sketchEditPreview(drag.entities,drag.origin,translation,0));
+      context.viewport.showSketchDefinitionCandidate?.([operation],sketchEditPreview(drag.entities,drag.origin,translation,0),"pointer");
     }else if(!release)return;
     if(!drag.running&&(release||!drag.localMotion))void this.solveEntityDrag(drag,context);
   }
@@ -219,7 +219,7 @@ export class SelectTool implements CadTool {
             if(drag.released)context.viewport.reportPreviewFailure?.(error);
             else{
               recordDeveloperEvidence("草图拖动预览失败",error);
-              context.viewport.clearToolPreview();
+              context.viewport.showSketchDefinitionCandidate?.(operations,[],"pointer");
               drag.target=undefined;
             }
             return;
@@ -268,10 +268,10 @@ export class SelectTool implements CadTool {
       const {entity,reference,point}=gesture;
       if(entity.kind==="LINE"&&context.viewport.showSketchDefinitionCandidate){
         const endpoint=reference.subElement==="START"?"start":"end";
-        context.viewport.showSketchDefinitionCandidate([pointDragOperation(gesture)],[{...entity,[endpoint]:{x:point[0],y:point[1]}}]);
+        context.viewport.showSketchDefinitionCandidate([pointDragOperation(gesture)],[{...entity,[endpoint]:{x:point[0],y:point[1]}}],"pointer");
       }else{
-        context.viewport.clearToolPreview(reference.subElement==="CONTROL"&&!event.state.modifiers?.alt);
-        context.viewport.showPointPreview(point);
+        // Replace just the cursor marker while keeping the solved sketch visible.
+        context.viewport.showPointPreview(point,{clearSnap:reference.subElement!=="CONTROL"||!!event.state.modifiers?.alt});
       }
       if(!gesture.localMotion&&context.viewport.previewSketchOperations && context.viewport.showSketchDefinitionCandidate) {
         gesture.next=pointDragOperation(gesture);
@@ -332,7 +332,7 @@ export class SelectTool implements CadTool {
       if(!this.entityDrag.released)this.updateEntityDrag(event,context,false);
       return InputResult.Consumed;
     }
-    if(event.pointerId===this.sketchPointPointer?.id){this.updateSketchPointGesture(event,context);return InputResult.Consumed;}
+    if(event.pointerId===this.sketchPointPointer?.id){if(!this.sketchPointPointer.abort.signal.aborted)this.updateSketchPointGesture(event,context);return InputResult.Consumed;}
     if (event.pointerId !== this.annotationPointer?.id) {
       if (context.viewport.hasActiveSketch() && !event.state.buttons.left && !event.state.buttons.middle && !event.state.buttons.right) {
         const control = context.viewport.sketchReferenceAt?.(event.x,event.y,"EDIT_POINT",undefined,ref=>ref.subElement==="CONTROL");
@@ -351,15 +351,23 @@ export class SelectTool implements CadTool {
   pointerUp(event: CadPointerEvent, context: ToolContext): InputResult {
     if(event.pointerId===this.entityDrag?.id&&event.button===0){this.updateEntityDrag(event,context,true);return InputResult.ReleaseCapture;}
     if(event.pointerId===this.sketchPointPointer?.id&&event.button===0){
-      if(!this.updateSketchPointGesture(event,context,true))return InputResult.ReleaseCapture;
-      const drag=this.sketchPointPointer!;this.stopPointDrag(context);
-      if(drag.moved){
-        // stopPointDrag revokes the preview on the realtime channel. Commit
-        // the exact final point independently, never a cancelled preview ID.
-        const failed=drag.failed;
-        if(failed&&failed.point[0]===drag.point[0]&&failed.point[1]===drag.point[1])
-          context.viewport.reportPreviewFailure?.(failed.error);
-        else context.viewport.commitSketchOperations([pointDragOperation(drag)]);
+      const drag=this.sketchPointPointer;
+      if(drag.abort.signal.aborted||!this.updateSketchPointGesture(event,context,true))return InputResult.ReleaseCapture;
+      // Revoke the realtime candidate but keep its display until the committed
+      // geometry arrives. Never promote the revoked preview ID.
+      drag.abort.abort();
+      const finish=()=>{if(this.sketchPointPointer===drag)this.stopPointDrag(context);};
+      const failed=drag.failed;
+      if(!drag.moved)finish();
+      else if(failed&&failed.point[0]===drag.point[0]&&failed.point[1]===drag.point[1]){
+        finish();
+        context.viewport.reportPreviewFailure?.(failed.error);
+      }else{
+        try{
+          const pending=context.viewport.commitSketchOperations([pointDragOperation(drag)]);
+          if(pending&&typeof pending.then==="function")void pending.then(finish,finish);
+          else finish();
+        }catch(error){finish();throw error;}
       }
       return InputResult.ReleaseCapture;
     }

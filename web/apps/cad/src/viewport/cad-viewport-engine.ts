@@ -1559,7 +1559,7 @@ export class CadViewportEngine {
     if(!current()||featureId!==this.activeSketchID||!this.sketchPlane)return;
     this.showSketchDefinitionCandidate(featureId,operations,result.entities);
   }
-  private showSketchDefinitionCandidate(featureId:string,operations:SketchOperation[],candidateEntities:SketchEntity[]):void {
+  private showSketchDefinitionCandidate(featureId:string,operations:SketchOperation[],candidateEntities:SketchEntity[],source:"pointer"|"solved"="solved"):void {
     const drag=operations.length===1&&["DRAG_ENTITIES","UPDATE_ENTITY_POINT"].includes(operations[0].type);
     const previous=drag?this.dragDisplay:undefined;
     this.clearDimensionDefinitionPreview(!previous);this.clearPreview();
@@ -1575,7 +1575,8 @@ export class CadViewportEngine {
       });
       if(!root?.visible)return;
       this.dragDisplay=previous?.root===root?previous:new SketchDragDisplay(root,sketchReferenceEntities(feature),feature.sketch.constraints);
-      frame=this.dragDisplay.frame(candidateEntities,this.dimensionPreviewHidden);
+      frame=this.dragDisplay.frame(candidateEntities,this.dimensionPreviewHidden,source==="pointer"?operations[0]:undefined);
+      candidateEntities=frame.entities;
     }
     const visible=frame?undefined:new Set(this.visibleSketchReferenceEntities().map(entity=>entity.id));
     for(const operation of operations)if(operation.type==='ADD_ENTITY')visible?.add(operation.entity.id);
@@ -4450,7 +4451,8 @@ export class CadViewportEngine {
           CATIA_VISUAL_THEME.preview, SKETCH_FEEDBACK_ORDER.preview + 3));
         this.invalidate();
       },
-      showPointPreview: (point) => {
+      showPointPreview: (point,options) => {
+        if(options?.clearSnap)this.clearSnapPreview();
         if (this.sketchPlane) this.drawPointPreview(point, this.sketchPlane);
       },
       showReferenceDimensions: (geometry) => {
@@ -4516,7 +4518,7 @@ export class CadViewportEngine {
       },
       currentModifiers:()=>this.input.getState().modifiers,
       currentSketchReferenceEntities:()=>this.visibleSketchReferenceEntities(),
-      showSketchDefinitionCandidate:(operations,entities)=>{if(this.activeSketchID)this.showSketchDefinitionCandidate(this.activeSketchID,operations,entities)},
+      showSketchDefinitionCandidate:(operations,entities,source)=>{if(this.activeSketchID)this.showSketchDefinitionCandidate(this.activeSketchID,operations,entities,source)},
       previewSketchOperations:async(operations,signal)=>{
         const featureId=this.activeSketchID,scope=this.sketchView()?.document;
         if(!featureId||!scope||!this.callbacks.sketchPreview)throw new Error("草图权威预览不可用");

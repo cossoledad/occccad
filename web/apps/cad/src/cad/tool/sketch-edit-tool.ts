@@ -193,7 +193,7 @@ export class SketchEditTool implements CadTool{
   private queueDragPreview(context:ToolContext,finish=false,localMotion=false):void {
     const operation=this.definitionOperation(context);if(!operation)return;
     if(!context.viewport.previewSketchOperations){this.error="当前视图无法计算带约束的移动预览";this.previewStatus="failed";this.phase="failed";this.prompt(context);return;}
-    context.viewport.showSketchDefinitionCandidate?.([operation],sketchEditPreview(this.baseline,this.origin??[0,0],this.translation,this.angle));
+    context.viewport.showSketchDefinitionCandidate?.([operation],sketchEditPreview(this.baseline,this.origin??[0,0],this.translation,this.angle),"pointer");
     if(localMotion&&!finish){
       this.dragQueued=undefined;
       this.candidateGeneration++;
@@ -225,6 +225,12 @@ export class SketchEditTool implements CadTool{
       }
     } catch(error){
       if(abort.signal.aborted||queued.generation!==this.candidateGeneration||scope!==scopeKey(context.viewport.currentSketchIdentity?.()))return;
+      if(this.transformPointer!==undefined&&!queued.finish&&!this.acceptPendingCandidate){
+        recordDeveloperEvidence("草图拖动预览失败",error);
+        context.viewport.showSketchDefinitionCandidate?.([queued.operation],[],"pointer");
+        this.previewStatus="failed";
+        return;
+      }
       this.previewStatus="failed";this.acceptPendingCandidate=false;this.phase="failed";recordDeveloperEvidence("草图编辑失败",error);this.error=engineeringProblem(error);
       context.viewport.clearToolPreview();this.prompt(context);
     } finally {

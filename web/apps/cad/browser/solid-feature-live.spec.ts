@@ -2892,6 +2892,10 @@ test('constrained sketch drag follows the joint without repainting an isolated l
    {type:'ADD_ENTITY',entity:{id:'source',kind:'LINE',role:'PROFILE',start:{x:2,y:6},end:{x:18,y:6}}},
    {type:'ADD_ENTITY',entity:{id:'linked',kind:'LINE',role:'PROFILE',start:{x:18,y:6},end:{x:18,y:24}}},
    {type:'ADD_ENTITY',entity:{id:'isolated',kind:'LINE',role:'PROFILE',start:{x:2,y:-6},end:{x:18,y:-6}}},
+   {type:'ADD_ENTITY',entity:{id:'coupled',kind:'LINE',role:'PROFILE',start:{x:2,y:6},end:{x:2,y:24}}},
+   {type:'ADD_CONSTRAINT',constraint:{id:'coupled-joint',kind:'COINCIDENT',references:[
+    {target:'ENTITY',entityId:'source',subElement:'START'},{target:'ENTITY',entityId:'coupled',subElement:'START'}]}},
+   {type:'ADD_CONSTRAINT',constraint:{id:'vertical',kind:'VERTICAL',references:[{target:'ENTITY',entityId:'coupled',subElement:'WHOLE'}]}},
    {type:'ADD_CONSTRAINT',constraint:{id:'joint',kind:'COINCIDENT',references:[
     {target:'ENTITY',entityId:'source',subElement:'END'},{target:'ENTITY',entityId:'linked',subElement:'START'}]}},
    {type:'ADD_CONSTRAINT',constraint:{id:'other',kind:'HORIZONTAL',references:[{target:'ENTITY',entityId:'isolated',subElement:'WHOLE'}]}}
@@ -2901,18 +2905,50 @@ test('constrained sketch drag follows the joint without repainting an isolated l
  await enterLiveSketch(page,seed);
  const a=await worldScreen(page,[10,6,0]),b=await worldScreen(page,[11,10,0]);
  await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:6});
- await expect.poll(()=>page.evaluate(()=>{
+ const display=()=>page.evaluate(()=>{
   const e=(window as any).__cameraEngine,root=e.helpers.children.find((o:any)=>o.userData.sketchEditOverlay);
   const visible=Object.fromEntries(root.children.filter((o:any)=>o.isLine2||o.userData.sketchAnnotation)
     .map((o:any)=>[o.userData.constraintId??o.userData.entityId,o.visible]));
-  return {visible,lines:e.dimensionDefinitionPreview?.children.filter((o:any)=>o.isLine2).length};
- })).toMatchObject({visible:{source:false,linked:false,isolated:true,joint:false,other:true},lines:2});
+  const lines=e.dimensionDefinitionPreview?.children.filter((o:any)=>o.isLine2)??[];
+  const coords=lines.map((line:any)=>{
+   const {instanceStart:a,instanceEnd:b}=line.geometry.attributes;
+   return {x:a.getX(0),y:a.getY(0),endX:b.getX(0),endY:b.getY(0)};
+  });
+  const source=coords.find((p:any)=>p.endX-p.x>10);
+  return {visible,lines:lines.length,joined:!!source&&coords.some((p:any)=>Math.hypot(p.x-source.endX,p.y-source.endY)<1e-5),
+    coupledY:coords.find((p:any)=>p.x<10&&p.endY>20)?.y};
+ });
+ const connected={visible:{source:false,linked:false,coupled:false,isolated:true,joint:false,vertical:false,other:true},lines:3,joined:true};
+
+ await expect.poll(display).toMatchObject({...connected,coupledY:expect.closeTo(10,1)});
+ const solved=await display();
+ // Hold the next solve so multiple pointer frames land between two accepted
+ // results. The joint and the attached edge must never reappear at rest.
+ await page.evaluate(()=>{
+  const w=window as any,e=w.__cameraEngine,preview=e.callbacks.sketchPreview;
+  const gate=new Promise<void>(resolve=>w.resumeDrag=resolve);
+  e.callbacks.sketchPreview=async(...args:any[])=>{
+   w.waitingForDrag=true;
+   await gate;
+   return preview(...args);
+  };
+ });
+ const next=await worldScreen(page,[13,14,0]);
+ const samples=[];
+ for(let i=1;i<=4;i++){
+  await page.mouse.move(b.x+(next.x-b.x)*i/4,b.y+(next.y-b.y)*i/4);
+  samples.push(await display());
+ }
+ await expect.poll(()=>page.evaluate(()=>!!(window as any).waitingForDrag)).toBe(true);
+
+ await page.evaluate(()=>(window as any).resumeDrag());
+ for(const sample of samples)expect(sample).toMatchObject({...connected,coupledY:solved.coupledY});
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
  await page.mouse.up();
  await expect.poll(async()=>(await current(page,seed.id)).document.versionId).not.toBe(seed.head);
  await settleLiveSketch(page);
  const [source,linked,isolated]=(await sketchView(page,seed.id)).s.entities;
- expect(source.start.y).toBeCloseTo(10,0);
+ expect(source.start.y).toBeCloseTo(14,0);
  expect(linked.start.x).toBeCloseTo(source.end.x,6);expect(linked.start.y).toBeCloseTo(source.end.y,6);
  expect(isolated.start).toEqual({x:2,y:-6});
 });

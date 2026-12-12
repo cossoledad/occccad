@@ -94,6 +94,34 @@ try {
  const coincident=[{...entities[0],id:'construction',role:'CONSTRUCTION'},entities[0]];
  for(const sequence of [coincident,[...coincident].reverse()])for(const scale of [.2,1,20])assert.equal(resolveSketchReference({x:20*scale,y:10*scale},sequence,([x,y])=>({x:x*scale,y:y*scale}),'ENTITY')?.entityId,'a','coincident profile geometry wins regardless of model order/zoom/dash phase');
  assert(sketchMarqueeContains([[0,0],[10,10]],{x:-1,y:-1},{x:11,y:11}));assert(!sketchMarqueeContains([[0,0],[20,20]],{x:-1,y:-1},{x:11,y:11}));assert(sketchMarqueeContains([[-10,5],[30,5]],{x:10,y:0},{x:0,y:10}),'crossing selects through-segment even when both endpoints are outside');
+ // Solved neighbours persist across pointer-only samples but are replaced
+ // as a set on the next solve, including a real return to the original shape.
+ {
+  const {SketchDragDisplay}=await server.ssrLoadModule('/src/cad/rendering/sketch-drag-display.ts');
+  const root=new THREE.Group(),hidden=new Set();
+  const originals=entities.map(({id})=>{
+   const o=new THREE.Group();o.userData={sketchEntityOverlay:true,entityId:id};root.add(o);return o;
+  });
+  const label=new THREE.Group();label.userData={sketchAnnotation:true,constraintId:'dim'};root.add(label);
+  const dimension={id:'dim',kind:'LENGTH',references:[ref('b')],reference:true};
+  const display=new SketchDragDisplay(root,entities,[dimension]);
+  const render=(candidate,op)=>{
+   hidden.forEach(o=>o.visible=true);hidden.clear();
+   return display.frame(candidate,hidden,op);
+  };
+  const moved=[{...entities[0],start:{x:14,y:10},end:{x:34,y:10}},{...entities[1],start:{x:14,y:20}}];
+  const op={type:'UPDATE_ENTITY_POINT',entityId:'a',subElement:'END'};
+  render(moved);
+  for(const x of [40,45,39]){
+   const frame=render([{...entities[0],end:{x,y:10}}],op);
+   assert.deepEqual(frame.curves,[{...moved[0],end:{x,y:10}},moved[1]]);
+   assert.deepEqual(frame.constraints,[dimension]);assert(!label.visible&&!originals[1].visible);
+  }
+  assert.deepEqual(render([],op).curves,moved,'intermediate failure restores the last solve');
+  assert.deepEqual(render(entities).curves,[]);assert(label.visible&&originals.every(o=>o.visible));
+  assert.deepEqual(render([],op).curves,[],'discard old deltas after a solve returns to baseline');
+  assert.deepEqual(entities[0].start,{x:10,y:10});
+ }
  // The actual viewport preview path uses immutable candidates, not local writes.
  Object.assign(engine,{helpers:new THREE.Group(),dimensionPreviewHidden:new Set(),dimensionPreviewGeneration:0,sketchModal:{visible:true},selected:[],preselected:null,selectionIndex:new SelectionIndex(),highlightedRoots:new Set(),overlaySignatures:new Map(),overlayMaterials:new Map(),callbacks:{},camera,viewTransition:{cancel(){this.cancelled=true;}}});
  const geometry=new THREE.Group();geometry.userData={kind:'visual',featureId:'sketch'};engine.helpers.add(geometry);

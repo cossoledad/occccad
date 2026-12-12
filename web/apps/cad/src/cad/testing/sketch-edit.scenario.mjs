@@ -205,6 +205,22 @@ try{
     jobs[3].reject(new Error("final failure"));await Promise.resolve();
     assert.equal(commits.length,1);assert.equal(failures.length,1,"a failed final target is never promoted");
   }
+  {
+    let finish,resolvePreview,clears=0;
+    const drag=new SelectTool(),frames=[];
+    const c={viewport:{...context.viewport,clearToolPreview:()=>clears++,
+      sketchReferenceAt:()=>({target:"ENTITY",entityId:"a",subElement:"END"}),
+      previewSketchOperations:()=>new Promise(resolve=>resolvePreview=resolve),
+      showSketchDefinitionCandidate:(_,value,source)=>frames.push({value,source}),
+      commitSketchOperations:()=>new Promise(resolve=>finish=resolve)}};
+    drag.pointerDown(pointer(10,0),c);drag.pointerMove(pointer(15,0,"move"),c);
+    assert.equal(frames[0].source,"pointer");
+    drag.pointerUp(pointer(15,0,"up"),c);
+    resolvePreview({entities:[]});await Promise.resolve();
+    assert.equal(frames.length,1,"released gesture rejects late results");
+    assert.equal(clears,0,"keep the visible drag frame while committing");
+    finish();await Promise.resolve();assert.equal(clears,1);
+  }
   const endpointDrag=new SelectTool();context.viewport.sketchReferenceAt=()=>({target:"ENTITY",entityId:"b",subElement:"END",pointId:"arc-end"});
   endpointDrag.pointerDown(pointer(10,10),context);endpointDrag.pointerMove(pointer(13,14,"move"),context);endpointDrag.pointerUp(pointer(13,14,"up"),context);
   assert.equal(operations.at(-1)[0].type,"UPDATE_ENTITY_POINT");assert.equal(operations.at(-1)[0].subElement,"END");assert.equal(operations.at(-1)[0].entityId,"b");assert.deepEqual(operations.at(-1)[0].point,{x:13,y:14});
