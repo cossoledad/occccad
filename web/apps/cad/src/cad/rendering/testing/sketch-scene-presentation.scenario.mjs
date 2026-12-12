@@ -37,5 +37,9 @@ try{
  present([{...selected,occurrencePath:'b'}],null);assert.equal(constraint.visible,false);
  present([{...selected,versionId:'older'}],null);assert.equal(constraint.visible,false);
  present([],null,true);assert.equal(constraint.visible,true);
+ const dimension=new T.Group();dimension.userData.sketchAnnotation={id:'length',kind:'LENGTH',references:constraint.userData.sketchAnnotation.references};root.add(dimension);
+ present([],null);assert.equal(dimension.visible,true);
+ showSketchAnnotations(root,false,true,[{...active,kind:'sketch-constraint',constraintId:'horizontal'}],selected,hidden,()=>assert.fail());
+ assert.equal(dimension.visible,false);assert.equal(constraint.visible,false,'even tree selection cannot reveal an inactive annotation');
  hidden.add(constraint);present([selected],null,true);assert.equal(constraint.visible,false,'definition preview owns its hidden authoritative annotations');
 }finally{await server.close()}

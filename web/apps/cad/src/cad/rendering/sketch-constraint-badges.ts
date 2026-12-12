@@ -52,15 +52,42 @@ export function arrangeSketchConstraintBadges(root: THREE.Object3D): void {
   });
   if (!badges.length) return;
   badges.sort((a, b) => Number(Boolean(b.material.issue)) - Number(Boolean(a.material.issue)));
-  registerScreenLineUpdate(root, (camera, width, height) => placeBadges(badges, camera, width, height));
+  registerScreenLineUpdate(root, (camera, width, height) => {
+    if (root.visible && badges.some(badge => badge.parent?.visible)) placeBadges(badges, camera, width, height, root);
+  });
 }
 
-function placeBadges(badges: Badge[], camera: THREE.Camera, width: number, height: number): void {
+function placeBadges(badges: Badge[], camera: THREE.Camera, width: number, height: number, root?: THREE.Object3D): void {
   if (!width || !height) return;
   const cells = new Map<string, ScreenPoint[]>();
   const projected = new THREE.Vector3();
   const key = (x: number, y: number) => `${x}:${y}`;
   const cell = (value: number) => Math.floor(value / gap);
+  const reserve = (x: number, y: number) => {
+    const cellKey = key(cell(x), cell(y));
+    const occupants = cells.get(cellKey) ?? [];
+    occupants.push({x, y});
+    cells.set(cellKey, occupants);
+  };
+  // Dimension groups can be replaced by a drag without rebuilding the
+  // sketch. Sample their current baselines in the same CSS-pixel slot map.
+  const axis = new THREE.Vector3();
+  for (const group of root?.children ?? []) {
+    if (!group.visible || !(group instanceof THREE.Group)) continue;
+    const label = group.children.find(child => child.userData.sketchDimensionLabel);
+    if (!label?.visible) continue;
+    projected.setFromMatrixPosition(label.matrixWorld).project(camera);
+    if (projected.z < -1 || projected.z > 1) continue;
+    const x = (projected.x + 1) * width / 2, y = (1 - projected.y) * height / 2;
+    axis.setFromMatrixColumn(label.matrixWorld, 0).transformDirection(camera.matrixWorldInverse);
+    // Leave a short visible length of leader on both sides of the text.
+    const span = label.userData.screenSize.width + SKETCH_BADGE_SIZE;
+    const steps = Math.max(1, Math.ceil(span / (gap / 2)));
+    for (let i = 0; i <= steps; i++) {
+      const shift = span * (i / steps - .5);
+      reserve(x + shift * axis.x, y - shift * axis.y);
+    }
+  }
   const available = (x: number, y: number) => {
     const cx = cell(x), cy = cell(y);
     for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) {
@@ -91,10 +118,7 @@ function placeBadges(badges: Badge[], camera: THREE.Camera, width: number, heigh
         return x >= inset && x <= width - inset && y >= inset && y <= height - inset && available(x, y);
       }) ?? slots[0];
       const x = baseX + slot[0] * stepX, y = baseY + slot[1] * stepY;
-      const cellKey = key(cell(x), cell(y));
-      const occupants = cells.get(cellKey) ?? [];
-      occupants.push({x, y});
-      cells.set(cellKey, occupants);
+      reserve(x, y);
       projected.set(x * 2 / width - 1, 1 - y * 2 / height, projected.z).unproject(camera);
       badge.worldToLocal(projected);
       positions.setXYZ(index, projected.x, projected.y, projected.z);

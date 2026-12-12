@@ -4,7 +4,7 @@ import { DEFAULT_GRID_VISIBILITY, normalizeGridVisibility, type GridVisibility, 
 import { normalizePanelPosition, type PanelPosition } from "../utils/panel-position";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { DEFAULT_CAPTURE_SETTINGS, normalizeCaptureSettings, type CaptureSettings,
+import { ALL_CAPTURE_SETTINGS, DEFAULT_CAPTURE_SETTINGS, normalizeCaptureSettings, type CaptureSettings,
   type SelectionCaptureKind, type SketchSnapCaptureKind } from "../cad/interaction/capture-settings";
 import type { NavigationProfileID } from "../cad/navigation/navigation-profile";
 import { migrateTreeVisibilityOverrides, type TreeVisibilityOverrides } from "../cad/interaction/tree-visibility";
@@ -112,11 +112,21 @@ export function migrateUIPreferences(persisted:unknown,version:number) {
         sceneSettings.azimuth=DEFAULT_SCENE_SETTINGS.azimuth;sceneSettings.elevation=DEFAULT_SCENE_SETTINGS.elevation;
       }
     }
-    return { ...value, sceneSettings,creationDefaults, sketchLabelPositions: version>=13?(value.sketchLabelPositions??{}):{}, gridVisibility:normalizeGridVisibility(value.gridVisibility), referenceVisibility: normalizeReferenceVisibility(value.referenceVisibility), solidDisplay: normalizeSolidDisplaySettings(value.solidDisplay ?? value.renderMode), commandDialogPositions, treeVisibilityOverrides: migrateTreeVisibilityOverrides(value),
+    const gridVisibility = normalizeGridVisibility(value.gridVisibility);
+    const captureSettings = normalizeCaptureSettings(value.captureSettings);
+    // v16 stored defaults even when the user never visited the sketch settings.
+    // Preserve custom snap filters and the independently configured scene grid.
+    if (version < 17) {
+      gridVisibility.sketch = DEFAULT_GRID_VISIBILITY.sketch;
+      if (ALL_CAPTURE_SETTINGS.sketch.every(kind => captureSettings.sketch.includes(kind))) {
+        captureSettings.sketch = [...DEFAULT_CAPTURE_SETTINGS.sketch];
+      }
+    }
+    return { ...value, sceneSettings,creationDefaults, showAllSketchConstraints: version < 17 || value.showAllSketchConstraints !== false, sketchLabelPositions: version>=13?(value.sketchLabelPositions??{}):{}, gridVisibility, referenceVisibility: normalizeReferenceVisibility(value.referenceVisibility), solidDisplay: normalizeSolidDisplaySettings(value.solidDisplay ?? value.renderMode), commandDialogPositions, treeVisibilityOverrides: migrateTreeVisibilityOverrides(value),
       structureTreeWidth: clampStructureTreeWidth(value.structureTreeWidth),
       navigationProfile: value.navigationProfile === "catia" || value.navigationProfile === "solidworks" ? value.navigationProfile : "default",
       catiaRotationSphereVisible: value.catiaRotationSphereVisible === true,
-      captureSettings: normalizeCaptureSettings(value.captureSettings),
+      captureSettings,
       visualPrecision: normalizeVisualPrecision(value.visualPrecision),
       displayLengthUnit: normalizeDisplayLengthUnit(value.displayLengthUnit), documentLengthUnits } as UIPreferences;
 }
@@ -128,7 +138,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
     solidDisplay:normalizeSolidDisplaySettings(value.solidDisplay),referenceVisibility:normalizeReferenceVisibility(value.referenceVisibility),
     gridVisibility:normalizeGridVisibility(value.gridVisibility),captureSettings:normalizeCaptureSettings(value.captureSettings),visualPrecision:normalizeVisualPrecision(value.visualPrecision),displayLengthUnit:normalizeDisplayLengthUnit(value.displayLengthUnit)}),
   sketchLabelPositions: {},
-  showAllSketchConstraints: false,
+  showAllSketchConstraints: true,
   setShowAllSketchConstraints: value => set({showAllSketchConstraints:value}),
   setSketchLabelPosition: (documentId,sketchId,constraintId,position,anchor) => {
     if(!documentId||!sketchId||!constraintId||!Number.isFinite(position.x)||!Number.isFinite(position.y))return;
@@ -171,8 +181,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   toggleSketchSnap: (kind) => set((state) => ({ captureSettings: { ...state.captureSettings,
     sketch: state.captureSettings.sketch.includes(kind)
       ? state.captureSettings.sketch.filter((item) => item !== kind) : [...state.captureSettings.sketch, kind] } })),
-  captureAll: () => set({ captureSettings: { ...DEFAULT_CAPTURE_SETTINGS,
-    selection: [...DEFAULT_CAPTURE_SETTINGS.selection], sketch: [...DEFAULT_CAPTURE_SETTINGS.sketch] } }),
+  captureAll: () => set({ captureSettings: structuredClone(ALL_CAPTURE_SETTINGS) }),
   capturePointsOnly: () => set({ captureSettings: { enabled: true, selection: ["POINT"],
     sketch: ["GRID", "ORIGIN", "POINT", "ENDPOINT", "CENTER", "MIDPOINT"] } }),
   setDisplayLengthUnit: (displayLengthUnit) => set({ displayLengthUnit }),
@@ -183,7 +192,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   }),
 }), {
   name: "occccad.ui-preferences.v1",
-  version: 16,
+  version: 17,
   migrate: migrateUIPreferences,
   partialize: (state) => ({ sceneSettings:state.sceneSettings,creationDefaults:state.creationDefaults, sketchLabelPositions:state.sketchLabelPositions, gridVisibility:state.gridVisibility, referenceVisibility: state.referenceVisibility, solidDisplay: state.solidDisplay, commandDialogPositions: state.commandDialogPositions, inspectorOpen: state.inspectorOpen, toolbarLayouts: state.toolbarLayouts,
     treeVisibilityOverrides: state.treeVisibilityOverrides, structureTreeWidth: state.structureTreeWidth,

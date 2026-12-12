@@ -7,7 +7,7 @@ function prune(){
   let unused=[...cache.values()].filter(value=>value.users===0).length;
   for(const [key,value] of cache){if(unused<=unusedLimit)break;if(value.users)continue;value.glyph.dispose();cache.delete(key);unused--;}
 }
-/** Neutral text mask. The annotation material supplies the plate and ink. */
+/** Neutral text mask. The surrounding padding also defines the break in the leader. */
 export function acquireDimensionLabelTextures(text:string){
   const dpr=Math.max(2,Math.min(4,globalThis.devicePixelRatio||2));
   const key=JSON.stringify([text,dpr,uiTokens.fontFamily,uiTokens.fontDimension]);

@@ -1,12 +1,12 @@
 import { formatDimensionLabelText } from "../sketch/dimension-value-format";
 import { acquireDimensionLabelTextures } from "./dimension-label-textures";
 import { colorNumber, palette } from "../../design/visual-tokens";
-import { SKETCH_FEEDBACK_ORDER,SKETCH_ELEMENT_STYLE } from "./sketch-feedback-style";
-import { registerScreenLineUpdate, screenSpaceEndpoint } from "./screen-space-lines";
+import { SKETCH_FEEDBACK_ORDER } from "./sketch-feedback-style";
+import { registerScreenLineUpdate } from "./screen-space-lines";
 import * as THREE from "three";
 import type { SketchConstraint, SketchEntity, SketchFeature, Vec2 } from "../../types";
 import { buildSketchConstraintLayout } from "../sketch/sketch-constraint-layout";
-import { makeOcclusionVisibleSegments, updateHighlightLineResolution } from "./interaction-highlight";
+import { makeDimensionLeader } from "./sketch-dimension-leader";
 import { perspectiveWorldUnitsPerCssPixel, worldUnitsPerCssPixel } from "./viewport-metrics";
 import { SketchAnnotationMaterial, type SketchAnnotationIssue } from "./sketch-annotation-material";
 import { makeSketchConstraintBadge } from "./sketch-constraint-badges";
@@ -24,9 +24,6 @@ export function makeConstraintDimensionLabel(text: string, toWorld?: (point: Vec
   const material = new SketchAnnotationMaterial(textures.glyph, textures.width, textures.height, role, issue);
   material.addEventListener("dispose",textures.release);
   const label = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-  // Position remains the layout/drag anchor. The plate gets a CSS-pixel gap
-  // above the leader, also after the readable half-turn.
-  label.geometry.translate(0,.5+SKETCH_ELEMENT_STYLE.labelGap/textures.height,0);
   if (toWorld) {
     // Keep the baseline aligned with its leader (or angular arc tangent),
     // choosing an upright equivalent in sketch coordinates, never camera facing.
@@ -44,6 +41,7 @@ export function makeConstraintDimensionLabel(text: string, toWorld?: (point: Vec
   // Stay in the support plane and parallel to the leader. The only allowed
   // camera-dependent change is a half-turn to keep the text readable.
   registerScreenLineUpdate(label, (camera, width, height) => {
+    if (label.parent && !label.parent.visible) return;
     label.getWorldPosition(worldPosition);
     const worldPerPixel = worldUnitsPerCssPixel(camera, worldPosition, { cssWidth: width, cssHeight: height, devicePixelRatio: 1 });
     if (toWorld) {
@@ -80,40 +78,16 @@ export function makeSketchConstraintRenderable(
   const role = preview ? "preview" : constraint.reference ? "reference" : "dimension";
   const color = colorNumber(issue === "CONFLICTING" ? palette.invalid : issue === "REDUNDANT" ? palette.redundant
     : preview ? palette.preview : constraint.reference ? palette.dimensionReference : palette.dimensionText);
-  const modelSegments = layout.segments.filter(segment => !segment.screenAnchor);
-  if (modelSegments.length) {
-    const leaders = makeOcclusionVisibleSegments(modelSegments.map(([first, second]) => [toWorld(first), toWorld(second)]),
-      color, SKETCH_ELEMENT_STYLE.dimensionWidth);
-    leaders.material.opacity=SKETCH_ELEMENT_STYLE.dimensionOpacity;
-    leaders.material.userData.sketchDimensionLeader=true;
-    leaders.renderOrder = SKETCH_FEEDBACK_ORDER.leader;
-    updateHighlightLineResolution(leaders, viewport.width, viewport.height);
-    group.add(leaders);
-  }
-  for (const segment of layout.segments.filter(segment => segment.screenAnchor)) {
-    const anchor = toWorld(segment[0]), toward = toWorld(segment[1]);
-    const arrow = makeOcclusionVisibleSegments([[anchor, toward]], color, SKETCH_ELEMENT_STYLE.dimensionWidth);
-    arrow.material.opacity=SKETCH_ELEMENT_STYLE.dimensionOpacity;
-    arrow.material.userData.sketchDimensionLeader=true;
-    arrow.frustumCulled = false;
-    arrow.renderOrder = SKETCH_FEEDBACK_ORDER.leader;
-    registerScreenLineUpdate(arrow, (camera, cssWidth, cssHeight) => {
-      arrow.material.resolution.set(cssWidth, cssHeight);
-      const worldAnchor = anchor.clone().applyMatrix4(arrow.matrixWorld);
-      const worldToward = toward.clone().applyMatrix4(arrow.matrixWorld);
-      const end = arrow.worldToLocal(screenSpaceEndpoint(worldAnchor, worldToward, camera, cssWidth, cssHeight, 9));
-      const ends = arrow.geometry.getAttribute("instanceEnd");
-      ends.setXYZ(0, end.x, end.y, end.z); ends.needsUpdate = true;
-      arrow.geometry.computeBoundingBox(); arrow.geometry.computeBoundingSphere();
-    });
-    updateHighlightLineResolution(arrow, viewport.width, viewport.height);
-    group.add(arrow);
-  }
   if (layout.label) {
     const label = makeConstraintDimensionLabel(layout.label.text, toWorld, layout.label.direction, role, issue);
     label.position.copy(toWorld(layout.label.position));
     label.renderOrder = SKETCH_FEEDBACK_ORDER.label;
     group.add(label);
+    if (layout.segments.length) {
+      const leader = makeDimensionLeader(layout.segments, label, toWorld, color);
+      leader.material.resolution.set(viewport.width, viewport.height);
+      group.add(leader);
+    }
   }
   return group;
 }

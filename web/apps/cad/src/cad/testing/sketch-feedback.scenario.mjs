@@ -53,9 +53,10 @@ try {
  for(const state of ['default','hover','selected','default','hover','default']){
   engine.applyHighlight(label,state);
   adapter.apply(label,colors);
-  assert.equal(label.material.uniforms.uOpacity.value,1,'active annotations have an opaque backing');
-  assert.equal(label.children.length,0,'the text and backing share a single pickable label');
-  assert.equal(label.material.uniforms.uInk.value.getHex(),colors.dimension,'interaction preserves the dimension ink');
+  assert.equal(label.material.uniforms.uOpacity.value,1,'active text is at full opacity');
+  assert.equal(label.children.length,0,'a single pickable label');
+  assert.equal(label.material.uniforms.uInk.value.getHex(),state==='hover'?colors.hover:state==='selected'?colors.selected:colors.dimension);
+  assert.equal(label.material.defines.SKETCH_BADGE,undefined,'dimension values have no frame or fill');
   assert.equal(label.material.uniforms.uFill.value.getHex(),colors.annotationFill);
   assert.equal(label.material.uniforms.uBorder.value.getHex(),state==='hover'?colors.hover:state==='selected'?colors.selected:colors.annotationBorder);
  }
@@ -74,7 +75,7 @@ try {
  const diagnosticInk=diagnostic.children.find(c=>c.userData.sketchDimensionLabel).material.uniforms.uInk.value;
  engine.applyHighlight(diagnostic,'selected');adapter.apply(diagnostic,colors);assert.equal(diagnosticInk.getHex(),colors.invalid,'selection preserves diagnostic ink');engine.applyHighlight(diagnostic,'default');adapter.apply(diagnostic,colors);assert.equal(diagnosticInk.getHex(),colors.invalid,'reset preserves diagnostic state color');
  const root=new THREE.Group();root.add(label);const camera=new THREE.OrthographicCamera(-50,50,50,-50,.1,1000);camera.position.set(0,-100,0);camera.up.set(0,0,1);camera.lookAt(0,0,0);updateScreenLines(root,camera,800,600);const beforeScale=label.scale.y,beforeQuaternion=label.quaternion.clone();camera.zoom=2;camera.updateProjectionMatrix();camera.position.set(50,-100,30);camera.lookAt(0,0,0);updateScreenLines(root,camera,800,600);assert(Math.abs(label.scale.y-beforeScale/2)<1e-12);assert(label.quaternion.equals(beforeQuaternion),'orbit never billboards a sketch label');
- label.geometry.computeBoundingBox();const bottom=label.geometry.boundingBox.min.y*label.userData.screenSize.height;assert(Math.abs(bottom-3)<1e-6,'glyph quad clears its layout anchor by three CSS pixels at any zoom');
+ label.geometry.computeBoundingBox();assert.equal(label.geometry.boundingBox.getCenter(new THREE.Vector3()).length(),0,'the glyph quad is centered on its layout anchor');
  // Camera roll may reverse reading direction, but only a plane-preserving half-turn is allowed.
  camera.rotateZ(Math.PI);updateScreenLines(root,camera,800,600);
  const uprightNormal=new THREE.Vector3(0,0,1).applyQuaternion(label.quaternion);assert(uprightNormal.distanceTo(normal)<1e-12);
@@ -110,10 +111,11 @@ try {
  Object.assign(engine,{activeToolID:'select',captureSettings:DEFAULT_CAPTURE_SETTINGS,screenStableReferences:new Map(),pointer:new THREE.Vector2(),raycaster:new THREE.Raycaster(),navigation:{target:new THREE.Vector3()},selectable:new Map(),moveInteraction:{hasUncommittedFinal:false},moveManipulator:{detach(){}},updateSketchContextVisibility(){},applyTreeVisibility(){},cancelMovePreviewGesture(){},emitDebugState(){},callbacks:{selectionsChanged:items=>{canonical=items;}}});engine.renderer.getPixelRatio=()=>1;
  camera.position.set(0,0,100);camera.up.set(0,1,0);camera.lookAt(0,0,0);camera.zoom=1;camera.updateProjectionMatrix();camera.updateMatrixWorld();
  const feature=engine.view.part.features[0];feature.sketch.solve={};feature.sketch.entities.unshift({...entities[0],id:'support',role:'CONSTRUCTION'});feature.sketch.constraints[0].labelPosition={x:20,y:5};engine.addSketch(feature,true,engine.view);engine.scene.add(engine.helpers);
+ engine.sceneObjects={sketchObjects:engine.helpers.children};engine.refreshSketchAnnotations();
  const rendered=engine.selectable.get('visual:root:sketch:a'),support=engine.selectable.get('visual:root:sketch:support');assert.equal(rendered.renderOrder,order.geometry);assert.equal(support.renderOrder,order.construction);assert(support.material.transparent&&rendered.material.transparent);
  const screen=([x,y])=>{const p=new THREE.Vector3(x,y,0).project(camera);return [(p.x+1)*400,(1-p.y)*300];};
  assert.equal(engine.hitTest(...screen([20,10])).entityId,'a','normal viewport selection agrees with typed role picking at overlapping construction geometry');
- const annotation=engine.selectable.get('sketch-constraint:root:sketch:constraint:length').children.find(c=>c.userData.sketchDimensionLabel);annotation.geometry.computeBoundingBox();const annotationCenter=annotation.geometry.boundingBox.getCenter(new THREE.Vector3());annotation.localToWorld(annotationCenter);assert.equal(engine.hitTest(...screen([annotationCenter.x,annotationCenter.y])).kind,'sketch-constraint','actual raised dimension text remains explicitly selectable');
+ const annotation=engine.selectable.get('sketch-constraint:root:sketch:constraint:length').children.find(c=>c.userData.sketchDimensionLabel);annotation.geometry.computeBoundingBox();const annotationCenter=annotation.geometry.boundingBox.getCenter(new THREE.Vector3());annotation.localToWorld(annotationCenter);assert.equal(engine.hitTest(...screen([annotationCenter.x,annotationCenter.y])).kind,'sketch-constraint','centered dimension text remains explicitly selectable');
  engine.selectSketchMarquee({x:470,y:230},{x:650,y:250},false);assert.deepEqual(engine.selected.map(selection=>selection.entityId),['support','a']);assert.equal(canonical[1].documentId,'part');assert.equal(canonical[1].bodyId,'body');engine.selectSketchMarquee({x:470,y:170},{x:650,y:190},true);assert.deepEqual(engine.selected.map(selection=>selection.entityId),['support','a','b']);
  // Real tool phases publish separate candidate/selection feedback, with no writes on hover.
  let hit=ref('b'),state;const hover=[],sent=[],selection=[];

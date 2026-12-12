@@ -16,6 +16,6 @@ export const SPLINE_CONTROL_FEEDBACK = { size: 12, haloSize: 16, pickRadius: 13 
 
 export const SKETCH_ELEMENT_STYLE={
  pointSize:16, pointCenterRadius:3.24, endpointSize:10, profileWidth:2.5, constructionWidth:2, externalWidth:2.5,
- dimensionWidth:1.2, dimensionOpacity:.86, labelGap:3,
+ dimensionWidth:1.2, dimensionOpacity:.86,
  gridOpacity:.65,
 } as const;

@@ -14,10 +14,15 @@ export type CaptureSettings = {
   sketch: SketchSnapCaptureKind[];
 };
 
-export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
+export const ALL_CAPTURE_SETTINGS: CaptureSettings = {
   enabled: true,
   selection: [...SELECTION_CAPTURE_KINDS],
   sketch: [...SKETCH_SNAP_KINDS],
+};
+
+export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
+  ...ALL_CAPTURE_SETTINGS,
+  sketch: SKETCH_SNAP_KINDS.filter(kind => kind !== "GRID"),
 };
 
 export function selectionCaptureKind(selection: Exclude<Selection, null>): SelectionCaptureKind {
@@ -51,6 +56,6 @@ export function normalizeCaptureSettings(value: Partial<CaptureSettings> | undef
   return {
     enabled: value?.enabled ?? true,
     selection: selection ? [...new Set(selection)] : [...SELECTION_CAPTURE_KINDS],
-    sketch: sketch ? [...new Set(sketch)] : [...SKETCH_SNAP_KINDS],
+    sketch: sketch ? [...new Set(sketch)] : [...DEFAULT_CAPTURE_SETTINGS.sketch],
   };
 }

@@ -1,6 +1,6 @@
 import { SPLINE_CONTROL_FEEDBACK } from "../rendering/sketch-feedback-style";
 import type { SketchEntity, Vec2 } from "../../types";
-import type { SketchSnapCaptureKind } from "./capture-settings";
+import { DEFAULT_CAPTURE_SETTINGS, type SketchSnapCaptureKind } from "./capture-settings";
 import { sampleSketchEntity, splineEditablePoints, splineEditablePointIDs } from "../sketch/sketch-geometry";
 
 export type SketchSnapKind = "ORIGIN" | "POINT" | "ENDPOINT" | "CENTER" | "MIDPOINT" | "CURVE" | "INTERSECTION" | "GRID";
@@ -42,7 +42,7 @@ function projectToCurve(point: Vec2, sampled: Vec2[]): Vec2 | undefined {
 
 export function resolveSketchSnap(raw: Vec2, entities: SketchEntity[], pixelsPerUnit: number,
   gridSpacing = 10, thresholdPixels = 11,
-  enabled: readonly SketchSnapCaptureKind[] = ["GRID", "ORIGIN", "POINT", "ENDPOINT", "CENTER", "MIDPOINT", "INTERSECTION", "CURVE"],
+  enabled: readonly SketchSnapCaptureKind[] = DEFAULT_CAPTURE_SETTINGS.sketch,
   project?: (point: Vec2) => Vec2, draftPoints: readonly Vec2[] = []): SketchSnapResult | undefined {
   const scale = Math.max(pixelsPerUnit, 1.0e-6);
   const candidates: Candidate[] = [];

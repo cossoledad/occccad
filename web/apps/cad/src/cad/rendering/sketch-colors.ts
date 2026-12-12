@@ -22,7 +22,7 @@ const light:Record<keyof typeof dark,string> = {
   profile:"#20384f", construction:"#526d8b", external:"#076b86", underconstrained:"#185aac",
   solved:"#146344", invalid:"#b7203f", redundant:"#7936a0",
   openEndpoint:"#a05c13",
-  dimension:"#6e5016", reference:"#56627a", grid:"#526f87",
+  dimension:"#503707", reference:"#303e56", grid:"#526f87",
   constraint:"#233b56", annotationFill:"#f8fbff", annotationBorder:"#899db3",
   solidContext:"#b5c0ce",
   x:"#b5283e", y:"#1b6d45", z:"#2e56bb", vertex:"#243a51",

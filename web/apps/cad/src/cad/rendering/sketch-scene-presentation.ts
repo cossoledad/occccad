@@ -33,13 +33,17 @@ export function showSketchAnnotations(root: THREE.Object3D, active: boolean, sho
     }
     const constraint: SketchConstraint | undefined = object.userData.sketchAnnotation;
     if (!constraint) continue;
+    if (!active || hidden.has(object)) {
+      object.visible = false;
+      continue;
+    }
     const hoveredRelation = scopedHovered && related(constraint, scopedHovered);
     const selectedRelation = scopedSelected.some(selection => related(constraint, selection));
     const direct = scopedHovered?.kind === "sketch-constraint" && hoveredRelation
       || scopedSelected.some(selection => selection.kind === "sketch-constraint" && selection.constraintId === constraint.id);
-    object.visible = !hidden.has(object) && (isDimensionConstraintKind(constraint.kind) || direct
-      || active && (showAll || Boolean(object.userData.sketchAnnotationIssue) || selectedRelation || Boolean(hoveredRelation)));
-    if (object.visible && active && !direct) {
+    object.visible = showAll || isDimensionConstraintKind(constraint.kind) || direct
+      || Boolean(object.userData.sketchAnnotationIssue) || selectedRelation || Boolean(hoveredRelation);
+    if (object.visible && !direct) {
       if (selectedRelation) highlight(object, "selected");
       else if (hoveredRelation) highlight(object, "hover");
     }

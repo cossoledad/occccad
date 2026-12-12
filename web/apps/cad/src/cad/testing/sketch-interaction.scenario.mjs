@@ -311,7 +311,8 @@ try {
     point: [20, 0], kind: "ENDPOINT", distancePixels: undefined, entityId: "line-a", subElement: "END",
   });
   assert.ok(Math.abs(endpointSnap.distancePixels - Math.hypot(0.6, 0.2) * 10) < 1e-10);
-  assert.equal(resolveSketchSnap([30.1, 24.9], [], 1)?.kind, "GRID");
+  assert.equal(resolveSketchSnap([30.1, 24.9], [], 1), undefined);
+  assert.equal(resolveSketchSnap([30.1, 24.9], [], 1, 10, 11, ["GRID"])?.kind, "GRID");
   assert.equal(resolveSketchSnap([10.2, 0.6], snapEntities, 10)?.kind, "MIDPOINT");
   assert.equal(resolveSketchSnap([0.1, 0.1], snapEntities, 10, 10, 11, ["GRID"])?.kind, "GRID");
   assert.equal(resolveSketchSnap([19.9, 0.1], snapEntities, 10, 10, 11, ["MIDPOINT"]), undefined);

@@ -1784,7 +1784,19 @@ test('sketch interaction angular sectors, reflex, reversed endpoints and text-on
  await choose(true);await page.getByRole('button',{name:'工具选项',exact:true}).click();const options=page.getByRole('dialog',{name:'工具选项',exact:true});await options.getByRole('combobox',{name:'角度区域',exact:true}).click();await page.locator('.ant-select-dropdown:visible').getByText('反角',{exact:true}).click();await page.getByRole('button',{name:'工具选项',exact:true}).click();await clickReadySketchWorld(page,[10,40,0]);d=page.getByRole('dialog',{name:'编辑角度尺寸',exact:true});await expect(d.getByLabel('尺寸值或表达式')).toHaveValue('210');await d.getByLabel('尺寸值或表达式').fill('105 deg * 2');await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
  const saved=await sketchView(page,seed.id),c=saved.s.constraints.find((c:any)=>c.kind==='ANGLE');expect(c.value).toBeCloseTo(210,6);expect(c.angleSector).toBeTruthy();await page.screenshot({path:testInfo.outputPath('reflex-angle-210.png')});
  await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.sketchModal.visible)).toBe(false);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.pendingVisualSnapshot)).toBe(false);await expect.poll(()=>page.evaluate(()=>!!(window as any).__cameraEngine.sketchCommitPending||!!(window as any).__cameraEngine.sketchReceipt)).toBe(false);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.tools.activeToolID)).toBe('select');await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.sketchView()?.document.versionId)).toBe(saved.v.document.versionId);
- const hint=await worldScreen(page,[10,40,0]),to=await worldScreen(page,[70,10,0]);const from=await page.evaluate(({hint,id})=>{const e=(window as any).__cameraEngine,r=e.renderer.domElement.getBoundingClientRect();for(let dy=-20;dy<=20;dy+=2)for(let dx=-20;dx<=20;dx+=2){const x=hint.x+dx,y=hint.y+dy;if(document.elementFromPoint(x,y)!==e.renderer.domElement)continue;const hit=e.hitTest(x-r.x,y-r.y);if(hit?.kind==='sketch-constraint'&&hit.constraintId===id)return {x,y}}}, {hint,id:c.id});expect(from,'rendered angle label must be pickable').toBeTruthy();await page.mouse.move(from!.x,from!.y);await page.mouse.down();await page.mouse.move(to.x,to.y,{steps:8});await page.mouse.up();const labelPosition=()=>page.evaluate(async ids=>{const {useUIPreferences,sketchLabelPositionKey}=await import('/src/state/ui-preferences.ts');return useUIPreferences.getState().sketchLabelPositions[sketchLabelPositionKey(...ids)]},[seed.id,seed.sketch,c.id]);await expect.poll(labelPosition).toBeTruthy();expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);const dragged=await sketchView(page,seed.id),after=dragged.s.constraints.find((v:any)=>v.id===c.id);expect(after.angleSector).toEqual(c.angleSector);expect(after.value).toBeCloseTo(210,6);expect(dragged.s.entities).toEqual(saved.s.entities);
+ const to=await worldScreen(page,[70,10,0]);
+ const from=await page.evaluate(id=>{
+   const e=(window as any).__cameraEngine,r=e.renderer.domElement.getBoundingClientRect();
+   let center;
+   e.helpers.traverseVisible((o:any)=>{
+     if(!o.userData.sketchDimensionLabel||o.userData.constraintId!==id)return;
+     const p=o.getWorldPosition(e.camera.position.clone()).project(e.camera);
+     const x=(1+p.x)*r.width/2,y=(1-p.y)*r.height/2;
+     if(e.hitTest(x,y)?.constraintId===id)center={x:r.x+x,y:r.y+y};
+   });
+   return center as {x:number;y:number}|undefined;
+ },c.id);
+ expect(from,'rendered angle label must be pickable').toBeTruthy();await page.mouse.move(from!.x,from!.y);await page.mouse.down();await page.mouse.move(to.x,to.y,{steps:8});await page.mouse.up();const labelPosition=()=>page.evaluate(async ids=>{const {useUIPreferences,sketchLabelPositionKey}=await import('/src/state/ui-preferences.ts');return useUIPreferences.getState().sketchLabelPositions[sketchLabelPositionKey(...ids)]},[seed.id,seed.sketch,c.id]);await expect.poll(labelPosition).toBeTruthy();expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);const dragged=await sketchView(page,seed.id),after=dragged.s.constraints.find((v:any)=>v.id===c.id);expect(after.angleSector).toEqual(c.angleSector);expect(after.value).toBeCloseTo(210,6);expect(dragged.s.entities).toEqual(saved.s.entities);
  await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.some((v:any)=>v.id===c.id)).toBe(false);await page.getByRole('button',{name:'重做',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.some((v:any)=>v.id===c.id)).toBe(true);await page.reload();await expect(page.locator('canvas')).toBeVisible();expect((await sketchView(page,seed.id)).s.constraints.find((v:any)=>v.id===c.id)).toEqual(after);expect(errors).toEqual([]);
 });
 
@@ -1831,8 +1843,8 @@ test('sketch display points, construction, dimensions and theme remain readable 
    if(o.userData.entityId===ids.point&&o.isPoints)points.push({order:o.renderOrder,shape:uniforms.uMarkerShape.value,center:uniforms.uCenterColor.value.getHex()});
    if(o.userData.sketchDimensionLabel){
     o.geometry.computeBoundingBox();
-    labels.push({id:o.userData.constraintId,bottom:o.geometry.boundingBox.min.y*o.userData.screenSize.height,
-      ink:uniforms.uInk.value.getHex(),fill:uniforms.uFill.value.getHex()});
+    labels.push({id:o.userData.constraintId,anchor:o.position.toArray(),center:o.geometry.boundingBox.getCenter(o.position.clone()).length(),
+      ink:uniforms.uInk.value.getHex(),visible:o.parent.visible,framed:!!o.material.defines.SKETCH_BADGE});
    }
    if(o.material?.userData.sketchDimensionLeader)leaders.push(o.renderOrder);
    if(o.userData.sketchProfileMarker)profileMarkers.push({kind:o.userData.sketchProfileMarker,visible:o.visible,shape:uniforms.uMarkerShape.value});
@@ -1845,7 +1857,7 @@ test('sketch display points, construction, dimensions and theme remain readable 
   });
   const surface=[...e.solidBindings.values()][0]?.mesh.material;
   const face=Array.isArray(surface)?surface[0]:surface;
-  return {points,labels,leaders,badges,profileMarkers,face:face&&{display:face.color.getHex(),base:face.userData.baseColor}};
+  return {points,labels,leaders,badges,profileMarkers,grid:e.sketchGrid.object.visible,snap:e.captureSettings.sketch,face:face&&{display:face.color.getHex(),base:face.userData.baseColor}};
  },seed);
  const theme=async(name:string)=>{
   await page.getByRole('button',{name:'选项',exact:true}).click();const d=page.getByRole('dialog',{name:'选项',exact:true});
@@ -1856,10 +1868,15 @@ test('sketch display points, construction, dimensions and theme remain readable 
  await theme('深色工程');
  const initial=await inspect();
  expect(initial.points[0]).toMatchObject({order:50,shape:1});expect(initial.labels.length).toBeGreaterThanOrEqual(3);
- for(const label of initial.labels)expect(label.bottom).toBeCloseTo(3,4);
+ for(const label of initial.labels)expect(label).toMatchObject({center:0,visible:true,framed:false});
+ expect(initial.grid).toBe(false);expect(initial.snap).not.toContain('GRID');expect(initial.snap).toContain('ENDPOINT');
  expect(initial.leaders.every(v=>v<20)).toBe(true);expect(initial.face?.display).not.toBe(initial.face?.base);
  expect(initial.profileMarkers).toContainEqual({kind:'open',visible:true,shape:4});
- expect(initial.badges.find(b=>b.id==='horizontal')).toMatchObject({visible:false,alpha:true});
+ expect(initial.badges.find(b=>b.id==='horizontal')).toMatchObject({visible:true,alpha:true});
+ expect(initial.badges.every(b=>b.visible)).toBe(true);
+ const toggle=page.getByRole('button',{name:'显示全部几何约束'});
+ await expect(toggle).toHaveAttribute('aria-pressed','true');await toggle.click();
+ await expect.poll(async()=>(await inspect()).badges.find(b=>b.id==='horizontal').visible).toBe(false);
  const line=await worldScreen(page,[40,10,0]);await page.mouse.move(line.x,line.y);
  await expect.poll(async()=>(await inspect()).badges.find(b=>b.id==='horizontal').visible).toBe(true);
  await clickReadySketchWorld(page,[40,10,0]);
@@ -1868,21 +1885,47 @@ test('sketch display points, construction, dimensions and theme remain readable 
  expect(Math.max(Math.abs(horizontal.x-parallel.x),Math.abs(horizontal.y-parallel.y))).toBeGreaterThan(22);
  await page.mouse.click(horizontal.x,horizontal.y);await expect.poll(async()=>{const s=await selected();return s?.kind==='sketch-constraint'&&s.constraintId;}).toBe('horizontal');
  await page.keyboard.press('Escape');
- const toggle=page.getByRole('button',{name:'显示全部几何约束'});await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','true');
+ await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','true');
  await expect.poll(async()=>(await inspect()).badges.find(b=>b.id==='center').visible).toBe(true);
  await page.mouse.move(1115,900);await page.screenshot({path:testInfo.outputPath('sketch-dark-annotations.png')});
  await theme('中性工程');
- await expect.poll(async()=>(await inspect()).labels[0].fill).not.toBe(initial.labels[0].fill);
+ await expect.poll(async()=>(await inspect()).labels[0].ink).not.toBe(initial.labels[0].ink);
  await expect.poll(async()=>(await inspect()).face?.display).not.toBe(initial.face?.display);
  await page.mouse.move(1115,900);await page.screenshot({path:testInfo.outputPath('sketch-light-annotations.png')});
+ const from=await worldScreen(page,[40,19,0]),near=await worldScreen(page,[40,11.5,0]);
+ await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(near.x,near.y,{steps:6});await page.mouse.up();
+ await page.mouse.move(1115,900);
+ await expect.poll(async()=>Math.abs((await inspect()).labels.find(a=>a.id==='length').anchor[1]-11.5)).toBeLessThan(.2);
+ const close=await inspect();
+ for(const badge of close.badges)expect(Math.abs(near.y-badge.y)).toBeGreaterThan(11);
+ await page.screenshot({path:testInfo.outputPath('sketch-close-annotations.png')});
+ await page.mouse.click(near.x,near.y);
+ await expect.poll(async()=>(await selected())?.constraintId).toBe('length');
+ await page.keyboard.press('Escape');
  const p=await worldScreen(page,seed.crossing);await page.mouse.move(p.x,p.y);await page.mouse.wheel(0,-180);
  await clickReadySketchWorld(page,seed.crossing);await expect.poll(async()=>(await selected())?.entityId).toBe(seed.point);
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'退出草图',exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.activeSketchID)).toBeUndefined();
  await expect.poll(async()=>{const {face}=await inspect();return face?.display===face?.base;}).toBe(true);
+ await expect.poll(async()=>{const {badges,labels}=await inspect();return [...badges,...labels].some(a=>a.visible)}).toBe(false);
  await expect(toggle).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
  await enterLiveSketch(page,seed);await expect(toggle).toHaveAttribute('aria-pressed','true');
+ await expect.poll(async()=>{const {badges,labels}=await inspect();return [...badges,...labels].filter(a=>a.visible).length}).toBe(initial.badges.length+initial.labels.length);
+ await page.getByRole('button',{name:'选项',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'选项',exact:true});
+ await settings.getByRole('menuitem',{name:'显示',exact:true}).click();
+ await settings.getByRole('checkbox',{name:'显示草图网格'}).check();
+ await expect.poll(async()=>(await inspect()).grid).toBe(true);expect((await inspect()).snap).not.toContain('GRID');
+ await settings.getByRole('menuitem',{name:'导航与捕获'}).click();
+ await settings.getByRole('checkbox',{name:'网格点'}).check();
+ await expect.poll(async()=>(await inspect()).snap).toContain('GRID');
+ await settings.getByRole('button',{name:'恢复当前页默认设置'}).click();
+ await expect.poll(async()=>(await inspect()).snap).not.toContain('GRID');
+ await settings.getByRole('menuitem',{name:'显示',exact:true}).click();
+ await settings.getByRole('button',{name:'恢复当前页默认设置'}).click();
+ await settings.getByRole('button',{name:'关闭',exact:true}).click();
+ await expect.poll(async()=>(await inspect()).grid).toBe(false);
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);expect(errors).toEqual([]);
 });
 

@@ -9,8 +9,24 @@ try {
   const { clampStructureTreeWidth, displayLengthToMillimeters, effectiveLengthUnit, millimetersToDisplayLength,
     normalizeDisplayLengthUnit, normalizeToolbarLayout } = await server.ssrLoadModule("/src/state/ui-preferences.ts");
   const {normalizeGridVisibility}=await server.ssrLoadModule("/src/cad/rendering/display-settings.ts");
-  assert.deepEqual(normalizeGridVisibility(undefined),{scene:true,sketch:true});
+  assert.deepEqual(normalizeGridVisibility(undefined),{scene:true,sketch:false});
   assert.deepEqual(normalizeGridVisibility({scene:false,sketch:true}),{scene:false,sketch:true});
+  const { useUIPreferences, migrateUIPreferences } = await server.ssrLoadModule("/src/state/ui-preferences.ts");
+  const { ALL_CAPTURE_SETTINGS } = await server.ssrLoadModule("/src/cad/interaction/capture-settings.ts");
+  const defaults = useUIPreferences.getState();
+  assert.equal(defaults.showAllSketchConstraints,true);
+  assert.equal(defaults.gridVisibility.sketch,false);
+  assert.deepEqual(defaults.captureSettings.sketch, ALL_CAPTURE_SETTINGS.sketch.filter(kind=>kind!=="GRID"));
+  const prior = {showAllSketchConstraints:false,gridVisibility:{scene:false,sketch:true},captureSettings:ALL_CAPTURE_SETTINGS};
+  const migrated = migrateUIPreferences(prior,16);
+  assert.deepEqual(migrated.gridVisibility,{scene:false,sketch:false});
+  assert.equal(migrated.showAllSketchConstraints,true);
+  assert.deepEqual(migrated.captureSettings.sketch,defaults.captureSettings.sketch);
+  assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["ENDPOINT","GRID"]}},16).captureSettings.sketch,["ENDPOINT","GRID"]);
+  const explicit = migrateUIPreferences(prior,17);
+  assert.equal(explicit.showAllSketchConstraints,false);
+  assert.equal(explicit.gridVisibility.sketch,true);
+  assert.deepEqual(explicit.captureSettings,ALL_CAPTURE_SETTINGS);
   const { normalizePanelPosition, clampPanelPosition } = await server.ssrLoadModule("/src/utils/panel-position.ts");
   assert.equal(normalizePanelPosition({ x: "20", y: 30 }), undefined);
   assert.equal(normalizePanelPosition({ x: Infinity, y: 30 }), undefined);

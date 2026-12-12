@@ -76,14 +76,27 @@ function arrow(tip: Vec2, direction: Vec2, size = 3): ConstraintSegment[] {
   return [1, -1].map(sign => Object.assign([tip, add(base, scale(normal, size * 0.45 * sign))] as const, { screenAnchor: tip }));
 }
 
-function linearDimension(a: Vec2, b: Vec2, text: string, placement?: Vec2): Pick<SketchConstraintLayout, "segments" | "label"> {
-  const direction = normalize(sub(b, a)), normal: Vec2 = [-direction[1], direction[0]];
-  const automatic = Math.max(8, Math.min(18, Math.hypot(...sub(b, a)) * 0.25));
-  const projected = placement ? sub(placement, midpoint(a, b))[0] * normal[0] + sub(placement, midpoint(a, b))[1] * normal[1] : automatic;
-  const offset = placement && Math.abs(projected) < 4 ? (projected < 0 ? -4 : 4) : projected;
+function linearDimension(a: Vec2, b: Vec2, text: string, placement?: Vec2, zeroDirection: Vec2 = [1, 0]): Pick<SketchConstraintLayout, "segments" | "label"> {
+  const length = Math.hypot(...sub(b, a));
+  const direction = length ? scale(sub(b, a), 1 / length) : zeroDirection;
+  const normal: Vec2 = [-direction[1], direction[0]];
+  const delta = placement && sub(placement, a);
+  // The normal component moves both witness endpoints, even through zero.
+  // The tangential component slides the text between those endpoints.
+  const offset = delta ? delta[0] * normal[0] + delta[1] * normal[1] : Math.max(8, Math.min(18, length * 0.25));
+  const along = delta ? Math.min(length, Math.max(0, delta[0] * direction[0] + delta[1] * direction[1])) : length / 2;
   const qa = add(a, scale(normal, offset)), qb = add(b, scale(normal, offset));
   return { segments: [[a, qa], [b, qb], [qa, qb], ...arrow(qa, direction), ...arrow(qb, scale(direction, -1))],
-    label: { text, direction, position: placement ?? add(midpoint(qa, qb), scale(normal, offset < 0 ? -2.5 : 2.5)) } };
+    label: { text, direction, position: add(qa, scale(direction, along)) } };
+}
+
+/** Project to the directed arc without changing the selected (possibly reflex) sector. */
+function angleOnArc(start: number, sweep: number, angle: number): number {
+  const turn = 2 * Math.PI;
+  const sign = sweep < 0 ? -1 : 1;
+  const along = ((angle - start) * sign % turn + turn) % turn;
+  if (along <= Math.abs(sweep)) return angle;
+  return turn - along < along - Math.abs(sweep) ? start : start + sweep;
 }
 
 export function sketchDimensionText(constraint: SketchConstraint): string {
@@ -172,7 +185,8 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
     if (a && b) {
       const projected: Vec2 = constraint.kind === "HORIZONTAL_DISTANCE" ? [b[0], a[1]] : [a[0], b[1]];
       const placement = constraint.labelPosition ? [constraint.labelPosition.x, constraint.labelPosition.y] as Vec2 : undefined;
-      const dimension = linearDimension(a, projected, sketchDimensionText(constraint), placement);
+      const dimension = linearDimension(a, projected, sketchDimensionText(constraint), placement,
+        constraint.kind === "VERTICAL_DISTANCE" ? [0, 1] : [1, 0]);
       segments.push(...dimension.segments); segments[1] = [b, segments[1][1]]; label = dimension.label;
     }
   }
@@ -208,8 +222,10 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
       const opposite = constraint.kind === "DIAMETER" ? add(circular.center, scale(direction, -circular.radius)) : circular.center;
       segments.push([opposite, first], ...arrow(first, sub(opposite, first)));
       if (constraint.kind === "DIAMETER") segments.push(...arrow(opposite, sub(first, opposite)));
-      if (placement) segments.push([first, placement]);
-      label = { text: sketchDimensionText(constraint), direction: placement ? normalize(sub(placement, first)) : direction, position: placement ?? add(midpoint(first, opposite), scale([-direction[1], direction[0]], 3)) };
+      // An outside label extends the same radial leader. Never retrace its
+      // interior when the pointer moves back inside the circle.
+      if (placement && Math.hypot(...sub(placement, circular.center)) > circular.radius) segments.push([first, placement]);
+      label = { text: sketchDimensionText(constraint), direction, position: placement ?? midpoint(first, opposite) };
     }
   }
   if (constraint.kind === "MAJOR_RADIUS" || constraint.kind === "MINOR_RADIUS") {
@@ -231,14 +247,14 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
       let firstAngle=Math.atan2(a[1],a[0]),sweep=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
       if(sector){const arc=sketchAngleSweep(a,b,sector);firstAngle=arc.start;sweep=arc.sweep;}
       const secondAngle=firstAngle+sweep;
-      const radius = placement ? Math.max(6, Math.hypot(...sub(placement, origin)) - 4) : 14;
-      const arc = Array.from({ length: 65 }, (_, index) => firstAngle + (secondAngle - firstAngle) * index / 64)
-        .map((angle) => add(origin, [Math.cos(angle) * radius, Math.sin(angle) * radius]));
+      const delta = placement && sub(placement, origin);
+      const radius = delta ? Math.hypot(...delta) : 14;
+      const angle = delta && radius ? angleOnArc(firstAngle, sweep, Math.atan2(delta[1], delta[0])) : (firstAngle + secondAngle) / 2;
+      const onCircle = (theta: number) => add(origin, [Math.cos(theta) * radius, Math.sin(theta) * radius]);
+      const arc = Array.from({ length: 65 }, (_, index) => onCircle(firstAngle + sweep * index / 64));
       segments.push([origin, arc[0]], [origin, arc.at(-1)!]);
       for (let index = 1; index < arc.length; index++) segments.push([arc[index - 1], arc[index]]);
-      const labelPosition = placement ?? add(origin, [Math.cos((firstAngle + secondAngle) / 2) * (radius + 4), Math.sin((firstAngle + secondAngle) / 2) * (radius + 4)]);
-      const radial = normalize(sub(labelPosition, origin));
-      label = { text: sketchDimensionText(constraint), position: labelPosition, direction: [-radial[1], radial[0]] };
+      label = { text: sketchDimensionText(constraint), position: onCircle(angle), direction: [-Math.sin(angle), Math.cos(angle)] };
     }
   }
   if (definition.dimension === "none") {

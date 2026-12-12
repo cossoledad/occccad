@@ -49,7 +49,7 @@ export function sketchIconMask(key: string): THREE.CanvasTexture | null {
   return texture;
 }
 
-/** A screen-size badge or dimension label. Issue ink and interaction outline
+/** A screen-size badge or dimension label. Issue ink and interaction feedback
  * are independent so selecting a broken constraint leaves its status visible. */
 export class SketchAnnotationMaterial extends THREE.ShaderMaterial {
   private colors?: SketchColors;
@@ -60,6 +60,7 @@ export class SketchAnnotationMaterial extends THREE.ShaderMaterial {
     readonly role: AnnotationRole, readonly issue?: SketchAnnotationIssue) {
     const glyph = role === "constraint" || role === "generated";
     super({
+      defines: glyph ? {SKETCH_BADGE: 1} : {},
       uniforms: {
         uMask: {value: mask}, uSize: {value: new THREE.Vector2(width, height)}, uPointSize: {value: width},
         uInk: {value: new THREE.Color()}, uFill: {value: new THREE.Color()}, uBorder: {value: new THREE.Color()},
@@ -84,16 +85,23 @@ export class SketchAnnotationMaterial extends THREE.ShaderMaterial {
         void main() {
           vec2 uv = ${glyph ? "vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y)" : "vUv"};
           vec2 p = (uv - 0.5) * uSize;
+          #ifdef SKETCH_BADGE
           vec2 q = abs(p) - uSize * 0.5 + vec2(4.0);
           float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 3.4;
           float coverage = 1.0 - smoothstep(-0.5, 0.5, d);
           if (coverage < 0.01) discard;
           float rim = smoothstep(-uBorderWidth - 0.5, -uBorderWidth + 0.5, d);
+          #endif
           float ink = texture2D(uMask, uv).a;
           vec2 mark = p - vec2(uSize.x * 0.5 - 4.1, uSize.y * 0.5 - 4.1);
           if (uIssue == 1.0) ink = max(ink, 1.0 - smoothstep(1.1, 1.8, max(abs(mark.x), abs(mark.y + 0.5) * 0.6)));
           if (uIssue == 2.0) ink = max(ink, 1.0 - smoothstep(1.5, 2.2, abs(mark.x) + abs(mark.y)));
+          #ifdef SKETCH_BADGE
           gl_FragColor = vec4(mix(mix(uFill, uBorder, rim), uInk, ink), coverage * uOpacity);
+          #else
+          if (ink < 0.01) discard;
+          gl_FragColor = vec4(uInk, ink * uOpacity);
+          #endif
           #include <colorspace_fragment>
         }
       `,
@@ -112,7 +120,8 @@ export class SketchAnnotationMaterial extends THREE.ShaderMaterial {
     const issueColor = this.issue === "CONFLICTING" ? colors.invalid : this.issue === "REDUNDANT" ? colors.redundant : undefined;
     const ink = this.role === "dimension" ? colors.dimension : this.role === "reference" || this.role === "generated" ? colors.reference
       : this.role === "preview" ? colors.preview : colors.constraint;
-    this.uniforms.uInk.value.setHex(issueColor ?? ink);
+    const badge = this.role === "constraint" || this.role === "generated";
+    this.uniforms.uInk.value.setHex(issueColor ?? (badge ? undefined : accent) ?? ink);
     this.uniforms.uFill.value.setHex(colors.annotationFill);
     this.uniforms.uBorder.value.setHex(accent ?? issueColor ?? colors.annotationBorder);
     this.uniforms.uBorderWidth.value = accent === undefined ? 1 : 2;
