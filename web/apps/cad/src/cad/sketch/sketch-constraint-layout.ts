@@ -256,7 +256,6 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
       if (entity?.center) anchors.push([entity.center.x, entity.center.y]);
     } else if ((constraint.kind === "TANGENT" || constraint.kind === "PERPENDICULAR") && points.length >= 2) anchors.push(midpoint(points[0], points[1]));
     else if (points[0]) anchors.push(points[0]);
-    else anchors.push([0, 0]);
   }
   return { symbol: definition.symbol, anchors, segments, label };
 }

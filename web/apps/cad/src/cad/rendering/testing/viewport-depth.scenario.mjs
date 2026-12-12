@@ -44,16 +44,17 @@ try{
  const entities=[{id:"line",kind:"LINE",start:{x:.4,y:.8},end:{x:1.6,y:.8}}];
  const constraint={id:"parallel",kind:"PARALLEL",references:[{target:"ENTITY",entityId:"line",subElement:"WHOLE"}]};
  const frame=p=>new T.Vector3(2-p[1]/Math.sqrt(2),p[1]/Math.sqrt(2),p[0]);
- const renderable=makeSketchConstraintRenderable(constraint,entities,frame,factory,{width:800,height:600});
+ const renderable=makeSketchConstraintRenderable(constraint,entities,frame,{width:800,height:600});
  const screenIndex=new SceneRenderIndex(renderable);
  const anchor=frame(buildSketchConstraintLayout(constraint,entities).anchors[0]);
  renderable.position.set(10,20,30);renderable.rotation.z=.4;
- camera.position.set(40,40,80);camera.lookAt(10,20,30);
+ renderable.updateMatrixWorld(true);
+ camera.position.set(40,40,80);camera.lookAt(anchor.clone().applyMatrix4(renderable.matrixWorld));
  for(const zoom of [.1,1,100]){
   camera.zoom=zoom;camera.updateProjectionMatrix();updateScreenLines(renderable,camera,800,600);
   const glyph=renderable.children[0],point=new T.Vector3().fromBufferAttribute(glyph.geometry.getAttribute("position"),0).applyMatrix4(glyph.matrixWorld).project(camera);
   const origin=anchor.clone().applyMatrix4(renderable.matrixWorld).project(camera);
-  assert.ok(Math.abs((point.x-origin.x)*400-12)<1e-3);assert.ok(Math.abs((point.y-origin.y)*300-12)<1e-3,"symbol clearance stays 12 CSS pixels on an oblique placed sketch");
+  assert.ok(Math.abs((point.x-origin.x)*400-15)<1e-3);assert.ok(Math.abs((point.y-origin.y)*300-15)<1e-3,"badge clearance stays 15 CSS pixels on an oblique placed sketch");
  }
  screenIndex.dispose();pass.dispose();geometry.dispose();glass.dispose();invisible.dispose();
 }finally{await server.close()}

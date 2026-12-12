@@ -738,6 +738,23 @@
         }
       ]
     },
+    "collinear": {
+      "family": "constraint",
+      "elements": [
+        {"tag": "path", "attributes": {"d": "M2 10h6m4 0h6"}},
+        {"tag": "path", "attributes": {"d": "M8 10h4", "className": "icon-guide"}},
+        {"tag": "path", "attributes": {"d": "M8 7v6m4-6v6", "className": "icon-operation"}}
+      ]
+    },
+    "same-support": {
+      "family": "constraint",
+      "elements": [
+        {"tag": "path", "attributes": {"d": "M2 15Q10 2 18 9", "className": "icon-guide"}},
+        {"tag": "path", "attributes": {"d": "M6 10Q11 5 15 7", "className": "icon-operation"}},
+        {"tag": "circle", "attributes": {"cx": "6", "cy": "10", "r": "1.2", "className": "icon-node"}},
+        {"tag": "circle", "attributes": {"cx": "15", "cy": "7", "r": "1.2", "className": "icon-node"}}
+      ]
+    },
     "fixed": {
       "family": "constraint",
       "elements": [

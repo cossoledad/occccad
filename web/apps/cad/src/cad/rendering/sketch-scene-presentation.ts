@@ -1,7 +1,50 @@
 import * as THREE from 'three';
 import type {SketchColors} from './sketch-colors';
+import { SketchAnnotationMaterial } from './sketch-annotation-material';
+import type { SelectionItem, SketchConstraint } from '../../types';
+import { isDimensionConstraintKind } from '../sketch/sketch-constraint-definition';
 
 export type SketchEditScope = {featureId:string;documentId?:string;versionId?:string;occurrencePath:string};
+
+export function showSketchAnnotations(root: THREE.Object3D, active: boolean, showAll: boolean,
+  selected: readonly SelectionItem[], hovered: SelectionItem | null, hidden: ReadonlySet<THREE.Object3D>,
+  highlight: (object: THREE.Object3D, state: "hover" | "selected") => void): void {
+  const owner = root.userData;
+  const matchesOwner = (selection: SelectionItem) => "featureId" in selection && selection.featureId === owner.sketchFeatureID
+    && (selection.ownerDocumentId ?? selection.documentId) === owner.documentId
+    && selection.versionId === owner.versionId && (selection.occurrencePath ?? "") === owner.occurrencePath
+    && (!selection.contextVariantKey || selection.contextVariantKey === owner.contextVariantKey);
+  const scopedSelected = selected.filter(matchesOwner);
+  const scopedHovered = hovered && matchesOwner(hovered) ? hovered : null;
+  const related = (constraint: SketchConstraint, selection: SelectionItem): boolean => {
+    if (selection.kind === "sketch-constraint") return constraint.id === selection.constraintId;
+    if (selection.kind !== "visual") return false;
+    const picked = selection.sketchReference;
+    return constraint.references.some(reference => {
+      if (picked && picked.target !== reference.target) return false;
+      if (picked && !picked.entityId) return !reference.entityId && picked.target === reference.target;
+      return reference.entityId !== undefined && reference.entityId === (picked?.entityId ?? selection.entityId);
+    });
+  };
+  for (const object of root.children) {
+    if (object.userData.sketchProfileMarker) {
+      object.visible = active && !hidden.has(object);
+      continue;
+    }
+    const constraint: SketchConstraint | undefined = object.userData.sketchAnnotation;
+    if (!constraint) continue;
+    const hoveredRelation = scopedHovered && related(constraint, scopedHovered);
+    const selectedRelation = scopedSelected.some(selection => related(constraint, selection));
+    const direct = scopedHovered?.kind === "sketch-constraint" && hoveredRelation
+      || scopedSelected.some(selection => selection.kind === "sketch-constraint" && selection.constraintId === constraint.id);
+    object.visible = !hidden.has(object) && (isDimensionConstraintKind(constraint.kind) || direct
+      || active && (showAll || Boolean(object.userData.sketchAnnotationIssue) || selectedRelation || Boolean(hoveredRelation)));
+    if (object.visible && active && !direct) {
+      if (selectedRelation) highlight(object, "selected");
+      else if (hoveredRelation) highlight(object, "hover");
+    }
+  }
+}
 type Style = {
   depthTest:boolean;depthWrite:boolean;transparent:boolean;opacity:number;linewidth?:number;pointSize?:number;
   color?:number;uniformColors:Record<string,number>;uniformOpacity?:number;
@@ -18,7 +61,7 @@ export class SketchScenePresentation {
     object.renderOrder=inactive?2:this.orders.get(object)!;
     const material=(object as THREE.Mesh).material;
     for(const m of Array.isArray(material)?material:material?[material]:[]){
-      if(m instanceof THREE.MeshStandardMaterial)continue;
+      if(m instanceof THREE.MeshStandardMaterial||m instanceof SketchAnnotationMaterial)continue;
       const interactionRevision=m.userData.cadInteractionRevision??0,previous=this.applied.get(m);
       if(previous?.colors===colors&&previous.inactive===inactive&&previous.interactionRevision===interactionRevision)continue;
       const shader=m instanceof THREE.ShaderMaterial?m:undefined;

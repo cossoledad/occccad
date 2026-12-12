@@ -11,6 +11,7 @@ export const palette = {
   sketchGrid: "#8dc7de", previewNew: "#8bb8e8", previewAdd: "#70c9ab", previewRemove: "#ebaa84",
   previewIntersect: "#b1a1df", previewReference: "#e1b896",
   dimensionText: "#f4e6bc", dimensionReference: "#cfdbe7", viewportText: "#eef3f8",
+  sketchUnderconstrained: "#89bcff", sketchOpenEndpoint: "#e7b067", sketchConstraintInk: "#e6edf8", sketchAnnotationFill: "#182739", sketchAnnotationBorder: "#667e9b",
   solved: "#7edbb1", invalid: "#ff8490", redundant: "#d6a0ef",
   gridMinor: "#708495", gridMajor: "#8fa4b6", axisX: "#f28388", axisY: "#79cda6", axisZ: "#83adff",
 } as const;

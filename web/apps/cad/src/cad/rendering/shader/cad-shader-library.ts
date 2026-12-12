@@ -296,7 +296,13 @@ export class CadShaderLibrary {
           vec3 color=mix(uColor,uSelectedColor,uSelected);
           float rim=smoothstep(0.40-uCenterRadius-fwidth(length(p))*0.5,0.40-uCenterRadius+fwidth(length(p))*0.5,length(p));
           color=mix(color,uCenterColor,uMarkerShape>1.5?rim:dotAlpha);
-          if(uMarkerShape>2.5){
+          if(uMarkerShape>3.5){
+            float radius = length(p);
+            float edge = max(fwidth(radius), 0.01);
+            alpha = 1.0 - smoothstep(0.057 - edge, 0.057 + edge, abs(radius - 0.35));
+            if (alpha < 0.01) discard;
+            color = mix(uColor, uSelectedColor, uSelected);
+          } else if(uMarkerShape>2.5){
             // A thin dark silhouette keeps the white cross legible on a sheet.
             float extent=1.0-smoothstep(0.40,0.48,max(abs(p.x),abs(p.y)));
             float inner=1.0-smoothstep(0.065-aa,0.065+aa,diagonal);

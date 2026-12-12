@@ -29,7 +29,7 @@ try {
  const ref=id=>({target:'ENTITY',entityId:id,subElement:'WHOLE'});
  engine.showConstraintPreview('LENGTH',[ref('a')],20,[20,5]);const dimension=engine.referencePreview;
  engine.showReferencePreview(ref('b'),[ref('a')]);assert.equal(engine.referencePreview,dimension,'hover must not erase the dimension preview');assert(engine.referenceHover);assert.equal(engine.referenceHover.children.at(-1).material.color.getHex(),theme.hover);assert(!drawn.some(text=>text.startsWith('#')),'reference feedback is geometry only');
- assert.equal(strokes.length,0,"dimension text has no dark outline");
+ assert.equal(strokes.length,0,"the reusable text texture is an ink mask");
  let textOrder;dimension.traverse(child=>{if(child.userData.sketchDimensionLabel)textOrder=child.renderOrder;});assert.equal(textOrder,order.label);
  const firstHover=engine.referenceHover;engine.showConstraintPreview('LENGTH',[ref('a')],20,[22,5]);assert.equal(engine.referenceHover,firstHover,'label placement must not erase the hovered second object');
  engine.referenceHover.traverse(child=>{if(child.isLine2)assert(child.renderOrder>textOrder);});
@@ -47,30 +47,32 @@ try {
  const {sketchMarqueeContains}=await server.ssrLoadModule('/src/cad/interaction/sketch-marquee.ts');
  const label=makeConstraintDimensionLabel('R5',([x,y])=>new THREE.Vector3(x,0,y));assert(label.isMesh&&!label.isSprite);
  const normal=new THREE.Vector3(0,0,1).applyQuaternion(label.quaternion);assert(normal.distanceTo(new THREE.Vector3(0,-1,0))<1e-12);
- const {palette,colorNumber}=await server.ssrLoadModule('/src/design/visual-tokens.ts');
  const dot=engine.materials.sketchPoint(theme.sketchConstruction),cross=engine.materials.point(theme.vertex,8,false);
  assert.equal(dot.uniforms.uMarkerShape.value,1);assert.equal(cross.uniforms.uMarkerShape.value,0,'ordinary endpoints retain their cross');assert.equal(dot.depthWrite,false);
  const {SketchColorAdapter,sceneSketchColors}=await server.ssrLoadModule('/src/cad/rendering/sketch-colors.ts');const colors=sceneSketchColors({background:'SOLID',backgroundTop:'#ffffff'}),adapter=new SketchColorAdapter();const point=new THREE.Points(new THREE.BufferGeometry(),dot);adapter.apply(point,colors);assert.equal(dot.uniforms.uCenterColor.value.getHex(),colors.vertex,'point centre adapts to a light scene');
- const baseText=colorNumber(palette.dimensionText);
  for(const state of ['default','hover','selected','default','hover','default']){
   engine.applyHighlight(label,state);
-  assert.equal(label.material.opacity,1,'dimension glyphs never inherit translucent surface opacity');
-  assert.equal(label.children.length,0,'dimension text has no backing mesh');
-  assert.equal(label.material.color.getHex(),state==='hover'?theme.hover:state==='selected'?theme.selected:baseText,'state color is absolute, not multiplied into a colored texture');
+  adapter.apply(label,colors);
+  assert.equal(label.material.uniforms.uOpacity.value,1,'active annotations have an opaque backing');
+  assert.equal(label.children.length,0,'the text and backing share a single pickable label');
+  assert.equal(label.material.uniforms.uInk.value.getHex(),colors.dimension,'interaction preserves the dimension ink');
+  assert.equal(label.material.uniforms.uFill.value.getHex(),colors.annotationFill);
+  assert.equal(label.material.uniforms.uBorder.value.getHex(),state==='hover'?colors.hover:state==='selected'?colors.selected:colors.annotationBorder);
  }
  const {makeSketchConstraintRenderable}=await server.ssrLoadModule('/src/cad/rendering/sketch-constraint-renderer.ts');
  const {buildSketchConstraintLayout}=await server.ssrLoadModule('/src/cad/sketch/sketch-constraint-layout.ts');
  const inclined=[{id:'slant',kind:'LINE',start:{x:0,y:0},end:{x:20,y:20}},{id:'horizontal',kind:'LINE',start:{x:0,y:0},end:{x:20,y:0}}];
  const toWorld=([x,y])=>new THREE.Vector3(x,0,y),lineDimension={id:'aligned',kind:'LENGTH',references:[ref('slant')],value:Math.sqrt(800),unit:'mm'};
  for(const definition of [lineDimension,{id:'angular',kind:'ANGLE',references:[ref('horizontal'),ref('slant')],value:45,unit:'deg'}]){
-  const layout=buildSketchConstraintLayout(definition,inclined),display=makeSketchConstraintRenderable(definition,inclined,toWorld,engine.materials,{width:800,height:600});
+  const layout=buildSketchConstraintLayout(definition,inclined),display=makeSketchConstraintRenderable(definition,inclined,toWorld,{width:800,height:600});
   const text=display.children.find(c=>c.userData.sketchDimensionLabel);
   const baseline=new THREE.Vector3(1,0,0).applyQuaternion(text.quaternion),expected=toWorld(layout.label.direction).normalize();
   assert(Math.abs(baseline.dot(expected))>1-1e-12,'dimension text follows its leader or angle arc tangent on the sketch plane');
-  engine.applyHighlight(display,'hover');engine.applyHighlight(display,'default');assert.equal(text.material.opacity,1);assert.equal(text.material.color.getHex(),baseText);
+  engine.applyHighlight(display,'hover');engine.applyHighlight(display,'default');adapter.apply(display,colors);assert.equal(text.material.uniforms.uOpacity.value,1);assert.equal(text.material.uniforms.uInk.value.getHex(),colors.dimension);
  }
- const diagnostic=makeSketchConstraintRenderable(lineDimension,inclined,toWorld,engine.materials,{width:800,height:600},theme.sketchInvalid);
- engine.applyHighlight(diagnostic,'selected');assert.equal(diagnostic.children.find(c=>c.userData.sketchDimensionLabel).material.color.getHex(),theme.sketchInvalid,'selection never hides diagnostic text');engine.applyHighlight(diagnostic,'default');assert.equal(diagnostic.children.find(c=>c.userData.sketchDimensionLabel).material.color.getHex(),theme.sketchInvalid,'reset preserves diagnostic state color');
+ const diagnostic=makeSketchConstraintRenderable(lineDimension,inclined,toWorld,{width:800,height:600},'CONFLICTING');
+ const diagnosticInk=diagnostic.children.find(c=>c.userData.sketchDimensionLabel).material.uniforms.uInk.value;
+ engine.applyHighlight(diagnostic,'selected');adapter.apply(diagnostic,colors);assert.equal(diagnosticInk.getHex(),colors.invalid,'selection preserves diagnostic ink');engine.applyHighlight(diagnostic,'default');adapter.apply(diagnostic,colors);assert.equal(diagnosticInk.getHex(),colors.invalid,'reset preserves diagnostic state color');
  const root=new THREE.Group();root.add(label);const camera=new THREE.OrthographicCamera(-50,50,50,-50,.1,1000);camera.position.set(0,-100,0);camera.up.set(0,0,1);camera.lookAt(0,0,0);updateScreenLines(root,camera,800,600);const beforeScale=label.scale.y,beforeQuaternion=label.quaternion.clone();camera.zoom=2;camera.updateProjectionMatrix();camera.position.set(50,-100,30);camera.lookAt(0,0,0);updateScreenLines(root,camera,800,600);assert(Math.abs(label.scale.y-beforeScale/2)<1e-12);assert(label.quaternion.equals(beforeQuaternion),'orbit never billboards a sketch label');
  label.geometry.computeBoundingBox();const bottom=label.geometry.boundingBox.min.y*label.userData.screenSize.height;assert(Math.abs(bottom-3)<1e-6,'glyph quad clears its layout anchor by three CSS pixels at any zoom');
  // Camera roll may reverse reading direction, but only a plane-preserving half-turn is allowed.

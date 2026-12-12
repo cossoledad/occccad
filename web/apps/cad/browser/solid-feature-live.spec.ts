@@ -1558,10 +1558,11 @@ for(const [holeKind,mode] of [['SIMPLE','CIRCULAR'],['COUNTERBORE','LINEAR'],['C
  const final=await current(page,seed.id),last=final.part.features.at(-1);await revealTree('');await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await current(page,seed.id)).document.versionId).not.toBe(final.document.versionId);await page.getByRole('button',{name:'重做',exact:true}).click();await expect.poll(async()=>(await volume(await current(page,seed.id)))).toBeCloseTo((await volume(final)),6);await page.reload();await expect(page.locator('canvas')).toBeVisible();const reopened=await current(page,seed.id);expect(reopened.part.features.at(-1)).toEqual(last);expect((await volume(reopened))).toBeCloseTo((await volume(final)),6);expect(errors).toEqual([]);
 });
 
-async function enterLiveSketch(page:Page,seed:{id:string;sketch:string}){
+async function enterLiveSketch(page:Page,seed:{id:string;sketch:string;sketchName?:string}){
  page.setDefaultTimeout(15000);
  await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();
- await treeNavigator(page)("Sketch.1");await page.getByRole("treeitem").filter({hasText:"Sketch.1"}).first().dblclick();await treeNavigator(page)("");
+ const sketchName=seed.sketchName??"Sketch.1";
+ await treeNavigator(page)(sketchName);await page.getByRole("treeitem").filter({hasText:sketchName}).first().dblclick();await treeNavigator(page)("");
  await expect.poll(()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().activeSketchID})).toBe(seed.sketch);const observing=worldScreen(page,[0,0,0]);await page.getByRole('button',{name:'正对草图平面',exact:true}).click();await observing;
  // A route can expose the previous viewport probe until the new scene is installed.
  await expect.poll(()=>page.evaluate(id=>{const e=(window as any).__cameraEngine;return e?.renderer.domElement===document.querySelector('canvas')&&e.activeSketchID===id&&!e.pendingVisualSnapshot&&!e.sketchReceipt&&!e.sketchCommitPending},seed.sketch)).toBe(true);
@@ -1807,20 +1808,82 @@ test('sketch performance line commit to toolbar ready and visual classification'
 test('sketch display points, construction, dimensions and theme remain readable and selectable',async({page},testInfo)=>{
  await login(page);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&/WebGLProgram|COMPILE_STATUS|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
  const seed=await page.evaluate(async()=>{
-  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Sketch display classification acceptance');const id=v.document.id;v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features.at(-1)!.id;
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Sketch display classification acceptance');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const backingSketch=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:backingSketch,operations:[{type:'ADD_RECTANGLE',first:{x:5,y:4},second:{x:87,y:94}}]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId:backingSketch,generator:'LINEAR_EXTRUDE',operation:'ADD',length:4,reversed:true});
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const {id:sketch,name:sketchName}=v.part!.features.at(-1)!;
   const ref=(entityId:string,subElement='WHOLE')=>({target:'ENTITY',entityId,subElement});
   const entities:any[]=[{id:'line',kind:'LINE',role:'PROFILE',start:{x:10,y:10},end:{x:70,y:10}},{id:'construction',kind:'LINE',role:'CONSTRUCTION',start:{x:10,y:75},end:{x:65,y:75}},{id:'a',kind:'ARC',role:'PROFILE',center:{x:30,y:40},radius:20,startAngle:0,endAngle:Math.PI},{id:'b',kind:'ARC',role:'PROFILE',center:{x:50,y:40},radius:20,startAngle:Math.PI/2,endAngle:3*Math.PI/2},{id:'circle',kind:'CIRCLE',role:'PROFILE',center:{x:100,y:25},radius:10},{id:'ellipse',kind:'ELLIPSE',role:'CONSTRUCTION',center:{x:105,y:65},majorRadius:15,minorRadius:7,rotation:.2},{id:'spline',kind:'SPLINE',role:'PROFILE',mode:'FIT',degree:2,controlPointIds:['fit-a','fit-b','fit-c'],controlPoints:[{x:15,y:95},{x:35,y:105},{x:60,y:95}]}];
-  const constraints:any[]=[{id:'length',kind:'LENGTH',references:[ref('line')],value:60,unit:'mm',labelPosition:{x:40,y:2}},{id:'radius',kind:'RADIUS',references:[ref('circle')],value:10,unit:'mm',labelPosition:{x:125,y:25}},{id:'center',kind:'FIXED_POINT',references:[ref('circle','CENTER')],fixedPoint:{x:100,y:25}},{id:'reference',kind:'LENGTH',references:[ref('construction')],reference:true,unit:'mm',labelPosition:{x:40,y:85}}];
+  const constraints:any[]=[{id:'length',kind:'LENGTH',references:[ref('line')],value:60,unit:'mm',labelPosition:{x:40,y:19}},{id:'radius',kind:'RADIUS',references:[ref('circle')],value:10,unit:'mm',labelPosition:{x:125,y:25}},{id:'center',kind:'FIXED_POINT',references:[ref('circle','CENTER')],fixedPoint:{x:100,y:25}},{id:'reference',kind:'LENGTH',references:[ref('construction')],reference:true,unit:'mm',labelPosition:{x:40,y:85}},
+   {id:'horizontal',kind:'HORIZONTAL',references:[ref('line')]},{id:'parallel',kind:'PARALLEL',references:[ref('line'),ref('construction')]}];
   v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[...entities.map(entity=>({type:'ADD_ENTITY',entity})),...constraints.map(constraint=>({type:'ADD_CONSTRAINT',constraint}))]});
-  const hit=(await api.sketchIntersections(id,{versionId:v.document.versionId,sketchId:sketch,entityIds:['a','b']})).intersections[0];v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'CREATE_INTERSECTION',operationId:'display-crossing',entityIds:['a','b'],parameters:hit.parameters}]});return {id,sketch,head:v.document.versionId,point:v.part!.features.find(f=>f.id===sketch)!.sketch!.entities.find(e=>e.kind==='POINT')!.id,crossing:[...hit.point,0]};
+  const hit=(await api.sketchIntersections(id,{versionId:v.document.versionId,sketchId:sketch,entityIds:['a','b']})).intersections[0];v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'CREATE_INTERSECTION',operationId:'display-crossing',entityIds:['a','b'],parameters:hit.parameters}]});return {id,sketch,sketchName,head:v.document.versionId,point:v.part!.features.find(f=>f.id===sketch)!.sketch!.entities.find(e=>e.kind==='POINT')!.id,crossing:[...hit.point,0]};
  });
  await enterLiveSketch(page,seed);await page.getByRole('button',{name:'适合窗口',exact:true}).click();await worldScreen(page,[0,0,0]);
- const inspect=()=>page.evaluate(ids=>{const e=(window as any).__cameraEngine,points:any[]=[],labels:any[]=[],leaders:any[]=[];e.helpers.traverse((o:any)=>{if(o.userData.featureId!==ids.sketch)return;if(o.userData.entityId===ids.point&&o.isPoints)points.push({order:o.renderOrder,shape:o.material.uniforms.uMarkerShape.value,center:o.material.uniforms.uCenterColor.value.getHex()});if(o.userData.sketchDimensionLabel){o.geometry.computeBoundingBox();const bottom=o.geometry.boundingBox.min.y*o.userData.screenSize.height;labels.push({id:o.userData.constraintId,bottom})}if(o.material?.userData.sketchDimensionLeader)leaders.push(o.renderOrder)});return {points,labels,leaders}},seed);
- await expect.poll(async()=>(await inspect()).points.length).toBeGreaterThan(0);const initial=await inspect();expect(initial.points[0]).toMatchObject({order:50,shape:1});expect(initial.labels.length).toBeGreaterThanOrEqual(3);for(const label of initial.labels)expect(label.bottom).toBeCloseTo(3,4);expect(initial.leaders.every(v=>v<20)).toBe(true);
- await clickReadySketchWorld(page,seed.crossing);await expect.poll(()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().selection?.entityId})).toBe(seed.point);await page.screenshot({path:testInfo.outputPath('sketch-dark-selected-point.png')});await page.keyboard.press('Escape');
- const theme=async(name:string)=>{await page.getByRole('button',{name:'选项',exact:true}).click();const d=page.getByRole('dialog',{name:'选项',exact:true});await d.getByRole('menuitem',{name:'场景',exact:true}).click();await d.getByRole('tab',{name:'背景',exact:true}).click();await d.getByRole('button',{name:new RegExp(name.split('').join('\\s*'))}).click();await d.getByRole('button',{name:'关闭',exact:true}).click();await expect(d).toHaveCount(0)};
- await theme('明亮');await expect.poll(async()=>(await inspect()).points[0].center).not.toBe(initial.points[0].center);await page.mouse.move(1100,900);await page.screenshot({path:testInfo.outputPath('sketch-light-classification.png')});const p=await worldScreen(page,seed.crossing);await page.mouse.move(p.x,p.y);await page.mouse.wheel(0,-180);await clickReadySketchWorld(page,seed.crossing);await expect.poll(()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().selection?.entityId})).toBe(seed.point);await page.screenshot({path:testInfo.outputPath('sketch-light-zoomed-point.png')});
- await theme('深蓝');expect((await current(page,seed.id)).document.versionId).toBe(seed.head);await page.keyboard.press('Escape');await page.getByRole('button',{name:'退出草图',exact:true}).click();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.activeSketchID)).toBeUndefined();await expect.poll(()=>page.evaluate(ids=>{const e=(window as any).__cameraEngine;let valid=false;e.scene.traverse((o:any)=>{if(o.userData.entityId===ids.point&&o.isPoints&&o.material.uniforms?.uMarkerShape?.value===1)valid=true});return valid},seed)).toBe(true);await page.screenshot({path:testInfo.outputPath('sketch-outside-edit.png')});await page.reload();await expect(page.locator('canvas')).toBeVisible();expect((await current(page,seed.id)).document.versionId).toBe(seed.head);await page.getByRole('button',{name:'新建文档',exact:true}).click();const create=page.getByRole('dialog',{name:'新建文档',exact:true});await expect(create.getByRole('textbox',{name:/名称/})).toHaveValue(/.+/);await page.keyboard.press('Escape');await expect(create).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);expect(errors).toEqual([]);
+ const inspect=()=>page.evaluate(ids=>{
+  const e=(window as any).__cameraEngine,rect=e.renderer.domElement.getBoundingClientRect();
+  const points:any[]=[],labels:any[]=[],leaders:number[]=[],badges:any[]=[],profileMarkers:any[]=[];
+  e.helpers.traverse((o:any)=>{
+   if(o.userData.featureId!==ids.sketch)return;
+   const uniforms=o.material?.uniforms;
+   if(o.userData.entityId===ids.point&&o.isPoints)points.push({order:o.renderOrder,shape:uniforms.uMarkerShape.value,center:uniforms.uCenterColor.value.getHex()});
+   if(o.userData.sketchDimensionLabel){
+    o.geometry.computeBoundingBox();
+    labels.push({id:o.userData.constraintId,bottom:o.geometry.boundingBox.min.y*o.userData.screenSize.height,
+      ink:uniforms.uInk.value.getHex(),fill:uniforms.uFill.value.getHex()});
+   }
+   if(o.material?.userData.sketchDimensionLeader)leaders.push(o.renderOrder);
+   if(o.userData.sketchProfileMarker)profileMarkers.push({kind:o.userData.sketchProfileMarker,visible:o.visible,shape:uniforms.uMarkerShape.value});
+   if(o.isPoints&&uniforms?.uMask){
+    const p=e.camera.position.clone().fromBufferAttribute(o.geometry.getAttribute('position'),0).applyMatrix4(o.matrixWorld).project(e.camera);
+    const mask=uniforms.uMask.value?.image as HTMLCanvasElement|undefined;
+    const alpha=mask?.getContext('2d')?.getImageData(0,0,mask.width,mask.height).data.some((value,index)=>index%4===3&&value>0);
+    badges.push({id:o.userData.constraintId,visible:o.parent.visible,alpha,x:rect.left+(p.x+1)*rect.width/2,y:rect.top+(1-p.y)*rect.height/2});
+   }
+  });
+  const surface=[...e.solidBindings.values()][0]?.mesh.material;
+  const face=Array.isArray(surface)?surface[0]:surface;
+  return {points,labels,leaders,badges,profileMarkers,face:face&&{display:face.color.getHex(),base:face.userData.baseColor}};
+ },seed);
+ const theme=async(name:string)=>{
+  await page.getByRole('button',{name:'选项',exact:true}).click();const d=page.getByRole('dialog',{name:'选项',exact:true});
+  await d.getByRole('tab',{name:'背景',exact:true}).click();await d.getByRole('button',{name,exact:true}).click();
+  await d.getByRole('button',{name:'关闭',exact:true}).click();await expect(d).toHaveCount(0);
+ };
+ const selected=()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().selection;});
+ await theme('深色工程');
+ const initial=await inspect();
+ expect(initial.points[0]).toMatchObject({order:50,shape:1});expect(initial.labels.length).toBeGreaterThanOrEqual(3);
+ for(const label of initial.labels)expect(label.bottom).toBeCloseTo(3,4);
+ expect(initial.leaders.every(v=>v<20)).toBe(true);expect(initial.face?.display).not.toBe(initial.face?.base);
+ expect(initial.profileMarkers).toContainEqual({kind:'open',visible:true,shape:4});
+ expect(initial.badges.find(b=>b.id==='horizontal')).toMatchObject({visible:false,alpha:true});
+ const line=await worldScreen(page,[40,10,0]);await page.mouse.move(line.x,line.y);
+ await expect.poll(async()=>(await inspect()).badges.find(b=>b.id==='horizontal').visible).toBe(true);
+ await clickReadySketchWorld(page,[40,10,0]);
+ const related=(await inspect()).badges.filter(b=>b.visible);
+ const horizontal=related.find(b=>b.id==='horizontal'),parallel=related.find(b=>b.id==='parallel');
+ expect(Math.max(Math.abs(horizontal.x-parallel.x),Math.abs(horizontal.y-parallel.y))).toBeGreaterThan(22);
+ await page.mouse.click(horizontal.x,horizontal.y);await expect.poll(async()=>{const s=await selected();return s?.kind==='sketch-constraint'&&s.constraintId;}).toBe('horizontal');
+ await page.keyboard.press('Escape');
+ const toggle=page.getByRole('button',{name:'显示全部几何约束'});await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','true');
+ await expect.poll(async()=>(await inspect()).badges.find(b=>b.id==='center').visible).toBe(true);
+ await page.mouse.move(1115,900);await page.screenshot({path:testInfo.outputPath('sketch-dark-annotations.png')});
+ await theme('中性工程');
+ await expect.poll(async()=>(await inspect()).labels[0].fill).not.toBe(initial.labels[0].fill);
+ await expect.poll(async()=>(await inspect()).face?.display).not.toBe(initial.face?.display);
+ await page.mouse.move(1115,900);await page.screenshot({path:testInfo.outputPath('sketch-light-annotations.png')});
+ const p=await worldScreen(page,seed.crossing);await page.mouse.move(p.x,p.y);await page.mouse.wheel(0,-180);
+ await clickReadySketchWorld(page,seed.crossing);await expect.poll(async()=>(await selected())?.entityId).toBe(seed.point);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await page.keyboard.press('Escape');await page.getByRole('button',{name:'退出草图',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.activeSketchID)).toBeUndefined();
+ await expect.poll(async()=>{const {face}=await inspect();return face?.display===face?.base;}).toBe(true);
+ await expect(toggle).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await enterLiveSketch(page,seed);await expect(toggle).toHaveAttribute('aria-pressed','true');
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);expect(errors).toEqual([]);
 });
 
 test('sketch followup shared linear editor and attached manual label follow point dragging',async({page},testInfo)=>{

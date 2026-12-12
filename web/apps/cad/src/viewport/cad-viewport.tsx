@@ -132,6 +132,7 @@ function inputDisplay(view:DocumentView,current:Props):DocumentView {
 
 export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadViewport(props, ref) {
   const visualPrecision = useUIPreferences(state => state.visualPrecision);
+  const showAllSketchConstraints = useUIPreferences(state => state.showAllSketchConstraints);
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<CadViewportEngine | undefined>(undefined);
   const patternPreview = useRef<InstancePatternPreview | undefined>(undefined);
@@ -206,6 +207,7 @@ export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadView
     instance.setGridVisibility(callbacks.current.gridVisibility);
     if(callbacks.current.sceneSettings)instance.setSceneSettings(callbacks.current.sceneSettings);
     instance.setDisplaySettings(callbacks.current.referenceVisibility, callbacks.current.solidDisplay);
+    instance.setShowAllSketchConstraints(useUIPreferences.getState().showAllSketchConstraints);
     instance.setCaptureSettings(callbacks.current.captureSettings);
     instance.setTreeVisibilityOverrides(callbacks.current.treeVisibilityOverrides);
     return () => { instance.dispose(); engine.current = undefined; };
@@ -252,6 +254,7 @@ export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadView
   useEffect(()=>{if(props.sceneSettings)engine.current?.setSceneSettings(props.sceneSettings)},[props.sceneSettings]);
   useEffect(()=>{engine.current?.setPropertyPreview(props.propertyPreview)},[props.propertyPreview]);
   useEffect(() => { engine.current?.setDisplaySettings(props.referenceVisibility, props.solidDisplay); }, [props.referenceVisibility, props.solidDisplay]);
+  useEffect(() => { engine.current?.setShowAllSketchConstraints(showAllSketchConstraints); }, [showAllSketchConstraints]);
   useEffect(() => { engine.current?.setCaptureSettings(props.captureSettings); }, [props.captureSettings]);
   useEffect(() => { engine.current?.setTreeVisibilityOverrides(props.treeVisibilityOverrides); }, [props.treeVisibilityOverrides]);
 

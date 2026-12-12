@@ -23,4 +23,19 @@ try{
  adapter.applyOwned(root,colors,{...active,occurrencePath:'b'});assert.equal(line.material.depthTest,true,'editing one occurrence never promotes another occurrence');
  const light=sceneSketchColors({...DEFAULT_SCENE_SETTINGS,background:'SOLID',backgroundTop:'#fff'});adapter.applyOwned(root,light,null);assert.equal(line.material.color.getHex(),light.inactive);adapter.applyOwned(root,light,active);assert.equal(line.material.color.getHex(),light.profile,'theme changes retain the original semantic colour');
  const topology=factory.topologyPoint();assert.equal(topology.uniforms.uMarkerShape.value,2);assert.equal(topology.depthWrite,false);assert.equal(factory.point().uniforms.uMarkerShape.value,0,'sketch endpoint crosses remain unchanged');
+ const surface=new T.Mesh(new T.BufferGeometry(),factory.surface(0x8848ac,{opacity:.4}));
+ factory.setSketchSolidContext(surface,colors.solidContext);const darkTint=surface.material.color.getHex();
+ assert.notEqual(darkTint,0x8848ac);factory.setInteractionState(surface,'hover');assert.equal(surface.material.color.getHex(),darkTint);
+ factory.setSketchSolidContext(surface,light.solidContext);assert.notEqual(surface.material.color.getHex(),darkTint);
+ factory.setSketchSolidContext(surface,undefined);assert.equal(surface.material.color.getHex(),0x8848ac);assert.equal(surface.material.opacity,.4);assert.equal(surface.material.depthWrite,false);
+ const {showSketchAnnotations}=await server.ssrLoadModule('/src/cad/rendering/sketch-scene-presentation.ts');
+ const constraint=new T.Group();constraint.userData.sketchAnnotation={id:'horizontal',kind:'HORIZONTAL',references:[{target:'ENTITY',entityId:'line',subElement:'WHOLE'}]};root.add(constraint);
+ const selected={kind:'visual',id:'line',entityId:'line',...active},hidden=new Set();const highlights=[];
+ const present=(selections,hover,all=false)=>showSketchAnnotations(root,true,all,selections,hover,hidden,(_object,state)=>highlights.push(state));
+ present([],null);assert.equal(constraint.visible,false);
+ present([],selected);assert.equal(constraint.visible,true);assert.equal(highlights.pop(),'hover');
+ present([{...selected,occurrencePath:'b'}],null);assert.equal(constraint.visible,false);
+ present([{...selected,versionId:'older'}],null);assert.equal(constraint.visible,false);
+ present([],null,true);assert.equal(constraint.visible,true);
+ hidden.add(constraint);present([selected],null,true);assert.equal(constraint.visible,false,'definition preview owns its hidden authoritative annotations');
 }finally{await server.close()}

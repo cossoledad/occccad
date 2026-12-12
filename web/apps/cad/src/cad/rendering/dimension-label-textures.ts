@@ -7,7 +7,7 @@ function prune(){
   let unused=[...cache.values()].filter(value=>value.users===0).length;
   for(const [key,value] of cache){if(unused<=unusedLimit)break;if(value.users)continue;value.glyph.dispose();cache.delete(key);unused--;}
 }
-/** Transparent glyphs, shared across labels without a backing or outline. */
+/** Neutral text mask. The annotation material supplies the plate and ink. */
 export function acquireDimensionLabelTextures(text:string){
   const dpr=Math.max(2,Math.min(4,globalThis.devicePixelRatio||2));
   const key=JSON.stringify([text,dpr,uiTokens.fontFamily,uiTokens.fontDimension]);
@@ -15,7 +15,7 @@ export function acquireDimensionLabelTextures(text:string){
   if(!entry){
     const glyphCanvas=document.createElement("canvas");
     const ctx=glyphCanvas.getContext("2d")!;
-    const font=`500 ${uiTokens.fontDimension*dpr}px ${uiTokens.fontFamily}`;
+    const font=`600 ${uiTokens.fontDimension*dpr}px ${uiTokens.fontFamily}`;
     ctx.font=font;
     const width=Math.ceil(ctx.measureText(text).width/dpr)+8,height=uiTokens.fontDimension+8;
     {

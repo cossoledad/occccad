@@ -4,10 +4,11 @@ import type { SketchCommandState, SketchCommandAction, SketchCommitReceipt } fro
 import { CommentOutlined,LoadingOutlined } from "@ant-design/icons";
 import { useUIPreferences } from "../../state/ui-preferences";
 
-export function WorkbenchStatus({ busy, canEdit, selectionCount, toolName, lengthUnit, continuous, prompt, sketchCommand, onSketchAction, sketchReceipt, onSketchReceiptCheck,assistantOpen,onAssistantToggle }: {
+export function WorkbenchStatus({ busy, canEdit, selectionCount, toolName, lengthUnit, continuous, prompt, sketchActive, sketchCommand, onSketchAction, sketchReceipt, onSketchReceiptCheck,assistantOpen,onAssistantToggle }: {
   prompt?:string; busy: boolean; canEdit: boolean; selectionCount: number; toolName: string; lengthUnit: string; continuous: boolean;sketchCommand?:SketchCommandState;onSketchAction?:(action:SketchCommandAction)=>void;
   assistantOpen?:boolean;onAssistantToggle?:()=>void;
   sketchReceipt?:SketchCommitReceipt;onSketchReceiptCheck?:()=>void;
+  sketchActive?: boolean;
 }) {
   const preferences = useUIPreferences();
   const [optionsOpen,setOptionsOpen]=useState(false);
@@ -38,6 +39,10 @@ export function WorkbenchStatus({ busy, canEdit, selectionCount, toolName, lengt
     {prompt&&!sketchCommand&&<span role="status" className="workbench-sketch-role" title={prompt}>{prompt}</span>}
     {!sketchCommand&&!prompt&&<span className="workbench-selection-count">{selectionCount ? `已选择 ${selectionCount} 项` : "未选择对象"}</span>}
     <span className="workbench-status-spacer" />
+    {sketchActive&&<Tooltip title="切换全部几何约束与当前相关约束"><Button type="text" size="small" aria-label="显示全部几何约束"
+      aria-pressed={preferences.showAllSketchConstraints} onClick={()=>preferences.setShowAllSketchConstraints(!preferences.showAllSketchConstraints)}>
+      约束 · {preferences.showAllSketchConstraints ? "全部" : "相关"}
+    </Button></Tooltip>}
     {onAssistantToggle&&<Tooltip title="建模助手"><Button type="text" size="small" className="workbench-assistant-toggle" aria-label="建模助手" aria-pressed={assistantOpen} icon={<CommentOutlined/>} onClick={onAssistantToggle}/></Tooltip>}
     <span>长度 · {lengthUnit}</span>
     <span className="workbench-navigation-label">{preferences.navigationProfile === "catia" ? "3DEXPERIENCE CATIA" : preferences.navigationProfile === "solidworks" ? "SOLIDWORKS" : "默认"} 导航</span>

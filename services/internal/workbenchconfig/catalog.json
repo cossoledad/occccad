@@ -3011,7 +3011,7 @@
       "id": "sketch.constraint.collinear",
       "name": "共线",
       "helpText": "使两条直线支撑共线；可使用内置草图轴。",
-      "iconKey": "line",
+      "iconKey": "collinear",
       "repeatable": true,
       "visibleWhen": {
         "all": [

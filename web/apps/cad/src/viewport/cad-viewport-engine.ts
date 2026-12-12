@@ -79,6 +79,7 @@ import { hideFeaturePreviewInput, makeFeaturePreview, type FeaturePreviewOperati
 import { adaptiveGridSpacing, PlaneGrid } from "../cad/rendering/plane-grid";
 import { SceneGroundPlacement, includeVisibleSketchBounds, sceneGroundVisible, type SceneGridDisplay } from "../cad/rendering/scene-ground";
 import { sceneSketchColors, SketchColorAdapter } from "../cad/rendering/sketch-colors";
+import { showSketchAnnotations } from "../cad/rendering/sketch-scene-presentation";
 import { fitOrthographicView, updateOrthographicClipping, orientPlaneView, restoreView, saveView, standardView, viewFocus, type SavedView } from "../cad/navigation/orthographic-view";
 import * as THREE from "three";
 import {occurrenceSnapshot,refreshOccurrenceSelection} from "../cad/assembly/assembly-occurrence-snapshot";
@@ -113,12 +114,12 @@ import { CATIA_VISUAL_THEME } from "../cad/rendering/cad-visual-theme";
 import { SKETCH_FEEDBACK_ORDER, SKETCH_ELEMENT_STYLE, sketchGeometryPickPriority } from "../cad/rendering/sketch-feedback-style";
 import { makeDatumReferenceLine, makeOcclusionVisibleHighlightLine, makeOcclusionVisibleSegments,
   makeSketchOverlayLine, updateHighlightLineResolution } from "../cad/rendering/interaction-highlight";
-import { constraintSymbolCode, makeConstraintDimensionLabel, makeSketchConstraintRenderable } from "../cad/rendering/sketch-constraint-renderer";
-import { isDimensionConstraintKind, type ConstraintKind } from "../cad/sketch/sketch-constraint-definition";
+import { makeConstraintDimensionLabel, makeSketchConstraintRenderable, sketchAnnotationIssue } from "../cad/rendering/sketch-constraint-renderer";
+import { arrangeSketchConstraintBadges, makeSketchConstraintBadge } from "../cad/rendering/sketch-constraint-badges";
+import { constraintDefinition, isDimensionConstraintKind, type ConstraintKind } from "../cad/sketch/sketch-constraint-definition";
 import { buildSketchConstraintLayout, sketchConstraintOnMovedGeometry, measureSketchDimension, sketchDimensionText } from "../cad/sketch/sketch-constraint-layout";
 import { sketchReferenceDimensions, SKETCH_INPUT_POLICY } from "../cad/sketch/sketch-input-policy";
 import { sampleSketchEntity, ellipsePoint, sketchEntityPoint, splineEditablePoints, splineReferencePoint } from "../cad/sketch/sketch-geometry";
-import { sketchProfileFeedback } from "../cad/sketch/sketch-profile-analysis";
 import { CadShaderLibrary } from "../cad/rendering/shader/cad-shader-library";
 import { manipulatorFrame, transformAroundWorldPivot, viewportMetrics, worldUnitsPerCssPixel } from "../cad/rendering/viewport-metrics";
 import { randomUUID } from "../utils/random-uuid";
@@ -282,6 +283,7 @@ function sketchDiagnosticColor(status: string | undefined, construction = false)
   switch (status) {
   case "SOLVED":
   case "FULLY_CONSTRAINED": return CATIA_VISUAL_THEME.sketchSolved;
+  case "UNDER_CONSTRAINED": return colorNumber(palette.sketchUnderconstrained);
   case "CONFLICTING":
   case "FAILED":
   case "INVALID":
@@ -515,6 +517,7 @@ export class CadViewportEngine {
   private readonly materials = new CadMaterialFactory(this.shaders,this.visualTheme);
   private sketchColors=sceneSketchColors(DEFAULT_SCENE_SETTINGS);
   private readonly sketchColorAdapter=new SketchColorAdapter();
+  private showAllSketchConstraints = false;
   private readonly sketchGrid = new PlaneGrid(CATIA_VISUAL_THEME.sketchGrid, "sketch");
   private readonly groundGrid = new PlaneGrid(CATIA_VISUAL_THEME.gridMinor);
   private readonly worldGrid = new PlaneGrid(CATIA_VISUAL_THEME.gridMinor);
@@ -1216,6 +1219,7 @@ export class CadViewportEngine {
       for(const m of Array.isArray(mesh.material)?mesh.material:[mesh.material]){m.userData.propertyPreview=Boolean(candidate);if(artifact.geometryDomain==='SHEET_SET'||artifact.geometryDomain==='MIXED_SET')m.shadowSide=THREE.DoubleSide;}
       mesh.castShadow=(Array.isArray(mesh.material)?mesh.material:[mesh.material]).every(m=>!m.transparent);
       mesh.receiveShadow=true;
+      this.materials.setSketchSolidContext(mesh, this.sketchPlane && this.activeSketchID ? this.sketchColors.solidContext : undefined);
       applyEdgeAppearance(binding.group,appearance,binding.group.userData.cadEngineeringCurve?this.visualTheme.engineeringCurve:CATIA_VISUAL_THEME.edge,m=>this.materials.sectionLine(m));
       for(const child of binding.group.children){const materials=(child as THREE.Mesh).material;for(const m of Array.isArray(materials)?materials:materials?[materials]:[])m.userData.propertyPreview=Boolean(candidate)}
       applySolidDisplaySettings(binding.group,this.solidDisplay,this.featureSelection?.topologyPick);
@@ -1232,6 +1236,7 @@ export class CadViewportEngine {
     this.groundGrid.setStyle(sceneGridColor(s),s.gridOpacity,s.gridSpacing);
     this.worldGrid.setStyle(sceneGridColor(s),s.gridOpacity*.55,s.gridSpacing);
     this.sketchColors=sceneSketchColors(s);
+    this.updateSketchSolidContext();
     this.sketchGrid.setStyle(new THREE.Color(this.sketchColors.grid).getStyle(),SKETCH_ELEMENT_STYLE.gridOpacity);
     Object.assign(this.visualTheme,{selected:this.sketchColors.selected,hover:this.sketchColors.hover,constraint:this.sketchColors.solved,engineeringCurve:sceneBackgroundIsLight(s)?CATIA_VISUAL_THEME.engineeringCurveLight:CATIA_VISUAL_THEME.engineeringCurve});
     for(const binding of this.solidBindings.values())if(binding.group.userData.cadEngineeringCurve)applyEdgeAppearance(binding.group,binding.appearance,this.visualTheme.engineeringCurve,m=>this.materials.sectionLine(m));
@@ -1239,6 +1244,12 @@ export class CadViewportEngine {
     this.sketchManipulator?.setPlanarContrast(sceneBackgroundIsLight(s));
     this.background.setColors(s.background==="THEME"?undefined:s.backgroundTop,s.background==="SOLID"?s.backgroundTop:s.background==="GRADIENT"?s.backgroundBottom:undefined);
     this.refreshSceneGround();this.invalidate();
+  }
+  setShowAllSketchConstraints(value: boolean): void {
+    if (value === this.showAllSketchConstraints) return;
+    this.showAllSketchConstraints = value;
+    this.refreshInteractionHighlights();
+    this.invalidate();
   }
   private switchProjection(projection:SceneSettings["projection"]):void {
     const next=convertProjection(this.camera,this.navigation.target,projection,this.renderer.domElement.clientWidth/Math.max(1,this.renderer.domElement.clientHeight));
@@ -1434,6 +1445,7 @@ export class CadViewportEngine {
     this.buildSketchContext();
     this.updateSketchContextVisibility();
     this.applyTreeVisibility();
+    this.refreshSketchAnnotations();
     this.callbacks.toolPromptChanged("选择：选择草图元素，或从工具栏启动创建命令");
     this.invalidate();
   }
@@ -1568,15 +1580,17 @@ export class CadViewportEngine {
     const entities=[...candidateEntities,...sketchReferenceEntities(feature).filter(e=>!candidateEntities.some(candidate=>candidate.id===e.id))];
     for(const original of constraints){
       if(original.suppressed)continue;
+      if(!isDimensionConstraintKind(original.kind)&&!this.showAllSketchConstraints&&!replacements.has(original.id))continue;
       const measured=isDimensionConstraintKind(original.kind)?measureSketchDimension(original.kind,original.references,entities):undefined;
       const constraint=isDimensionConstraintKind(original.kind)?{...original,value:measured}:original;
       const placed=sketchConstraintOnMovedGeometry(this.displaySketchConstraint(this.sketchView()!.document.id,featureId,constraint),sketchReferenceEntities(feature),entities);
-      group.add(makeSketchConstraintRenderable(placed,entities,point=>localToWorld(this.sketchPlane!,point),this.materials,{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight}));
+      group.add(makeSketchConstraintRenderable(placed,entities,point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},undefined,true));
     }
+    arrangeSketchConstraintBadges(group);
     // Hide only the active occurrence's normal display, never its pick index.
     // Reference replacement still picks the frozen authoritative model.
     this.helpers.traverse(root=>{const selection=root.userData;
-      if(root.visible&&selection.featureId===featureId&&(selection.occurrencePath??"")===(this.editContext?.occurrencePath??"")&&(selection.kind==="visual"||selection.kind==="sketch-constraint")){
+      if(root.visible&&selection.featureId===featureId&&(selection.occurrencePath??"")===(this.editContext?.occurrencePath??"")&&(selection.kind==="visual"||selection.kind==="sketch-constraint"||selection.sketchProfileMarker)){
         root.visible=false;this.dimensionPreviewHidden.add(root);
       }
     });
@@ -2260,6 +2274,22 @@ export class CadViewportEngine {
     this.invalidate();
   }
 
+  private refreshSketchAnnotations(): void {
+    const sketchView = this.sketchView();
+    for (const object of this.sceneObjects?.sketchObjects ?? []) {
+      const data = object.userData;
+      if (!data.sketchEditOverlay) continue;
+      const active = data.sketchFeatureID === this.activeSketchID && data.documentId === sketchView?.document.id
+        && data.versionId === sketchView?.document.versionId && data.occurrencePath === (this.editContext?.occurrencePath ?? "");
+      if (active && this.dimensionDefinitionPreview) continue;
+      showSketchAnnotations(object, active, this.showAllSketchConstraints, this.featureSelection?.selections ?? this.selected,
+        this.preselected, this.dimensionPreviewHidden, (annotation, state) => {
+          this.applyHighlight(annotation, state);
+          this.highlightedRoots.add(annotation);
+        });
+    }
+  }
+
   private refreshInteractionHighlights(): void {
     if(this.view){const state=measurementInteraction(this.view,this.selected,this.preselected);this.measurementOverlay?.setInteraction(state.selected,state.hovered)}
     if(this.featureSelection?.localSketchId){
@@ -2269,6 +2299,7 @@ export class CadViewportEngine {
     }
     for (const object of this.highlightedRoots) this.applyHighlight(object, "default");
     this.highlightedRoots.clear();
+    this.refreshSketchAnnotations();
     const withAssemblyReferences = (selections: readonly SelectionItem[]) => selections.filter(s=>!this.featureSelection?.localSketchId||!s.sketchReference).map(selection=>selection.highlightTarget??selection).flatMap((selection) =>
       selection.kind === "assembly-constraint" ? [selection, ...(this.assemblyConstraintReferences.get(this.assemblyMarkerKey(selection.documentId ?? "",selection.occurrencePath ?? "",selection.constraintId)) ?? [])]
         : selection.kind === 'kinematic-object' ? [selection,...[...this.assemblyConstraintMarkers].filter(([,entry])=>entry.selection.kind==='kinematic-object'&&(entry.selection.id===selection.id||entry.selection.ownerEntityId===selection.id||selection.id===this.mechanismDefinition?.id)).flatMap(([key,entry])=>[entry.selection,...(this.assemblyConstraintReferences.get(key)??[])])]
@@ -3025,15 +3056,14 @@ export class CadViewportEngine {
       let object: THREE.Object3D;
       const type = visualType(primitive);
       if (primitive.semantic === "SKETCH_CONSTRAINT" && primitive.kind === "POINTS") {
-        object = new THREE.Points(geometry,
-          this.materials.constraintGlyph(constraintSymbolCode(primitive.entityType as ConstraintKind)));
-        object.renderOrder = SKETCH_FEEDBACK_ORDER.glyph;
+        geometry.dispose();
+        object = makeSketchConstraintBadge(constraintDefinition(primitive.entityType as ConstraintKind).symbol, points);
       } else if (primitive.semantic === "SKETCH_CONSTRAINT" && primitive.kind === "LINE_SEGMENTS") {
         geometry.dispose();
         const group = new THREE.Group();
         const segments: Array<[THREE.Vector3, THREE.Vector3]> = [];
         for (let index = 0; index + 1 < points.length; index += 2) segments.push([points[index], points[index + 1]]);
-        const leaders = makeOcclusionVisibleSegments(segments, CATIA_VISUAL_THEME.constraint, SKETCH_ELEMENT_STYLE.dimensionWidth);
+        const leaders = makeOcclusionVisibleSegments(segments, colorNumber(palette.dimensionText), SKETCH_ELEMENT_STYLE.dimensionWidth);
         leaders.material.opacity=SKETCH_ELEMENT_STYLE.dimensionOpacity;
         leaders.material.userData.sketchDimensionLeader=true;
         leaders.renderOrder = SKETCH_FEEDBACK_ORDER.leader;
@@ -3047,7 +3077,7 @@ export class CadViewportEngine {
           const plane:PlaneName|SketchPlane=support?.origin&&support.normal&&support.xDirection?{datumPlaneId:support.datumPlaneId??feature!.id,plane:"CUSTOM",origin:support.origin,normal:support.normal,uDirection:support.xDirection}:datum?{datumPlaneId:datum.id,plane:datum.plane,origin:datum.origin,normal:datum.normal,uDirection:datum.uDirection}:feature?.plane!=="CUSTOM"?feature?.plane??"XY":"XY";
           const definition=feature?.sketch?.constraints.find(constraint=>constraint.id===primitive.id);
           const direction=definition&&feature?buildSketchConstraintLayout(definition,sketchReferenceEntities(feature)).label?.direction:undefined;
-          const label = makeConstraintDimensionLabel(definition?sketchDimensionText(definition):primitive.label,point=>localToWorld(plane,point),direction);
+          const label = makeConstraintDimensionLabel(definition?sketchDimensionText(definition):primitive.label,point=>localToWorld(plane,point),direction,definition?.reference?"reference":"dimension",feature?.sketch?sketchAnnotationIssue(feature.sketch.solve,primitive.id):undefined);
           label.position.fromArray(primitive.labelPosition);
           label.renderOrder = SKETCH_FEEDBACK_ORDER.label;
           group.add(label);
@@ -3126,6 +3156,7 @@ export class CadViewportEngine {
         if (related) this.selectionIndex.associate(association.selection, related);
       }
     }
+    for (const group of sketchGroups.values()) arrangeSketchConstraintBadges(group);
   }
 
   private buildSketchContext(): void {
@@ -3153,6 +3184,7 @@ export class CadViewportEngine {
     this.lighting.visible = layers.lighting;
     this.content.visible = layers.body;
     this.sketchContext.visible = layers.sketch;
+    this.updateSketchSolidContext();
     for (const child of this.helpers.children) {
       if (child.userData.visualizationPrimitive) {
         child.visible = !editing;
@@ -3167,6 +3199,11 @@ export class CadViewportEngine {
         }
       } else child.visible = !editing || child.userData.sketchFeatureID === this.activeSketchID;
     }
+  }
+
+  private updateSketchSolidContext(): void {
+    const tint = this.sketchPlane && this.activeSketchID ? this.sketchColors.solidContext : undefined;
+    for (const {mesh} of this.solidBindings.values()) this.materials.setSketchSolidContext(mesh, tint);
   }
 
   private addSketch(feature: Feature, _includeEntities = true, sourceView = this.view,
@@ -3186,7 +3223,7 @@ export class CadViewportEngine {
     if (rotation) group.quaternion.fromArray(rotation);
     group.userData.sketchFeatureID = feature.id;
     const documentId = sourceView?.document.id ?? "";
-    const context = sourceContext ?? { documentId, bodyId:feature.bodyId, geometryKey: sourceView?.part?.bodies.find(b=>b.id===feature.bodyId)?.geometryKey ?? "",
+    const context = sourceContext ? {...sourceContext, versionId:sourceContext.versionId??sourceView?.document.versionId} : { documentId, bodyId:feature.bodyId, geometryKey: sourceView?.part?.bodies.find(b=>b.id===feature.bodyId)?.geometryKey ?? "",
       occurrencePath: "", versionId: sourceView?.document.versionId,
       treeNodeId: `document:${documentId}/body:${feature.bodyId}` };
     const featureTreeNode = this.featureTreeNode(context, feature.id)
@@ -3276,13 +3313,18 @@ export class CadViewportEngine {
     }
     // Locations are computed by the server using the production Profile
     // graph. Displaying them never creates or guesses endpoint connectivity.
-    if (this.activeSketchID === feature.id) {
-      const feedback = sketchProfileFeedback(sourceView?.sketchAnalyses?.[feature.id]);
-      const locations = feedback.locations.map(position => localToWorld(plane, position));
-      if (locations.length) {
-        const markers = new THREE.Points(new THREE.BufferGeometry().setFromPoints(locations), this.materials.point(CATIA_VISUAL_THEME.sketchInvalid, 14, false));
-        markers.renderOrder = 85; markers.userData.sketchAnalysisIssue = true; group.add(markers);
-      }
+    const profileIssues = sourceView?.sketchAnalyses?.[feature.id]?.issues ?? [];
+    for (const open of [true, false]) {
+      const locations = profileIssues.flatMap(issue=>issue.position && (issue.code === "OPEN_ENDPOINT") === open
+        ? [localToWorld(plane,[issue.position.x,issue.position.y])] : []);
+      if (!locations.length) continue;
+      const material = this.materials.point(open ? colorNumber(palette.sketchOpenEndpoint) : CATIA_VISUAL_THEME.sketchInvalid, 16, false);
+      if (open) material.uniforms.uMarkerShape.value = 4;
+      const markers = new THREE.Points(new THREE.BufferGeometry().setFromPoints(locations), material);
+      markers.renderOrder = 85;
+      markers.visible = false;
+      markers.userData = {featureId:feature.id, occurrencePath:context.occurrencePath, sketchProfileMarker:open?"open":"problem"};
+      group.add(markers);
     }
     const externalEntities = (feature.sketch?.externalGeometry ?? []).flatMap((external) => {
       const snapshot = external.snapshot;
@@ -3338,13 +3380,14 @@ export class CadViewportEngine {
         contextVariantKey: context.contextVariantKey,
         occurrencePath: context.occurrencePath,
         treeNodeId: constraintTreeNodeID(featureTreeNode, constraint.kind, constraint.id) };
+      const issue = sketchAnnotationIssue(feature.sketch!.solve, constraint.id);
       const constraintGroup = makeSketchConstraintRenderable(this.displaySketchConstraint(documentId,feature.id,constraint), [...(feature.sketch?.entities ?? []), ...externalEntities],
-        (point) => localToWorld(plane, point), this.materials,
+        (point) => localToWorld(plane, point),
         { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
-        feature.sketch?.solve.conflictingConstraintIds?.includes(constraint.id) ? CATIA_VISUAL_THEME.sketchInvalid
-          : feature.sketch?.solve.redundantConstraintIds?.includes(constraint.id) ? CATIA_VISUAL_THEME.sketchRedundant : undefined);
+        issue);
       if (constraintGroup.children.length === 0) continue;
-      constraintGroup.userData = constraintSelection;
+      constraintGroup.userData = { ...constraintSelection, sketchAnnotation: constraint, sketchAnnotationIssue: issue };
+      constraintGroup.visible = isDimensionConstraintKind(constraint.kind);
       constraintGroup.traverse((child) => { child.userData = {...child.userData,...constraintSelection};
         if (child !== constraintGroup && (!isDimensionConstraintKind(constraint.kind) || child.userData.sketchDimensionLabel || (child as THREE.Points).isPoints)) this.selectionIndex.registerPick(child, () => constraintSelection, 90); });
       group.add(constraintGroup);
@@ -3357,7 +3400,8 @@ export class CadViewportEngine {
       }
     }
     group.userData = { ...sketchSelection, sketchFeatureID: feature.id, sketchEditOverlay: true, visibleOutsideSketchEdit,
-	  sketchDisplaySignature:JSON.stringify([feature,sourceView?.sketchDerivedEntities?.[feature.id],visibleOutsideSketchEdit]) };
+		  sketchDisplaySignature:JSON.stringify([feature,sourceView?.sketchDerivedEntities?.[feature.id],visibleOutsideSketchEdit,profileIssues]) };
+    arrangeSketchConstraintBadges(group);
     this.helpers.add(group);
     this.selectable.set(`sketch:${feature.id}`, group);
     this.selectionIndex.register(sketchSelection, group);
@@ -3370,7 +3414,7 @@ export class CadViewportEngine {
 	for(const group of [...this.helpers.children]){
 	  if(!(group instanceof THREE.Group)||!group.userData.sketchEditOverlay)continue;
 	  const id=group.userData.sketchFeatureID,feature=features.get(id);
-	  const signature=feature&&JSON.stringify([feature,view.sketchDerivedEntities?.[id],!consumed.has(id)]);
+	  const signature=feature&&JSON.stringify([feature,view.sketchDerivedEntities?.[id],!consumed.has(id),view.sketchAnalyses?.[id]?.issues??[]]);
 	  if(signature===group.userData.sketchDisplaySignature){features.delete(id);group.userData.versionId=view.document.versionId;continue;}
 	  this.removeSketchDisplay(group);
 	  changed=true;
@@ -3912,8 +3956,8 @@ export class CadViewportEngine {
     if (!feature?.sketch) return;
     const previewConstraint = { ...this.dimensionDrag.constraint, labelPosition: { x: position[0], y: position[1] } };
     this.referencePreview = makeSketchConstraintRenderable(previewConstraint, sketchReferenceEntities(feature),
-      (point) => localToWorld(this.sketchPlane!, point), this.materials,
-      { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight });
+      (point) => localToWorld(this.sketchPlane!, point),
+      { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight }, undefined, true);
     this.scene.add(this.referencePreview); this.invalidate();
   }
 
@@ -3926,9 +3970,9 @@ export class CadViewportEngine {
       const view=this.sketchView(),feature=view?.part?.features.find(feature=>feature.id===drag.selection.featureId);
       if(view&&feature?.sketch&&this.sketchPlane){
         useUIPreferences.getState().setSketchLabelPosition(view.document.id,feature.id,drag.constraint.id,{x:drag.position[0],y:drag.position[1]},this.sketchLabelAnchor(feature.id,drag.constraint));
-        const replacement=makeSketchConstraintRenderable(this.displaySketchConstraint(view.document.id,feature.id,drag.constraint),sketchReferenceEntities(feature),point=>localToWorld(this.sketchPlane!,point),this.materials,{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},
-          feature.sketch.solve.conflictingConstraintIds?.includes(drag.constraint.id)?CATIA_VISUAL_THEME.sketchInvalid:feature.sketch.solve.redundantConstraintIds?.includes(drag.constraint.id)?CATIA_VISUAL_THEME.sketchRedundant:undefined);
-        replacement.userData=drag.selection;
+        const issue = sketchAnnotationIssue(feature.sketch.solve, drag.constraint.id);
+        const replacement=makeSketchConstraintRenderable(this.displaySketchConstraint(view.document.id,feature.id,drag.constraint),sketchReferenceEntities(feature),point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},issue);
+        replacement.userData={...drag.selection,sketchAnnotation:drag.constraint,sketchAnnotationIssue:issue};
         const related=this.selectionIndex.objectsFor(drag.selection).filter(object=>object!==drag.root);
         if(drag.root)this.selectionIndex.unregister(drag.selection,drag.root);
         replacement.traverse(child=>{
@@ -3941,6 +3985,7 @@ export class CadViewportEngine {
         parent?.add(replacement);
         this.selectable.set(`sketch-constraint:${drag.selection.id}`,replacement);
         if(drag.root){drag.root.removeFromParent();this.disposeRenderable(drag.root);}
+        this.refreshInteractionHighlights();
       }else if(drag.root&&drag.rootParent)drag.rootParent.add(drag.root);
     }
     this.invalidate();
@@ -4198,7 +4243,7 @@ export class CadViewportEngine {
     draw(candidate.entities,CATIA_VISUAL_THEME.preview,false);
     draw(candidate.hitEntities,0xe05252,true);
     (candidate.dimensions??[]).forEach((dimension,index)=>{
-      const renderable=makeSketchConstraintRenderable(dimension,[...candidate.entities,...candidate.dimensionEntities??[],...this.visibleSketchReferenceEntities()],point=>localToWorld(this.sketchPlane!,point),this.materials,{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight});
+      const renderable=makeSketchConstraintRenderable(dimension,[...candidate.entities,...candidate.dimensionEntities??[],...this.visibleSketchReferenceEntities()],point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},undefined,true);
       renderable.traverse(child=>{if(child.userData.sketchDimensionLabel)child.userData.dimensionInputField=index;});group.add(renderable);
     });
     this.preview=group;this.attachSketchPreview(group);this.updateSketchParameterVisibility();this.invalidate();
@@ -4304,8 +4349,8 @@ export class CadViewportEngine {
       ...(labelPosition ? { labelPosition: { x: labelPosition[0], y: labelPosition[1] } } : {}),
     };
     group.add(makeSketchConstraintRenderable(constraint, sketchReferenceEntities(feature),
-      (point) => localToWorld(this.sketchPlane!, point), this.materials,
-      { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight }));
+      (point) => localToWorld(this.sketchPlane!, point),
+      { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight }, undefined, true));
     this.referencePreview = group;
     this.attachSketchPreview(group);this.updateSketchParameterVisibility();
     this.invalidate();
@@ -4395,8 +4440,8 @@ export class CadViewportEngine {
       },
       showReferenceDimensions: (geometry) => {
         if(!this.preview||!this.sketchPlane)return;
-        for(const dimension of sketchReferenceDimensions(geometry)){const sprite=makeConstraintDimensionLabel(dimension.text,point=>localToWorld(this.sketchPlane!,point));
-          sprite.position.copy(localToWorld(this.sketchPlane,dimension.position));sprite.renderOrder=31;this.preview.add(sprite);}
+        for(const dimension of sketchReferenceDimensions(geometry)){const label=makeConstraintDimensionLabel(dimension.text,point=>localToWorld(this.sketchPlane!,point),undefined,"preview");
+          label.position.copy(localToWorld(this.sketchPlane,dimension.position));label.renderOrder=31;this.preview.add(label);}
         this.invalidate();
       },
       clearToolPreview: () => {this.intersectionTicket="";this.intersectionToolTicket="";this.clearPreview();this.clearDimensionDefinitionPreview(); this.clearSnapPreview(); },
@@ -4575,8 +4620,7 @@ export class CadViewportEngine {
     object.traverse((child) => {
       const material = (child as THREE.Mesh).material;
       if (material instanceof THREE.MeshBasicMaterial) {
-        // Text is an opaque glyph over a transparent mask, not a translucent face.
-        material.opacity = child.userData.sketchDimensionLabel ? 1 : state === "selected" ? 0.28 : state === "hover" ? 0.18 : 0.075;
+        material.opacity = state === "selected" ? 0.28 : state === "hover" ? 0.18 : 0.075;
       } else if (material instanceof THREE.LineBasicMaterial) {
         material.userData.baseColor ??= material.color.getHex();
         material.color.setHex(state === "selected" ? CATIA_VISUAL_THEME.selected : state === "hover" ? CATIA_VISUAL_THEME.hover : Number(material.userData.baseColor));

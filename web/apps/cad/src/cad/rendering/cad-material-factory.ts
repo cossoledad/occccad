@@ -10,6 +10,7 @@ import {studioMaterial} from '../../design/visual-tokens';
 export class CadMaterialFactory {
   readonly surfaceDepth=new SurfaceDepthPass();
   private readonly sectionLines=new Set<LineMaterial>();
+  private readonly sketchTint=new THREE.Color();
   private readonly lineClippingPlane=new THREE.Plane();
   private readonly sectionEnabled: THREE.IUniform<boolean> = { value: false };
   private readonly sectionPlane: THREE.IUniform<THREE.Vector4> = { value: new THREE.Vector4(0, 0, 1, 0) };
@@ -124,6 +125,21 @@ export class CadMaterialFactory {
     this.setInteractionState(object, selected ? "selected" : "default");
   }
 
+  setSketchSolidContext(mesh: THREE.Mesh, tint: number | undefined): void {
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (!(material instanceof THREE.MeshStandardMaterial) || material.userData.cadMaterial !== "surface"
+        || material.userData.sketchContextTint === tint) continue;
+      material.userData.sketchContextTint = tint;
+      this.updateSurfaceColor(material);
+    }
+  }
+
+  private updateSurfaceColor(material: THREE.MeshStandardMaterial): void {
+    material.color.setHex(Number(material.userData.baseColor ?? this.theme.surface));
+    const tint = material.userData.sketchContextTint;
+    if (typeof tint === "number") material.color.lerp(this.sketchTint.setHex(tint), .36);
+  }
+
   setInteractionState(object: THREE.Object3D, state: "default" | "hover" | "selected" | "context"): void {
     object.traverse((child) => {
       const renderable = child as THREE.Mesh | THREE.LineSegments;
@@ -132,10 +148,8 @@ export class CadMaterialFactory {
       for (const material of materials) {
         material.userData.cadInteractionState = state;
         material.userData.cadInteractionRevision = (material.userData.cadInteractionRevision ?? 0) + 1;
-        if(material.userData.dimensionDiagnosticColor!==undefined){(material as THREE.MeshBasicMaterial).color.setHex(material.userData.dimensionDiagnosticColor);continue;}
         if (material instanceof THREE.MeshStandardMaterial && material.userData.cadMaterial === "surface") {
-          const baseColor = Number(material.userData.baseColor ?? this.theme.surface);
-          material.color.setHex(baseColor);
+          this.updateSurfaceColor(material);
           material.emissive.setHex(0x000000);material.emissiveIntensity=0;
         } else if (material instanceof LineMaterial) {
           if(material.userData.cadContour)continue;

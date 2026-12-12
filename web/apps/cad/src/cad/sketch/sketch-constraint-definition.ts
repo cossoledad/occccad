@@ -5,9 +5,9 @@ export type ConstraintKind = SketchConstraint["kind"];
 export type ToolbarConstraintKind = Exclude<ConstraintKind, "FIXED_POINT" | "MIRROR" | "SAME_SUPPORT">;
 export type DimensionConstraintKind = Extract<ConstraintKind, "DISTANCE" | "HORIZONTAL_DISTANCE" | "VERTICAL_DISTANCE" | "LENGTH" | "RADIUS" | "DIAMETER" | "MAJOR_RADIUS" | "MINOR_RADIUS" | "ANGLE">;
 export type ConstraintSymbol =
-  | "coincident" | "parallel" | "fixed" | "horizontal" | "vertical" | "perpendicular"
+  | "coincident" | "parallel" | "collinear" | "fixed" | "horizontal" | "vertical" | "perpendicular"
   | "tangent" | "equal" | "distance" | "length" | "radius" | "diameter" | "angle"
-  | "concentric" | "point_on_object" | "midpoint" | "symmetry";
+  | "concentric" | "point-on-object" | "midpoint" | "symmetry" | "mirror" | "same-support";
 
 export type SketchConstraintDefinition = {
   kind: ConstraintKind;
@@ -26,7 +26,7 @@ export const SKETCH_CONSTRAINT_DEFINITIONS: Record<ConstraintKind, SketchConstra
     pickLabels: ["第一个点", "第二个点"], dimension: "none" }),
   PARALLEL: define({ kind: "PARALLEL", label: "平行", symbol: "parallel", picks: ["LINE", "LINE"],
     pickLabels: ["第一条直线", "第二条直线"], dimension: "none" }),
-  COLLINEAR: define({ kind: "COLLINEAR", label: "共线", symbol: "parallel", picks: ["LINE", "LINE"],
+  COLLINEAR: define({ kind: "COLLINEAR", label: "共线", symbol: "collinear", picks: ["LINE", "LINE"],
     pickLabels: ["第一条直线", "第二条直线"], dimension: "none" }),
   FIXED: define({ kind: "FIXED", label: "固定", symbol: "fixed", picks: ["ENTITY"],
     pickLabels: ["要固定的元素"], dimension: "none" }),
@@ -62,12 +62,12 @@ export const SKETCH_CONSTRAINT_DEFINITIONS: Record<ConstraintKind, SketchConstra
     pickLabels: ["第一条直线", "第二条直线"], unit: "deg", dimension: "angular" }),
   CONCENTRIC: define({ kind: "CONCENTRIC", label: "同心", symbol: "concentric", picks: ["CENTER_CURVE", "CENTER_CURVE"],
     pickLabels: ["第一个圆、圆弧或椭圆", "第二个圆、圆弧或椭圆"], dimension: "none" }),
-  POINT_ON_OBJECT: define({ kind: "POINT_ON_OBJECT", label: "点在对象上", symbol: "point_on_object",
+  POINT_ON_OBJECT: define({ kind: "POINT_ON_OBJECT", label: "点在对象上", symbol: "point-on-object",
     picks: ["POINT", "SOLVER_CURVE"], pickLabels: ["点", "直线、圆、圆弧或椭圆"], dimension: "none" }),
   MIDPOINT: define({ kind: "MIDPOINT", label: "中点", symbol: "midpoint", picks: ["POINT", "LINE"],
     pickLabels: ["点", "直线"], dimension: "none" }),
-  SAME_SUPPORT: define({kind:"SAME_SUPPORT",label:"保持原支撑曲线",symbol:"equal",picks:["CURVE","CURVE"],pickLabels:["原曲线","子曲线"],dimension:"none"}),
-  MIRROR: define({ kind: "MIRROR", label: "关联镜像", symbol: "symmetry", picks: ["ENTITY", "LINE", "ENTITY"],
+  SAME_SUPPORT: define({kind:"SAME_SUPPORT",label:"保持原支撑曲线",symbol:"same-support",picks:["CURVE","CURVE"],pickLabels:["原曲线","子曲线"],dimension:"none"}),
+  MIRROR: define({ kind: "MIRROR", label: "关联镜像", symbol: "mirror", picks: ["ENTITY", "LINE", "ENTITY"],
     pickLabels: ["源元素", "镜像轴", "镜像结果"], dimension: "none" }),
   SYMMETRY: define({ kind: "SYMMETRY", label: "对称", symbol: "symmetry", picks: ["POINT", "SYMMETRY_CENTER", "POINT"],
     pickLabels: ["第一个点", "对称轴或中心点", "第二个点"], dimension: "none" }),

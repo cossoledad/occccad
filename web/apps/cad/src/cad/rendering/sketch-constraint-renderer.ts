@@ -4,35 +4,28 @@ import { colorNumber, palette } from "../../design/visual-tokens";
 import { SKETCH_FEEDBACK_ORDER,SKETCH_ELEMENT_STYLE } from "./sketch-feedback-style";
 import { registerScreenLineUpdate, screenSpaceEndpoint } from "./screen-space-lines";
 import * as THREE from "three";
-import type { SketchConstraint, SketchEntity, Vec2 } from "../../types";
+import type { SketchConstraint, SketchEntity, SketchFeature, Vec2 } from "../../types";
 import { buildSketchConstraintLayout } from "../sketch/sketch-constraint-layout";
-import { constraintDefinition, type ConstraintKind, type ConstraintSymbol } from "../sketch/sketch-constraint-definition";
-import type { CadMaterialFactory } from "./cad-material-factory";
-import { CATIA_VISUAL_THEME } from "./cad-visual-theme";
 import { makeOcclusionVisibleSegments, updateHighlightLineResolution } from "./interaction-highlight";
-import { perspectiveWorldUnitsPerCssPixel, viewportMetrics, worldUnitsPerCssPixel } from "./viewport-metrics";
+import { perspectiveWorldUnitsPerCssPixel, worldUnitsPerCssPixel } from "./viewport-metrics";
+import { SketchAnnotationMaterial, type SketchAnnotationIssue } from "./sketch-annotation-material";
+import { makeSketchConstraintBadge } from "./sketch-constraint-badges";
 
 export const perspectiveWorldUnitsPerPixel = perspectiveWorldUnitsPerCssPixel;
 
-const symbolCodes: Record<ConstraintSymbol, number> = {
-  coincident: 0, parallel: 1, fixed: 2, horizontal: 3, vertical: 4, perpendicular: 5,
-  tangent: 6, equal: 7, distance: 8, length: 9, radius: 10, diameter: 11, angle: 12,
-  concentric: 13, point_on_object: 14, midpoint: 15, symmetry: 16,
-};
-
-export function constraintSymbolCode(kind: ConstraintKind): number {
-  return symbolCodes[constraintDefinition(kind).symbol];
+export function sketchAnnotationIssue(solve: SketchFeature["solve"], id: string): SketchAnnotationIssue | undefined {
+  if (solve.conflictingConstraintIds?.includes(id)) return "CONFLICTING";
+  if (solve.redundantConstraintIds?.includes(id)) return "REDUNDANT";
 }
 
-export function makeConstraintDimensionLabel(text: string, toWorld?: (point: Vec2) => THREE.Vector3, direction: Vec2 = [1, 0], color = colorNumber(palette.dimensionText)): THREE.Mesh {
+export function makeConstraintDimensionLabel(text: string, toWorld?: (point: Vec2) => THREE.Vector3, direction: Vec2 = [1, 0],
+  role: "dimension" | "reference" | "preview" = "dimension", issue?: SketchAnnotationIssue): THREE.Mesh {
   const textures=acquireDimensionLabelTextures(formatDimensionLabelText(text));
-  const material = new THREE.MeshBasicMaterial({ map: textures.glyph, color, transparent: true, depthTest: false, depthWrite: false,
-    side: THREE.DoubleSide, toneMapped: false });
-  material.userData.baseColor = color;
+  const material = new SketchAnnotationMaterial(textures.glyph, textures.width, textures.height, role, issue);
   material.addEventListener("dispose",textures.release);
   const label = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-  // Position remains the semantic layout/drag anchor. Shift only the transparent
-  // glyph quad: a CSS-pixel gap above the leader, also after the readable half-turn.
+  // Position remains the layout/drag anchor. The plate gets a CSS-pixel gap
+  // above the leader, also after the readable half-turn.
   label.geometry.translate(0,.5+SKETCH_ELEMENT_STYLE.labelGap/textures.height,0);
   if (toWorld) {
     // Keep the baseline aligned with its leader (or angular arc tangent),
@@ -77,33 +70,20 @@ export function makeSketchConstraintRenderable(
   constraint: SketchConstraint,
   entities: readonly SketchEntity[],
   toWorld: (point: Vec2) => THREE.Vector3,
-  materials: CadMaterialFactory,
   viewport: { width: number; height: number },
-  diagnosticColor?: number,
+  issue?: SketchAnnotationIssue,
+  preview = false,
 ): THREE.Group {
   const layout = buildSketchConstraintLayout(constraint, entities);
   const group = new THREE.Group();
-  if (layout.anchors.length&&!layout.label) {
-    const glyphs = new THREE.Points(new THREE.BufferGeometry().setFromPoints(layout.anchors.map(toWorld)),
-      materials.constraintGlyph(symbolCodes[layout.symbol], diagnosticColor ?? CATIA_VISUAL_THEME.constraint, 17));
-    // Symbol clearance is in CSS pixels, not sketch millimetres. In particular a
-    // tiny sketch on an oblique face must not send its symbols several mm away.
-    if(!["COINCIDENT","CONCENTRIC","FIXED_POINT"].includes(constraint.kind)){
-      const anchors=layout.anchors.map(toWorld);
-      registerScreenLineUpdate(glyphs,(camera,width,height)=>{
-        glyphs.updateWorldMatrix(true,false);
-        const positions=glyphs.geometry.getAttribute("position"),right=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0),up=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1);
-        anchors.forEach((anchor,index)=>{
-          const world=anchor.clone().applyMatrix4(glyphs.matrixWorld),scale=worldUnitsPerCssPixel(camera,world,{cssWidth:width,cssHeight:height,devicePixelRatio:1});
-          glyphs.worldToLocal(world.addScaledVector(right,12*scale).addScaledVector(up,12*scale));positions.setXYZ(index,world.x,world.y,world.z);
-        });positions.needsUpdate=true;glyphs.geometry.computeBoundingSphere();
-      });
-    }
-    glyphs.renderOrder = SKETCH_FEEDBACK_ORDER.glyph; group.add(glyphs);
-  }
-  if (layout.segments.length) {
-    const leaders = makeOcclusionVisibleSegments(layout.segments.filter(segment => !segment.screenAnchor).map(([first, second]) => [toWorld(first), toWorld(second)]),
-      diagnosticColor ?? CATIA_VISUAL_THEME.constraint, SKETCH_ELEMENT_STYLE.dimensionWidth);
+  if (layout.anchors.length && !layout.label) group.add(makeSketchConstraintBadge(layout.symbol, layout.anchors.map(toWorld), constraint.internal, issue));
+  const role = preview ? "preview" : constraint.reference ? "reference" : "dimension";
+  const color = colorNumber(issue === "CONFLICTING" ? palette.invalid : issue === "REDUNDANT" ? palette.redundant
+    : preview ? palette.preview : constraint.reference ? palette.dimensionReference : palette.dimensionText);
+  const modelSegments = layout.segments.filter(segment => !segment.screenAnchor);
+  if (modelSegments.length) {
+    const leaders = makeOcclusionVisibleSegments(modelSegments.map(([first, second]) => [toWorld(first), toWorld(second)]),
+      color, SKETCH_ELEMENT_STYLE.dimensionWidth);
     leaders.material.opacity=SKETCH_ELEMENT_STYLE.dimensionOpacity;
     leaders.material.userData.sketchDimensionLeader=true;
     leaders.renderOrder = SKETCH_FEEDBACK_ORDER.leader;
@@ -112,7 +92,7 @@ export function makeSketchConstraintRenderable(
   }
   for (const segment of layout.segments.filter(segment => segment.screenAnchor)) {
     const anchor = toWorld(segment[0]), toward = toWorld(segment[1]);
-    const arrow = makeOcclusionVisibleSegments([[anchor, toward]], diagnosticColor ?? CATIA_VISUAL_THEME.constraint, SKETCH_ELEMENT_STYLE.dimensionWidth);
+    const arrow = makeOcclusionVisibleSegments([[anchor, toward]], color, SKETCH_ELEMENT_STYLE.dimensionWidth);
     arrow.material.opacity=SKETCH_ELEMENT_STYLE.dimensionOpacity;
     arrow.material.userData.sketchDimensionLeader=true;
     arrow.frustumCulled = false;
@@ -130,7 +110,9 @@ export function makeSketchConstraintRenderable(
     group.add(arrow);
   }
   if (layout.label) {
-    const label = makeConstraintDimensionLabel(layout.label.text, toWorld, layout.label.direction, diagnosticColor ?? colorNumber(constraint.reference?palette.dimensionReference:palette.dimensionText)); (label.material as THREE.MeshBasicMaterial).userData.dimensionDiagnosticColor=diagnosticColor; label.position.copy(toWorld(layout.label.position)); label.renderOrder = SKETCH_FEEDBACK_ORDER.label;
+    const label = makeConstraintDimensionLabel(layout.label.text, toWorld, layout.label.direction, role, issue);
+    label.position.copy(toWorld(layout.label.position));
+    label.renderOrder = SKETCH_FEEDBACK_ORDER.label;
     group.add(label);
   }
   return group;

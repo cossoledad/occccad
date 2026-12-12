@@ -187,7 +187,7 @@ try{
   globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>({measureText:t=>({width:t.length*16}),fillText(){}})})};
   const driver={id:"driver",kind:"LENGTH",value:10,unit:"mm",references:[{target:"ENTITY",entityId:"line",subElement:"WHOLE"}]};
   const fixture={document:{id:"part",versionId:"head"},part:{features:[{id:"sketch",sketch:{entities:[{id:"line",kind:"LINE",start:{x:0,y:0},end:{x:10,y:0}}],constraints:[driver],solve:{}}}]}};
-  Object.assign(dimensionSession,{sketchView:()=>fixture,sketchPlane:"XY",selectionIndex:new SelectionIndex(),selectable:new Map(),materials:new CadMaterialFactory(new CadShaderLibrary()),renderer:{domElement:{clientWidth:800,clientHeight:600}}});
+  Object.assign(dimensionSession,{sketchView:()=>fixture,sketchPlane:"XY",selectionIndex:new SelectionIndex(),selectable:new Map(),materials:new CadMaterialFactory(new CadShaderLibrary()),renderer:{domElement:{clientWidth:800,clientHeight:600}},refreshInteractionHighlights(){}});
   dimensionSession.dimensionDrag={selection:{id:"label",featureId:"sketch"},constraint:driver,position:[3,4],scopeKey:"changed-revision"};dimensionSession.finishDimensionDrag();
   assert.equal(placementCommits.length,0,"label drag never sends a domain operation or modifies Undo/Redo");
   const placement=useUIPreferences.getState().sketchLabelPositions[sketchLabelPositionKey('part','sketch','driver')];assert.equal(placement.x,3);assert.equal(placement.y,4);assert(placement.anchor,'manual layout retains its geometry anchor');

@@ -24,6 +24,8 @@ type UIPreferences = {
   applyGlobalOptions:(options:GlobalOptionsSnapshot)=>void;
   sketchLabelPositions: Record<string, {x:number;y:number;anchor?:{x:number;y:number}}>;
   setSketchLabelPosition: (documentId:string, sketchId:string, constraintId:string, position:{x:number;y:number},anchor?:{x:number;y:number}) => void;
+  showAllSketchConstraints: boolean;
+  setShowAllSketchConstraints: (value: boolean) => void;
   gridVisibility: GridVisibility;
   setGridVisibility: (value: GridVisibility) => void;
   referenceVisibility: ReferenceVisibility;
@@ -126,6 +128,8 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
     solidDisplay:normalizeSolidDisplaySettings(value.solidDisplay),referenceVisibility:normalizeReferenceVisibility(value.referenceVisibility),
     gridVisibility:normalizeGridVisibility(value.gridVisibility),captureSettings:normalizeCaptureSettings(value.captureSettings),visualPrecision:normalizeVisualPrecision(value.visualPrecision),displayLengthUnit:normalizeDisplayLengthUnit(value.displayLengthUnit)}),
   sketchLabelPositions: {},
+  showAllSketchConstraints: false,
+  setShowAllSketchConstraints: value => set({showAllSketchConstraints:value}),
   setSketchLabelPosition: (documentId,sketchId,constraintId,position,anchor) => {
     if(!documentId||!sketchId||!constraintId||!Number.isFinite(position.x)||!Number.isFinite(position.y))return;
     set(state=>({sketchLabelPositions:{...state.sketchLabelPositions,[sketchLabelPositionKey(documentId,sketchId,constraintId)]:{...position,...(anchor?{anchor}:{} )}}}));
@@ -184,5 +188,6 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   partialize: (state) => ({ sceneSettings:state.sceneSettings,creationDefaults:state.creationDefaults, sketchLabelPositions:state.sketchLabelPositions, gridVisibility:state.gridVisibility, referenceVisibility: state.referenceVisibility, solidDisplay: state.solidDisplay, commandDialogPositions: state.commandDialogPositions, inspectorOpen: state.inspectorOpen, toolbarLayouts: state.toolbarLayouts,
     treeVisibilityOverrides: state.treeVisibilityOverrides, structureTreeWidth: state.structureTreeWidth,
     navigationProfile: state.navigationProfile, catiaRotationSphereVisible: state.catiaRotationSphereVisible, captureSettings: state.captureSettings,
-    displayLengthUnit: state.displayLengthUnit, documentLengthUnits: state.documentLengthUnits, visualPrecision: state.visualPrecision }),
+    displayLengthUnit: state.displayLengthUnit, documentLengthUnits: state.documentLengthUnits, visualPrecision: state.visualPrecision,
+    showAllSketchConstraints: state.showAllSketchConstraints }),
 }));

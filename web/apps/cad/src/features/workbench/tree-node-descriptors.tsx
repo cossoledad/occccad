@@ -1,6 +1,7 @@
 import {PauseCircleOutlined,InfoCircleOutlined,CheckCircleOutlined,CloseCircleOutlined,ExclamationCircleOutlined,SyncOutlined} from "@ant-design/icons";
 import {CadIcon} from "../../cad/overlay/cad-icons";
 import {builtinCatalog} from "../../cad/command/workbench-catalog";
+import {SKETCH_CONSTRAINT_DEFINITIONS,type ConstraintKind} from "../../cad/sketch/sketch-constraint-definition";
 import type {ReactNode} from "react";
 import {ASSEMBLY_CONSTRAINT_STATUS,assemblyStatusFromDiagnostic} from "../../cad/assembly/assembly-constraint-ux";
 import type {DocumentStructureNode,Feature} from "../../types";
@@ -84,7 +85,8 @@ const glyphs:Record<string,string>={GROUND:'ground',REVOLUTE:'joint-revolute',PR
 export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'diagnostic'|'evaluationStatus'|'operation'|'entityType'|'suppressed'|'connectionStatus'|'currencyStatus'>,hint?:string,feature?:Pick<Feature,'geometry'|'sketch'>):ReactNode {
  const type=feature?.geometry?.kind??node.entityType??node.kind;
  const command=featureCommands[type]??geometryKind(type);
- const glyph=(command?commandIcons.get(command):undefined)??glyphs[type]??objectIcons[node.kind]??'reference';
+ const sketchSymbol=node.kind==='SKETCH_CONSTRAINT'?SKETCH_CONSTRAINT_DEFINITIONS[type as ConstraintKind]?.symbol:undefined;
+ const glyph=sketchSymbol??(command?commandIcons.get(command):undefined)??glyphs[type]??objectIcons[node.kind]??'reference';
  const assembly=node.kind==='ASSEMBLY_CONSTRAINT'||node.kind==='JOINT_EXPANSION';
  const assemblyGlyph=({FIX:'fixed',FIX_TOGETHER:'link',DISTANCE:'distance',ANGLE:'angle',COINCIDENT:'coincident',CONCENTRIC:'concentric',PARALLEL:'parallel',PERPENDICULAR:'perpendicular',CONTACT:'tangent'} as Record<string,string>)[type]??glyph;
  const name=node.kind==='SPATIAL_ANALYSIS'?(type==='SECTION'?'section':type==='STATIC_INTERFERENCE'?'interference':'measurement'):assembly?assemblyGlyph:['PAD','LINEAR_EXTRUDE'].includes(type)&&node.operation==='REMOVE'?'pocket':glyph;
