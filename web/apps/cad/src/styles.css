@@ -301,6 +301,53 @@ select {
   cursor: default;
 }
 
+.sketch-snap-hint {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  --snap-ink: #73f4e5;
+}
+.sketch-snap-hint::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border: 2px solid var(--snap-ink);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #11293a, inset 0 0 0 1px #11293a;
+}
+.sketch-snap-hint[data-snap-kind="ENDPOINT"] { --snap-ink: #ffda79; }
+.sketch-snap-hint[data-snap-kind="INTERSECTION"] { --snap-ink: #ffacfa; }
+.sketch-snap-hint:is([data-snap-kind="ENDPOINT"],[data-snap-kind="INTERSECTION"],[data-snap-kind="MIDPOINT"])::before { border-radius: 2px; }
+.sketch-snap-hint:is([data-snap-kind="INTERSECTION"],[data-snap-kind="MIDPOINT"])::before { transform: rotate(45deg); }
+.sketch-snap-hint span {
+  position: absolute;
+  left: 16px;
+  bottom: 15px;
+  max-width: 220px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  background: #142638;
+  color: var(--snap-ink);
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 5px #0b182635;
+}
+.sketch-snap-hint small {
+  display: block;
+  color: #f2f6fa;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.sketch-snap-hint.flip-x span { left: auto; right: 16px; }
+.sketch-snap-hint.flip-y span { bottom: auto; top: 15px; }
+
 .cad-viewport-canvas.drawing canvas {
   cursor: crosshair;
 }

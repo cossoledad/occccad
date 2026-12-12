@@ -114,6 +114,9 @@ export function migrateUIPreferences(persisted:unknown,version:number) {
     }
     const gridVisibility = normalizeGridVisibility(value.gridVisibility);
     const captureSettings = normalizeCaptureSettings(value.captureSettings);
+    if (version < 18 && captureSettings.sketch.includes("CURVE") && !captureSettings.sketch.includes("AXIS")) {
+      captureSettings.sketch.push("AXIS");
+    }
     // v16 stored defaults even when the user never visited the sketch settings.
     // Preserve custom snap filters and the independently configured scene grid.
     if (version < 17) {
@@ -192,7 +195,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   }),
 }), {
   name: "occccad.ui-preferences.v1",
-  version: 17,
+  version: 18,
   migrate: migrateUIPreferences,
   partialize: (state) => ({ sceneSettings:state.sceneSettings,creationDefaults:state.creationDefaults, sketchLabelPositions:state.sketchLabelPositions, gridVisibility:state.gridVisibility, referenceVisibility: state.referenceVisibility, solidDisplay: state.solidDisplay, commandDialogPositions: state.commandDialogPositions, inspectorOpen: state.inspectorOpen, toolbarLayouts: state.toolbarLayouts,
     treeVisibilityOverrides: state.treeVisibilityOverrides, structureTreeWidth: state.structureTreeWidth,

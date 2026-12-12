@@ -1,6 +1,6 @@
 import {inferSketchDirection,type SketchDirectionInference} from "../sketch/sketch-direction-inference";
 import {chooseSketchAngleSector} from "../sketch/sketch-angle";
-import {normalizeSketchCaptureOperations} from "../sketch/sketch-point-capture";
+import {normalizeSketchCaptureOperations,type CapturedSketchReference} from "../sketch/sketch-point-capture";
 import {engineeringProblem} from "../command/operation-failure";
 import {recordDeveloperEvidence} from "../command/developer-evidence";
 import {isExternalProjectionSource} from "../interaction/external-projection-selection";
@@ -27,10 +27,10 @@ import {sketchCommitResultUnknown,type SketchCommandAction} from "./sketch-comma
 
 export type ToolViewportPort = {
   assemblySelection?:(selection:SelectionItem,remainder?:readonly SelectionItem[])=>{selection:SelectionItem;reference:AssemblyGeometryRef}|undefined;
-  sketchPoint(x: number, y: number): Vec2 | null;
+  sketchPoint(x: number, y: number, refresh?:()=>void): Vec2 | null;
   reportSketchFailure?(message:string,unknown:boolean):void;
   reportPreviewFailure?(error:unknown):void;
-  sketchSnapReference(): SketchGeometryRef | undefined;
+  sketchSnapReference(): CapturedSketchReference | undefined;
   retrySketchIntersections?():void;
   sketchIntersectionAt?(x:number,y:number,ids?:readonly string[]):import("../interaction/sketch-intersections").SketchIntersection|undefined;
   setSketchDraftPoints?(points: readonly Vec2[]): void;
@@ -40,10 +40,10 @@ export type ToolViewportPort = {
   showSplineControlPreview?(points: readonly Vec2[], mode: "FIT" | "CONTROL"): void;
   showPointPreview(point: Vec2): void;
   showReferenceDimensions(geometry: readonly SketchReferenceGeometry[]): void;
-  clearToolPreview(): void;
+  clearToolPreview(keepSnap?: boolean): void;
   commitSketchOperations(operations: SketchOperation[], intent?: SketchCommitIntent): Promise<SketchCommitResult> | void;
   previewSketchOperations?(operations:SketchOperation[],signal?:AbortSignal):Promise<{featureId:string;versionId:string;previewId?:string;entities:SketchEntity[]}>;
-  showSketchCreationCandidate?(operations:SketchOperation[],entities:SketchEntity[]):void;
+  showSketchDefinitionCandidate?(operations:SketchOperation[],entities:SketchEntity[]):void;
   currentSketchReferenceEntities?():readonly SketchEntity[];
   showSketchEditCandidate?(candidate:import("../sketch/sketch-edit-preview").SketchEditCandidatePreview):void;
   setSketchCommandState?(state: SketchCommandState | undefined): void;
@@ -111,6 +111,17 @@ export interface CadTool {
   cancel?(context: ToolContext): void;
 }
 
+type PointDrag = {
+  id:number; reference:SketchGeometryRef; entity:SketchEntity; point:Vec2; baseline:Vec2; pointerBaseline:Vec2;
+  x:number; y:number; moved:boolean; scopeKey?:string; abort:AbortController;
+  running?:boolean; next?:SketchOperation;
+};
+
+function pointDragOperation({reference,point}:PointDrag):SketchOperation {
+  return {type:"UPDATE_ENTITY_POINT",entityId:reference.entityId!,subElement:reference.subElement as "POINT"|"CENTER"|"CONTROL"|"START"|"END",
+    controlPointIndex:reference.controlPointIndex,controlPointId:reference.controlPointId,point:{x:point[0],y:point[1]}};
+}
+
 type EntityDrag = {
   id:number; screen:Vec2; origin:Vec2; entities:SketchEntity[]; hit:SelectionItem;
   scope:string; version:string; operationId:string; abort:AbortController;
@@ -123,7 +134,30 @@ export class SelectTool implements CadTool {
   private deletionGeneration=0;
   private dimensionPointer?: { id: number; x: number; y: number; moved: boolean; lastTarget?:Vec2 };
   private lastDimensionClick?: { x: number; y: number; at: number };
-  private sketchPointPointer?:{id:number;reference:SketchGeometryRef;point:Vec2;baseline:Vec2;pointerBaseline:Vec2;x:number;y:number;moved:boolean;scopeKey:string|undefined};
+  private sketchPointPointer?:PointDrag;
+  private stopPointDrag(context:ToolContext) {
+    this.sketchPointPointer?.abort.abort();
+    this.sketchPointPointer=undefined;
+    context.viewport.clearToolPreview();
+  }
+  private async previewPointDrag(drag:PointDrag,context:ToolContext) {
+    const current=()=>this.sketchPointPointer===drag && drag.scopeKey===this.sketchGestureScope(context);
+    drag.running=true;
+    try {
+      // Coalesce pointer moves while the solver is busy. Never display a
+      // superseded solution or use it as the baseline for the next target.
+      while (drag.next && current()) {
+        const operations=[drag.next];
+        drag.next=undefined;
+        try {
+          const solved=await context.viewport.previewSketchOperations!(operations,drag.abort.signal);
+          if(current()&&!drag.next)context.viewport.showSketchDefinitionCandidate?.(operations,solved.entities);
+        } catch(error) {
+          if(current()&&!drag.next)context.viewport.reportPreviewFailure?.(error);
+        }
+      }
+    } finally { drag.running=false; }
+  }
   private entityDrag?:EntityDrag;
   private stopEntityDrag(context:ToolContext) {
     this.entityDrag?.abort.abort();
@@ -185,20 +219,29 @@ export class SelectTool implements CadTool {
     }
   }
   private sketchGestureScope(context:ToolContext):string|undefined {const scope=context.viewport.currentSketchIdentity?.();return scope?JSON.stringify(scope):undefined;}
-  private updateSketchPointGesture(event:CadPointerEvent,context:ToolContext):boolean {
+  private updateSketchPointGesture(event:CadPointerEvent,context:ToolContext,release=false):boolean {
     const gesture=this.sketchPointPointer;if(!gesture)return false;
-    if(gesture.scopeKey!==this.sketchGestureScope(context)){this.sketchPointPointer=undefined;context.viewport.clearToolPreview();context.viewport.setToolPrompt("草图编辑上下文已变化；拖动已取消");return false;}
+    if(gesture.scopeKey!==this.sketchGestureScope(context)){this.stopPointDrag(context);context.viewport.setToolPrompt("草图编辑上下文已变化；拖动已取消");return false;}
     if(Math.hypot(event.x-gesture.x,event.y-gesture.y)>=3)gesture.moved=true;
     const current=context.viewport.sketchPlacementPoint(event.x,event.y);
-    if(!current||!current.every(Number.isFinite)){this.sketchPointPointer=undefined;context.viewport.clearToolPreview();context.viewport.setToolPrompt("无法定位当前拖动目标；拖动已取消");return false;}
+    if(!current||!current.every(Number.isFinite)){this.stopPointDrag(context);context.viewport.setToolPrompt("无法定位当前拖动目标；拖动已取消");return false;}
     // Every target is measured from the frozen gesture baseline. Accepted or
     // constrained coordinates never become a second accumulated displacement.
     gesture.point=[gesture.baseline[0]+current[0]-gesture.pointerBaseline[0],gesture.baseline[1]+current[1]-gesture.pointerBaseline[1]];
     if(gesture.moved) {
       if(gesture.reference.subElement==="CONTROL"&&!event.state.modifiers?.alt)
         gesture.point=context.viewport.snapSketchEditPoint?.(gesture.point,gesture.reference.entityId!)??gesture.point;
-      if(gesture.reference.subElement==="CONTROL"&&event.state.modifiers?.alt)context.viewport.clearToolPreview();
-      context.viewport.showPointPreview(gesture.point);
+      if(release)return true;
+      context.viewport.clearToolPreview(gesture.reference.subElement==="CONTROL"&&!event.state.modifiers?.alt);
+      const {entity,reference,point}=gesture;
+      if(entity.kind==="LINE" && context.viewport.showSketchEntityPreview) {
+        const endpoint=reference.subElement==="START"?"start":"end";
+        context.viewport.showSketchEntityPreview([{...entity,[endpoint]:{x:point[0],y:point[1]}}]);
+      } else context.viewport.showPointPreview(point);
+      if(context.viewport.previewSketchOperations && context.viewport.showSketchDefinitionCandidate) {
+        gesture.next=pointDragOperation(gesture);
+        if(!gesture.running)void this.previewPointDrag(gesture,context);
+      }
     }
     return true;
   }
@@ -206,7 +249,7 @@ export class SelectTool implements CadTool {
   pointerDown(event: CadPointerEvent, context: ToolContext): InputResult {
     if (context.viewport.isFeatureSelectionActive?.()) return InputResult.Ignored;
     if (event.button !== 0 || event.state.buttons.middle || event.state.buttons.right) return InputResult.Ignored;
-    if (this.entityDrag?.released) return InputResult.Consumed;
+    if (this.entityDrag?.released || this.sketchPointPointer) return InputResult.Consumed;
     if (context.viewport.beginDimensionDrag(event.x, event.y)) {
       this.dimensionPointer = { id: event.pointerId, x: event.x, y: event.y, moved: false };return InputResult.Capture;
     }
@@ -233,7 +276,7 @@ export class SelectTool implements CadTool {
       const original=reference.subElement==="CENTER"?entity.center:reference.subElement==="POINT"?entity.point:
         reference.subElement==="CONTROL"&&index!==undefined?splineEditablePoints(entity)[index]:
         ["START","END"].includes(reference.subElement)?(()=>{const point=sketchEntityPoint(entity,reference.subElement as "START"|"END");return point?{x:point[0],y:point[1]}:undefined;})():undefined;
-      if(original){const baseline:Vec2=[original.x,original.y];this.sketchPointPointer={id:event.pointerId,reference,point:baseline,baseline,pointerBaseline:[...pointerBaseline],x:event.x,y:event.y,moved:false,scopeKey:this.sketchGestureScope(context)};
+      if(original){const baseline:Vec2=[original.x,original.y];this.sketchPointPointer={id:event.pointerId,entity,abort:new AbortController(),reference,point:baseline,baseline,pointerBaseline:[...pointerBaseline],x:event.x,y:event.y,moved:false,scopeKey:this.sketchGestureScope(context)};
         const selection=context.viewport.selectionAt(event.x,event.y);if(selection)context.viewport.retainSelections([selection],"selection");return InputResult.Capture;}
     }
     return InputResult.Ignored;
@@ -259,10 +302,10 @@ export class SelectTool implements CadTool {
   pointerUp(event: CadPointerEvent, context: ToolContext): InputResult {
     if(event.pointerId===this.entityDrag?.id&&event.button===0){this.updateEntityDrag(event,context,true);return InputResult.ReleaseCapture;}
     if(event.pointerId===this.sketchPointPointer?.id&&event.button===0){
-      if(!this.updateSketchPointGesture(event,context))return InputResult.ReleaseCapture;
-      const drag=this.sketchPointPointer!;this.sketchPointPointer=undefined;context.viewport.clearToolPreview();
-      if(drag.moved)context.viewport.commitSketchOperations([{type:"UPDATE_ENTITY_POINT",entityId:drag.reference.entityId!,subElement:drag.reference.subElement as "POINT"|"CENTER"|"CONTROL"|"START"|"END",
-        controlPointIndex:drag.reference.controlPointIndex,controlPointId:drag.reference.controlPointId,point:{x:drag.point[0],y:drag.point[1]}}]);return InputResult.ReleaseCapture;
+      if(!this.updateSketchPointGesture(event,context,true))return InputResult.ReleaseCapture;
+      const drag=this.sketchPointPointer!;this.stopPointDrag(context);
+      if(drag.moved)context.viewport.commitSketchOperations([pointDragOperation(drag)]);
+      return InputResult.ReleaseCapture;
     }
     if (event.pointerId !== this.dimensionPointer?.id || event.button !== 0) return InputResult.Ignored;
     const gesture = this.dimensionPointer; this.dimensionPointer = undefined;
@@ -279,7 +322,7 @@ export class SelectTool implements CadTool {
   }
   pointerCancel(event: CadPointerEvent, context: ToolContext): InputResult {
     if(event.pointerId===this.entityDrag?.id){this.stopEntityDrag(context);return InputResult.Consumed;}
-    if(event.pointerId===this.sketchPointPointer?.id){this.sketchPointPointer=undefined;context.viewport.clearToolPreview();return InputResult.Consumed;}
+    if(event.pointerId===this.sketchPointPointer?.id){this.stopPointDrag(context);return InputResult.Consumed;}
     if (event.pointerId !== this.dimensionPointer?.id) return InputResult.Ignored;
     this.dimensionPointer = undefined; this.lastDimensionClick = undefined; context.viewport.cancelDimensionDrag();
     return InputResult.Consumed;
@@ -317,7 +360,7 @@ export class SelectTool implements CadTool {
     }
     return InputResult.Ignored;
   }
-  cancel(context: ToolContext): void { this.stopEntityDrag(context);this.deletionGeneration++;this.dimensionPointer = undefined;this.sketchPointPointer=undefined; this.lastDimensionClick = undefined;context.viewport.clearToolPreview(); context.viewport.cancelDimensionDrag(); }
+  cancel(context: ToolContext): void { this.stopEntityDrag(context);this.deletionGeneration++;this.dimensionPointer = undefined;this.stopPointDrag(context); this.lastDimensionClick = undefined;context.viewport.cancelDimensionDrag(); }
 }
 
 export class ProjectExternalGeometrySketchTool implements CadTool {
@@ -486,6 +529,10 @@ abstract class SketchCreationTool implements CadTool {
     try{invoke(submission);if(promises.length)void Promise.all(promises).then(success,failure);else success();}catch(error){failure(error);}
   }
 
+  abstract pointerMove(event:CadPointerEvent,context:ToolContext):InputResult;
+  protected hoverPoint(event:CadPointerEvent,context:ToolContext):Vec2|null {
+    return context.viewport.sketchPoint(event.x,event.y,()=>this.pointerMove(event,context));
+  }
   protected automaticConstraints = true;
   protected capturedSnap(event:CadPointerEvent,context:ToolContext):SketchGeometryRef|undefined {
     return this.automaticConstraints&&!event.state.modifiers?.alt?context.viewport.sketchSnapReference():undefined;
@@ -511,7 +558,7 @@ abstract class TwoClickSketchTool extends SketchCreationTool {
   protected firstSnap?: SketchGeometryRef;
   private capturedPointerID?: number;
   private cursor?: Vec2;
-  private cursorSnap?:SketchGeometryRef;
+  private cursorSnap?:CapturedSketchReference;
   private inputError?:string;
   private authority=new SketchCreationPreview();
   private confirmingPreview=false;
@@ -540,8 +587,15 @@ abstract class TwoClickSketchTool extends SketchCreationTool {
     if (!this.first) return point;
     if(this.id.startsWith('sketch.rectangle'))return point;
     if(Math.hypot(point[0]-this.first[0],point[1]-this.first[1])<SKETCH_INPUT_POLICY.minimumGeometryLength)return;
-    if(this.id==='sketch.line'&&this.directionInference&&this.automaticConstraints&&!this.inferenceSuppressed&&!this.cursorSnap&&context.viewport.projectSketchPoint){
-      this.inference=inferSketchDirection(this.first,point,context.viewport.currentSketchEntities?.()??[],p=>context.viewport.projectSketchPoint!(p),false);
+    if(this.id==='sketch.line'&&this.directionInference&&this.automaticConstraints&&!this.inferenceSuppressed&&context.viewport.projectSketchPoint){
+      // A single axis leaves one free coordinate. An intersection, endpoint
+      // or origin owns both coordinates and takes precedence over inference.
+      const axis=this.cursorSnap?.capture?.references.length===1 ? this.cursorSnap.target : undefined;
+      const compatible=axis==="SKETCH_X_AXIS"?"VERTICAL":axis==="SKETCH_Y_AXIS"?"HORIZONTAL":undefined;
+      if(!this.cursorSnap || compatible) {
+        const inferred=inferSketchDirection(this.first,point,compatible?[]:context.viewport.currentSketchEntities?.()??[],p=>context.viewport.projectSketchPoint!(p));
+        if(!compatible || inferred?.kind===compatible)this.inference=inferred;
+      }
     }
     return this.inference?.point??point;
   }
@@ -558,9 +612,10 @@ abstract class TwoClickSketchTool extends SketchCreationTool {
   }
   private prepareAuthority(resolved:Vec2,context:ToolContext){
     if(!this.first||!this.inference||!context.viewport.previewSketchOperations){this.authority.cancel();return;}
-    const scope=JSON.stringify(context.viewport.currentSketchIdentity?.()),first=this.first,key=JSON.stringify([scope,first,resolved,this.firstSnap,this.role,this.inference,this.cursorSnap]);
-    return this.authority.select(key,()=>this.creationOperations(first,resolved,context), (operations,signal)=>context.viewport.previewSketchOperations!(operations,signal),()=>scope===JSON.stringify(context.viewport.currentSketchIdentity?.()),()=>{
-      const candidate=this.authority.current;if(candidate?.status==='ready')context.viewport.showSketchCreationCandidate?.(candidate.operations!,candidate.entities!);
+    const scope=JSON.stringify(context.viewport.currentSketchIdentity?.()),first=this.first,snap=this.cursorSnap;
+    const key=JSON.stringify([scope,first,resolved,this.firstSnap,this.role,this.inference,snap]);
+    return this.authority.select(key,()=>this.creationOperations(first,resolved,context,snap), (operations,signal)=>context.viewport.previewSketchOperations!(operations,signal),()=>scope===JSON.stringify(context.viewport.currentSketchIdentity?.()),()=>{
+      const candidate=this.authority.current;if(candidate?.status==='ready')context.viewport.showSketchDefinitionCandidate?.(candidate.operations!,candidate.entities!);
       else if(candidate?.status==='failed'){this.inputError=engineeringProblem(candidate.error);context.viewport.clearToolPreview();}
       this.updatePrompt(context);
     });
@@ -568,8 +623,8 @@ abstract class TwoClickSketchTool extends SketchCreationTool {
   private updatePreview(resolved:Vec2,context:ToolContext){
     if(!this.first)return;
     const candidate=this.prepareAuthority(resolved,context);
-    if(candidate?.status==='ready')context.viewport.showSketchCreationCandidate?.(candidate.operations!,candidate.entities!);
-    else {context.viewport.clearToolPreview();this.preview(this.first,resolved,context);}
+    if(candidate?.status==='ready')context.viewport.showSketchDefinitionCandidate?.(candidate.operations!,candidate.entities!);
+    else {context.viewport.clearToolPreview(true);this.preview(this.first,resolved,context);}
     this.updatePrompt(context);
   }
   private confirm(point: Vec2, snap: SketchGeometryRef | undefined, context: ToolContext): boolean {
@@ -618,7 +673,7 @@ abstract class TwoClickSketchTool extends SketchCreationTool {
   pointerMove(event: CadPointerEvent, context: ToolContext): InputResult {
     if(this.creationPending||this.confirmingPreview)return InputResult.Consumed;
     if (event.state.buttons.middle || event.state.buttons.right) return InputResult.Ignored;
-    const point = context.viewport.sketchPoint(event.x, event.y);
+    const point = this.hoverPoint(event,context);
     if (!point) return InputResult.Ignored;
     this.inferenceSuppressed=!!event.state.modifiers?.alt;
     this.cursor = point;this.cursorSnap=this.capturedSnap(event,context);
@@ -768,7 +823,7 @@ export class RegularPolygonSketchTool extends SketchCreationTool {
    this.publish(context);
   }
   if(this.stage==="center"||this.stage==="radius"){
-   const p=context.viewport.sketchPoint(event.x,event.y);
+   const p=this.hoverPoint(event,context);
    if(p){if(this.stage==="center")context.viewport.showPointPreview(p);else{this.edge=p;this.preview(context);}}
   }return InputResult.Consumed;
  }
@@ -832,7 +887,7 @@ export class ArcSketchTool extends SketchCreationTool {
   pointerMove(event:CadPointerEvent,context:ToolContext):InputResult {
     if(this.creationPending)return InputResult.Consumed;
     this.lastHover=event;
-    if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;const value=context.viewport.sketchPoint(event.x,event.y);if(!value)return InputResult.Ignored;if(!this.center)return InputResult.Consumed;
+    if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;const value=this.hoverPoint(event,context);if(!value)return InputResult.Ignored;if(!this.center)return InputResult.Consumed;
     if(!this.start){context.viewport.showPolylinePreview([this.center,value]);context.viewport.showReferenceDimensions([{kind:"CIRCLE",center:this.center,edge:value}]);return InputResult.Consumed;}
     const radius=Math.hypot(this.start[0]-this.center[0],this.start[1]-this.center[1]);const first=Math.atan2(this.start[1]-this.center[1],this.start[0]-this.center[0]);let last=Math.atan2(value[1]-this.center[1],value[0]-this.center[0]);const sweep=positiveTurn(last-first);last=first+((this.clockwise!==!!event.state.modifiers?.ctrl)?sweep-2*Math.PI:sweep);
     context.viewport.showPolylinePreview(Array.from({length:49},(_,index):Vec2=>{const angle=first+(last-first)*index/48;return[this.center![0]+radius*Math.cos(angle),this.center![1]+radius*Math.sin(angle)];}));
@@ -872,7 +927,7 @@ abstract class MultiPointSketchTool extends SketchCreationTool {
     this.addPoint(value,this.capturedSnap(event,context));context.viewport.setSketchDraftPoints?.(this.points);this.lastClick={x:event.x,y:event.y,at};this.previewPoints(this.points,context);return InputResult.Capture;
   }
   pointerMove(event:CadPointerEvent,context:ToolContext):InputResult {
-    if(this.creationPending)return InputResult.Consumed;if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;const value=context.viewport.sketchPoint(event.x,event.y);if(!value)return InputResult.Ignored;if(this.points.length>0)this.previewPoints([...this.points,value],context);return InputResult.Consumed;}
+    if(this.creationPending)return InputResult.Consumed;if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;const value=this.hoverPoint(event,context);if(!value)return InputResult.Ignored;if(this.points.length>0)this.previewPoints([...this.points,value],context);return InputResult.Consumed;}
   pointerUp(event:CadPointerEvent):InputResult {if(event.button!==0||event.pointerId!==this.capturedPointerID)return InputResult.Ignored;this.capturedPointerID=undefined;return InputResult.ReleaseCapture;}
   keyDown(event:CadKeyboardEvent,context:ToolContext):InputResult {
     if(this.creationPending){if(event.key==="Escape"){this.cancel(context);context.viewport.finishToolUse(true);}return InputResult.Consumed;}const shared=this.creationKey(event,context);if(shared!==InputResult.Ignored)return shared;if(event.key==="Enter"&&this.points.length>=this.minimumPoints){this.finish(context);return InputResult.Consumed;}if(event.key==="Escape"&&this.points.length>0){this.cancel(context);return InputResult.Consumed;}return InputResult.Ignored;}
@@ -942,7 +997,7 @@ export class PolylineSketchTool extends MultiPointSketchTool {
   pointerMove(event:CadPointerEvent,context:ToolContext):InputResult{
     if(this.creationPending)return InputResult.Consumed;
     if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;
-    const value=context.viewport.sketchPoint(event.x,event.y);if(!value)return InputResult.Ignored;
+    const value=this.hoverPoint(event,context);if(!value)return InputResult.Ignored;
     this.previewSegments(context,this.nextSegment(value));return InputResult.Consumed;
   }
   commit(context:ToolContext):void{
@@ -976,7 +1031,7 @@ export class SplineSketchTool extends MultiPointSketchTool {
   protected mode:"FIT"|"CONTROL"="FIT";
   pointerMove(event:CadPointerEvent,context:ToolContext):InputResult {
     if(this.creationPending)return InputResult.Consumed;if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;
-    const value=context.viewport.sketchPoint(event.x,event.y);if(!value)return InputResult.Ignored;if(this.points.length>0){const fit=[...this.points,value];
+    const value=this.hoverPoint(event,context);if(!value)return InputResult.Ignored;if(this.points.length>0){const fit=[...this.points,value];
       this.previewPoints(fit,context);
       context.viewport.showReferenceDimensions([{kind:"LINE",start:fit.at(-2)!,end:value}]);}return InputResult.Consumed;}
   protected previewPoints(points:Vec2[],context:ToolContext):void {
@@ -1035,7 +1090,7 @@ export class PointSketchTool extends SketchCreationTool {
   pointerMove(event: CadPointerEvent, context: ToolContext): InputResult {
     if(this.creationPending)return InputResult.Consumed;
     if (event.state.buttons.middle || event.state.buttons.right || !context.viewport.hasActiveSketch()) return InputResult.Ignored;
-    const point = context.viewport.sketchPoint(event.x, event.y); if (!point) return InputResult.Ignored;
+    const point = this.hoverPoint(event,context); if (!point) return InputResult.Ignored;
     context.viewport.showPointPreview(point);
     context.viewport.showReferenceDimensions([{kind:"POINT",point}]);
     return InputResult.Consumed;
@@ -1085,7 +1140,7 @@ export class ThreePointCircleSketchTool extends MultiPointSketchTool {
   pointerMove(event:CadPointerEvent,context:ToolContext):InputResult{
     if(this.creationPending)return InputResult.Consumed;
     if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;
-    const last=context.viewport.sketchPoint(event.x,event.y);if(!last)return InputResult.Ignored;
+    const last=this.hoverPoint(event,context);if(!last)return InputResult.Ignored;
     if(this.points.length!==2)return super.pointerMove(event,context);
     const circle=circleThroughPoints(this.points[0],this.points[1],last);if(!circle){context.viewport.showPolylinePreview([...this.points,last]);return InputResult.Consumed;}
     const range=this.arc?threePointArcRange(circle.center,this.points[0],this.points[1],last):[0,Math.PI*2];
@@ -1154,7 +1209,7 @@ export class OrientedRectangleSketchTool extends MultiPointSketchTool {
   }
   pointerMove(event:CadPointerEvent,context:ToolContext):InputResult{
     if(this.creationPending)return InputResult.Consumed;
-    const point=context.viewport.sketchPoint(event.x,event.y),corners=point&&this.corners(point);
+    const point=this.hoverPoint(event,context),corners=point&&this.corners(point);
     if(corners){context.viewport.showPolylinePreview(corners,true);context.viewport.showReferenceDimensions([{kind:"LINE",start:corners[0],end:corners[1]},{kind:"LINE",start:corners[1],end:corners[2]}]);return InputResult.Consumed;}
     return super.pointerMove(event,context);
   }
@@ -1245,7 +1300,7 @@ export class EllipseSketchTool extends MultiPointSketchTool {
     if(this.creationPending)return InputResult.Consumed;
     if(event.state.buttons.middle||event.state.buttons.right)return InputResult.Ignored;
     if(this.numericFields.some(Boolean)){this.numericPreview(context);return InputResult.Consumed;}
-    const point=context.viewport.sketchPoint(event.x,event.y);if(!point)return InputResult.Ignored;
+    const point=this.hoverPoint(event,context);if(!point)return InputResult.Ignored;
     const ellipse=this.ellipse(this.points.length===2?[...this.points,point]:this.points);
     if(!ellipse)return super.pointerMove(event,context);
     const range=this.arc&&this.points.length>=4?this.range(ellipse,point):[0,2*Math.PI];

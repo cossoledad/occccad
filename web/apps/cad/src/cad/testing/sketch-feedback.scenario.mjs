@@ -102,6 +102,17 @@ try {
  const operation={type:'UPDATE_CONSTRAINT',constraintId:'length',constraint:{id:'length',kind:'LENGTH',references:[ref('a')],value:40,unit:'mm'},parameterSource:'40 mm'};
  engine.view.part.features[0].sketch.constraints=[{...operation.constraint,value:20}];
  const old=engine.previewDimensionDefinition('sketch',[operation],new AbortController().signal);const latest=engine.previewDimensionDefinition('sketch',[operation],new AbortController().signal);promises[1].resolve({entities:geometryResult});await latest;assert(engine.dimensionDefinitionPreview);assert.equal(geometry.visible,false);assert.equal(engine.view.part.features[0].sketch.entities[0].end.x,30,'preview never updates authoritative geometry');const acceptedPreview=engine.dimensionDefinitionPreview;promises[0].resolve({entities:entities});await old;assert.equal(engine.dimensionDefinitionPreview,acceptedPreview,'late generation cannot replace newest candidate');engine.clearDimensionDefinitionPreview();assert.equal(geometry.visible,true);
+ // A length edit remeasures every dimension, including an unrelated angle
+ // whose first ray points opposite the line's stored parameter direction.
+ const reversed={id:'angle',kind:'ANGLE',unit:'deg',value:80,references:[ref('a'),ref('b')],
+  angleSector:{firstReversed:true,secondReversed:false,clockwise:false}};
+ const radians=260*Math.PI/180;
+ const triangle=[geometryResult[0],{...entities[1],start:{x:10,y:10},end:{x:10+20*Math.cos(radians),y:10+20*Math.sin(radians)}}];
+ engine.view.part.features[0].sketch.constraints.push(reversed);
+ drawn.length=0;
+ engine.showSketchDefinitionCandidate('sketch',[operation],triangle);
+ assert(drawn.includes('80°')&&!drawn.includes('100°'),'preview respects the saved sector of other dimensions');
+ engine.clearDimensionDefinitionPreview();
  const aborted=new AbortController();const closing=engine.previewDimensionDefinition('sketch',[operation],aborted.signal);aborted.abort();engine.clearDimensionDefinitionPreview();promises.at(-1).resolve({entities:geometryResult});await closing;assert.equal(engine.dimensionDefinitionPreview,undefined,'cancelled dialog cannot acquire a late candidate');
  const pose=camera.position.clone(),rotation=camera.quaternion.clone();engine.sketchModal={setOpen(){},visible:true};engine.setSketchDialogOpen(true);assert(camera.position.equals(pose)&&camera.quaternion.equals(rotation));assert(engine.viewTransition.cancelled,'opening freezes a pending view transition without moving the camera');
  engine.sketchCommandState={input:{id:'parameter',fieldIndex:0,modelAnchor:[1,2],anchor:[0,0]},fields:[{value:'2 * width'}]};engine.updateSketchParameterAnchor();assert.deepEqual(engine.sketchCommandState.input.anchor,[123,234]);assert.equal(engine.sketchCommandState.fields[0].value,'2 * width','navigation reprojects parameter targeting without resetting its source');

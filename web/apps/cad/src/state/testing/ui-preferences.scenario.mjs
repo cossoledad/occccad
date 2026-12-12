@@ -23,6 +23,8 @@ try {
   assert.equal(migrated.showAllSketchConstraints,true);
   assert.deepEqual(migrated.captureSettings.sketch,defaults.captureSettings.sketch);
   assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["ENDPOINT","GRID"]}},16).captureSettings.sketch,["ENDPOINT","GRID"]);
+  assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["CURVE"]}},17).captureSettings.sketch,["CURVE","AXIS"]);
+  assert.deepEqual(migrateUIPreferences({captureSettings:{sketch:["CURVE"]}},18).captureSettings.sketch,["CURVE"]);
   const explicit = migrateUIPreferences(prior,17);
   assert.equal(explicit.showAllSketchConstraints,false);
   assert.equal(explicit.gridVisibility.sketch,true);

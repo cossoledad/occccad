@@ -6,7 +6,7 @@ try{
  const {ToolManager}=await server.ssrLoadModule('/src/cad/tool/tool-manager.ts');
  const requests=[],commits=[],intents=[],displays=[];let state,revision='base',contextKey='root-version';
  const port={hasActiveSketch:()=>true,currentLengthUnit:()=> 'mm',currentSketchIdentity:()=>({documentId:'part',sketchId:'sketch',versionId:revision,contextKey}),sketchPoint:(x,y)=>[x,y],sketchSnapReference:()=>undefined,projectSketchPoint:p=>p.map(v=>v*10),
-  showPolylinePreview(){},showReferenceDimensions(){},clearToolPreview(){},setToolPrompt(){},setSketchCommandState:s=>state=s,finishToolUse(){},showSketchCreationCandidate:(ops,entities)=>displays.push({ops,entities}),
+  showPolylinePreview(){},showReferenceDimensions(){},clearToolPreview(){},setToolPrompt(){},setSketchCommandState:s=>state=s,finishToolUse(){},showSketchDefinitionCandidate:(ops,entities)=>displays.push({ops,entities}),
   previewSketchOperations:(operations,signal)=>new Promise((resolve,reject)=>requests.push({operations:structuredClone(operations),signal,resolve:()=>resolve({entities:operations.flatMap(op=>op.entity?[op.entity]:[]),versionId:revision,featureId:'sketch',previewId:'drawing-candidate'}),reject})),
   commitSketchOperations:(operations,intent)=>{commits.push(structuredClone(operations));intents.push(intent);return Promise.resolve()}};
  const manager=new ToolManager({viewport:port});manager.register(new LineSketchTool());

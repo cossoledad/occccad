@@ -9,7 +9,7 @@ import { formatDimensionValue, selectInitialDimensionValue } from "./dimension-v
 import { SketchReferenceSelectionSession, type SketchReferenceSelectionBindings } from "./sketch-reference-selection-session";
 import { sketchCommitResultUnknown, type SketchCommitIntent } from "../tool/sketch-command-session";
 import { millimetersToDisplayLength, type DisplayLengthUnit } from "../../state/ui-preferences";
-import { measureSketchDimension } from "./sketch-constraint-layout";
+import { measureSketchDimension, sketchReferenceEntities } from "./sketch-constraint-layout";
 export type { SketchReferenceSelectionRequest, SketchReferenceSelectionBindings } from "./sketch-reference-selection-session";
 import type { DocumentView, SketchConstraint, SketchGeometryRef, SketchOperation, SketchEntity, Vec2 } from "../../types";
 import { CommandDialog } from "../overlay/floating-panel";
@@ -91,7 +91,8 @@ export class SketchDimensionCommitSession {
 export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectReference,onHighlightReference,onLocateReference,preferredLengthUnit,onPreview}: {
  request:DimensionRequest;view:DocumentView;preferredLengthUnit?:DisplayLengthUnit;onClose:()=>void;onSubmit:(operations:SketchOperation[],intent?:SketchCommitIntent)=>Promise<unknown>;onPreview?:(operations:SketchOperation[],signal:AbortSignal)=>Promise<void>
 }&SketchReferenceSelectionBindings) {
- const sketch=view.part?.features.find(feature=>feature.id===request.featureId)?.sketch;
+ const feature=view.part?.features.find(feature=>feature.id===request.featureId);
+ const sketch=feature?.sketch;
  const original=request.mode==="edit"?sketch?.constraints.find(c=>c.id===request.constraintId):undefined;
  const logical=!!original&&!isDimensionConstraintKind(original.kind);
  const kind=original?.kind??(request.mode==="create"?request.kind:"DISTANCE");
@@ -115,7 +116,7 @@ export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectRef
  const contextBinding=boundContextParameter(view,parameter?.parameterId);
  const readonly=!!parameter?.source.external||!!contextBinding;
  const draft={...(original??{id:"candidate",kind}),references,angleSector};
- const measured=measureSketchDimension(kind,references,sketch?.entities??[],angleSector);
+ const measured=measureSketchDimension(kind,references,sketchReferenceEntities(feature),angleSector);
  const measurement=measured!==undefined&&Number.isFinite(measured)?measured:undefined;
  const current=useRef({view,references,draft,sketch,onHighlightReference});
  current.current={view,references,draft,sketch,onHighlightReference};
@@ -185,7 +186,7 @@ export function SketchDimensionEditor({request,view,onClose,onSubmit,onSelectRef
      onFocus={e=>selectInitialDimensionValue(e.currentTarget,valueFocused)} onChange={setSource} onConfirm={()=>void submit().catch(cause=>setPreviewError(engineeringProblem(cause)))}/>
    </CommandFormItem>}
    <ContextInputSource view={view} binding={contextBinding}/>
-   {kind==="ANGLE"&&angleSector&&<CommandFormItem label="弧线方向" layout="horizontal"><Select aria-label="弧线方向" value={angleSector.clockwise?"CW":"CCW"} options={[{value:"CCW",label:"逆时针"},{value:"CW",label:"顺时针"}]} onChange={v=>{const next={...angleSector,clockwise:v==="CW"};setAngleSector(next);if(!parameter?.source.expression){const measured=measureSketchDimension(kind,references,sketch?.entities??[],next);if(measured!==undefined)setSource(String(measured));}}}/></CommandFormItem>}
+   {kind==="ANGLE"&&angleSector&&<CommandFormItem label="弧线方向" layout="horizontal"><Select aria-label="弧线方向" value={angleSector.clockwise?"CW":"CCW"} options={[{value:"CCW",label:"逆时针"},{value:"CW",label:"顺时针"}]} onChange={v=>{const next={...angleSector,clockwise:v==="CW"};setAngleSector(next);if(!parameter?.source.expression){const measured=measureSketchDimension(kind,references,sketchReferenceEntities(feature),next);if(measured!==undefined)setSource(String(measured));}}}/></CommandFormItem>}
    {!logical&&<CommandFormItem className="sketch-dimension-name" label="名称" layout="horizontal">
     <Input disabled={pending||unknown} aria-label="尺寸名称" value={name} placeholder="可选参数名称" onChange={e=>setName(e.target.value)}/>
    </CommandFormItem>}

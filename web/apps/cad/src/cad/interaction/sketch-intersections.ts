@@ -48,7 +48,7 @@ export class SketchIntersectionCache{
  private owner='';private ready?:()=>void;private entries=new Map<string,{controller:AbortController;value?:SketchIntersections;pending:boolean}>();
  retry(){for(const [key,e] of this.entries)if(!e.pending&&!e.value)this.entries.delete(key)}
  reset(){for(const e of this.entries.values())e.controller.abort();this.entries.clear();this.owner='';this.ready=undefined;}
- near(owner:string,versionId:string,sketchId:string,raw:Vec2,entities:readonly SketchEntity[],project:(p:Vec2)=>Vec2,query:SketchIntersectionQuery,onReady:()=>void,required:readonly string[]=[]):SketchIntersection[]{
+ near(owner:string,versionId:string,sketchId:string,raw:Vec2,entities:readonly SketchEntity[],project:(p:Vec2)=>Vec2,query:SketchIntersectionQuery,onReady:()=>void,required:readonly string[]=[],skipStraightPairs=false):SketchIntersection[]{
   if(owner!==this.owner){this.reset();this.owner=owner;}
   this.ready=onReady;
   const cursor=project(raw),candidates=entities.filter(e=>!e.suppressed&&e.kind!=='POINT'&&!e.infinite).map(e=>{return {e,d:curveNeighborhoodDistance(e,cursor,project)}}).filter(c=>c.d<=18||required.includes(c.e.id)).sort((a,b)=>a.d-b.d||a.e.id.localeCompare(b.e.id));
@@ -57,6 +57,7 @@ export class SketchIntersectionCache{
   const hits:SketchIntersection[]=[];
   for(let i=0;i<near.length;i++)for(let j=i+1;j<near.length;j++){
    const pair=[near[i].e,near[j].e].sort((a,b)=>a.id.localeCompare(b.id));if(required.length&&!required.every(id=>pair.some(e=>e.id===id)))continue;
+   if(skipStraightPairs && pair.every(entity=>entity.kind==="LINE"))continue;
    const key=JSON.stringify(pair);let entry=this.entries.get(key);
    if(!entry&&this.entries.size>=256){const stale=[...this.entries].find(([,e])=>!e.pending);if(stale)this.entries.delete(stale[0]);}
    if(!entry&&this.entries.size<256&&[...this.entries.values()].filter(e=>e.pending).length<6){entry={controller:new AbortController(),pending:true};this.entries.set(key,entry);const current=entry;

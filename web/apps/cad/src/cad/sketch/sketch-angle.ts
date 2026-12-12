@@ -17,7 +17,12 @@ export function chooseSketchAngleSector(refs:readonly SketchGeometryRef[],entiti
   return {firstReversed:left.first?left.reversed:right.reversed,secondReversed:left.first?right.reversed:left.reversed,clockwise:(!left.first)!==reflex};
  }
 }
-export function sketchAngleSweep(a:Vec2,b:Vec2,sector:SketchAngleSector):{start:number;sweep:number;degrees:number}{
- const start=Math.atan2(a[1],a[0])+(sector.firstReversed?Math.PI:0),end=Math.atan2(b[1],b[0])+(sector.secondReversed?Math.PI:0);
- const sweep=sector.clockwise?-positive(start-end):positive(end-start);return {start,sweep,degrees:Math.abs(sweep)*180/Math.PI};
+/** The same directed rays define both the dimension value and its arc.
+ * With no sector the unsigned angle follows the shorter turn. */
+export function sketchAngleSweep(a:Vec2,b:Vec2,sector?:SketchAngleSector) {
+ const start=Math.atan2(a[1],a[0])+(sector?.firstReversed?Math.PI:0);
+ const turn=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
+ const directed=turn+(sector?.secondReversed?Math.PI:0)-(sector?.firstReversed?Math.PI:0);
+ const sweep=!sector?turn:sector.clockwise?-positive(-directed):positive(directed);
+ return {start,sweep,degrees:Math.abs(sweep)*180/Math.PI};
 }

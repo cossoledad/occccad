@@ -1,8 +1,14 @@
-import {sketchAngleSweep} from "./sketch-angle";
-import type { SketchConstraint, SketchEntity, SketchGeometryRef, Vec2 } from "../../types";
+import {sketchAngleLines, sketchAngleSweep} from "./sketch-angle";
+import type { Feature, SketchConstraint, SketchEntity, SketchGeometryRef, Vec2 } from "../../types";
 import { ellipsePoint, sampleSketchEntity, sketchEntityPoint, splineReferencePoint } from "./sketch-geometry";
 import { constraintDefinition } from "./sketch-constraint-definition";
 import { formatSketchDimensionValue } from "./sketch-input-policy";
+
+export function sketchReferenceEntities(feature?: Feature): SketchEntity[] {
+  return [...(feature?.sketch?.entities ?? []), ...(feature?.sketch?.externalGeometry ?? []).flatMap((external) => external.status==="CONNECTED"&&external.snapshot ? [{
+    infinite:Boolean(external.datumReference&&external.snapshot.kind==="LINE"),id: external.id, role: "CONSTRUCTION" as const, ...external.snapshot,
+  } satisfies SketchEntity] : [])];
+}
 
 export type ConstraintSegment = readonly [Vec2, Vec2] & { screenAnchor?: Vec2 };
 export type SketchConstraintLayout = {
@@ -82,12 +88,14 @@ function linearDimension(a: Vec2, b: Vec2, text: string, placement?: Vec2, zeroD
   const normal: Vec2 = [-direction[1], direction[0]];
   const delta = placement && sub(placement, a);
   // The normal component moves both witness endpoints, even through zero.
-  // The tangential component slides the text between those endpoints.
+  // Beyond either witness, keep both arrow tips anchored and extend the baseline.
   const offset = delta ? delta[0] * normal[0] + delta[1] * normal[1] : Math.max(8, Math.min(18, length * 0.25));
-  const along = delta ? Math.min(length, Math.max(0, delta[0] * direction[0] + delta[1] * direction[1])) : length / 2;
+  const along = delta ? delta[0] * direction[0] + delta[1] * direction[1] : length / 2;
   const qa = add(a, scale(normal, offset)), qb = add(b, scale(normal, offset));
-  return { segments: [[a, qa], [b, qb], [qa, qb], ...arrow(qa, direction), ...arrow(qb, scale(direction, -1))],
-    label: { text, direction, position: add(qa, scale(direction, along)) } };
+  const position = add(qa, scale(direction, along));
+  const segments: ConstraintSegment[] = [[a, qa], [b, qb], [qa, qb], ...arrow(qa, direction), ...arrow(qb, scale(direction, -1))];
+  if (along < 0 || along > length) segments.push([along < 0 ? qa : qb, position]);
+  return { segments, label: { text, direction, position } };
 }
 
 /** Project to the directed arc without changing the selected (possibly reflex) sector. */
@@ -118,13 +126,6 @@ function circularData(reference: SketchGeometryRef, entities: ReadonlyMap<string
   const angle = entity.kind === "ARC" ? ((entity.startAngle ?? 0) + (entity.endAngle ?? 0)) / 2 : Math.PI / 4;
   const center: Vec2 = [entity.center.x, entity.center.y];
   return { center, radius: entity.radius, direction: [Math.cos(angle), Math.sin(angle)] as Vec2 };
-}
-
-function lineIntersection(first: [Vec2, Vec2], second: [Vec2, Vec2]): Vec2 {
-  const a = sub(first[1], first[0]), b = sub(second[1], second[0]), denominator = a[0] * b[1] - a[1] * b[0];
-  if (Math.abs(denominator) < 1e-9) return midpoint(midpoint(...first), midpoint(...second));
-  const delta = sub(second[0], first[0]);
-  return add(first[0], scale(a, (delta[0] * b[1] - delta[1] * b[0]) / denominator));
 }
 
 export function measureSketchDimension(kind: SketchConstraint["kind"], references: readonly SketchGeometryRef[],
@@ -163,12 +164,8 @@ export function measureSketchDimension(kind: SketchConstraint["kind"], reference
       return kind === "MAJOR_RADIUS" ? entity.majorRadius : entity.minorRadius;
   }
   if (kind === "ANGLE") {
-    const first = references[0] ? linePoints(references[0], entities) : undefined;
-    const second = references[1] ? linePoints(references[1], entities) : undefined;
-    if (first && second) {
-      const a = normalize(sub(first[1], first[0])), b = normalize(sub(second[1], second[0]));
-      return angleSector?sketchAngleSweep(a,b,angleSector).degrees:Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1]))) * 180 / Math.PI;
-    }
+    const lines = sketchAngleLines(references, sketchEntities);
+    if (lines) return sketchAngleSweep(lines[1], lines[2], angleSector).degrees;
   }
   return undefined;
 }
@@ -238,14 +235,11 @@ export function buildSketchConstraintLayout(constraint: SketchConstraint, sketch
     }
   }
   if (constraint.kind === "ANGLE") {
-    const first = linePoints(constraint.references[0], entities), second = linePoints(constraint.references[1], entities);
-    if (first && second) {
-      const origin = lineIntersection(first, second);
-      const placement = constraint.labelPosition ? [constraint.labelPosition.x, constraint.labelPosition.y] as Vec2 : undefined;
-      let a = normalize(sub(first[1], first[0])), b = normalize(sub(second[1], second[0]));
-      const sector=constraint.angleSector;
-      let firstAngle=Math.atan2(a[1],a[0]),sweep=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
-      if(sector){const arc=sketchAngleSweep(a,b,sector);firstAngle=arc.start;sweep=arc.sweep;}
+    const lines = sketchAngleLines(constraint.references, sketchEntities);
+    if (lines) {
+      const [origin, a, b] = lines;
+      const {start:firstAngle, sweep} = sketchAngleSweep(a, b, constraint.angleSector);
+      const placement:Vec2|undefined = constraint.labelPosition && [constraint.labelPosition.x, constraint.labelPosition.y];
       const secondAngle=firstAngle+sweep;
       const delta = placement && sub(placement, origin);
       const radius = delta ? Math.hypot(...delta) : 14;

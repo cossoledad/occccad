@@ -98,6 +98,7 @@ import { treeVisibilityOverride, type TreeVisibilityOverrides } from "../cad/int
 import { visibilityResolverForView, type DisplayAddress, type VisibilityResolver } from "../cad/interaction/visibility-resolver";
 import { sameSelection, sameSelections, selectionKey } from "../cad/interaction/selection-identity";
 import { resolveSketchReference, type SketchReferencePickKind } from "../cad/interaction/sketch-reference-pick";
+import { SketchSnapHint } from "../cad/rendering/sketch-snap-hint";
 import { resolveSketchSnap, type SketchSnapResult } from "../cad/interaction/sketch-snap";
 import { allowsSelection, allowsSelectionInContext, DEFAULT_CAPTURE_SETTINGS, type CaptureSettings } from "../cad/interaction/capture-settings";
 import { NavigationController, type NavigationSnapshot } from "../cad/navigation/navigation-controller";
@@ -117,7 +118,7 @@ import { makeDatumReferenceLine, makeOcclusionVisibleHighlightLine, makeOcclusio
 import { makeConstraintDimensionLabel, makeSketchConstraintRenderable, sketchAnnotationIssue } from "../cad/rendering/sketch-constraint-renderer";
 import { arrangeSketchConstraintBadges } from "../cad/rendering/sketch-constraint-badges";
 import { isDimensionConstraintKind, type ConstraintKind } from "../cad/sketch/sketch-constraint-definition";
-import { buildSketchConstraintLayout, sketchConstraintOnMovedGeometry, measureSketchDimension } from "../cad/sketch/sketch-constraint-layout";
+import { sketchReferenceEntities, buildSketchConstraintLayout, sketchConstraintOnMovedGeometry, measureSketchDimension } from "../cad/sketch/sketch-constraint-layout";
 import { sketchReferenceDimensions, SKETCH_INPUT_POLICY } from "../cad/sketch/sketch-input-policy";
 import { sampleSketchEntity, ellipsePoint, sketchEntityPoint, splineEditablePoints, splineReferencePoint } from "../cad/sketch/sketch-geometry";
 import { CadShaderLibrary } from "../cad/rendering/shader/cad-shader-library";
@@ -248,12 +249,6 @@ export type ViewportDebugState = {
   navigation?: NavigationSnapshot;
   hudScreen?: { x: number; y: number };
 };
-
-function sketchReferenceEntities(feature?: Feature): SketchEntity[] {
-  return [...(feature?.sketch?.entities ?? []), ...(feature?.sketch?.externalGeometry ?? []).flatMap((external) => external.status==="CONNECTED"&&external.snapshot ? [{
-    infinite:Boolean(external.datumReference&&external.snapshot.kind==="LINE"),id: external.id, role: "CONSTRUCTION" as const, ...external.snapshot,
-  } satisfies SketchEntity] : [])];
-}
 
 const planeColors: Record<PlaneName | "CUSTOM", number> = { XY: CATIA_VISUAL_THEME.axisZ, XZ: CATIA_VISUAL_THEME.axisY, YZ: CATIA_VISUAL_THEME.axisX, CUSTOM: CATIA_VISUAL_THEME.reference };
 
@@ -608,7 +603,7 @@ export class CadViewportEngine {
   private preview?: THREE.Object3D;
   private referencePreview?: THREE.Object3D;
   private referenceHover?: THREE.Object3D;
-  private snapPreview?: THREE.Object3D;
+  private snapHint?: SketchSnapHint;
   private sketchManipulator?:AssemblyManipulator;
   private sketchManipulatorChanged?:(value:{translation:Vec2;angle:number;origin:Vec2;finish?:boolean})=>void;
   private sketchManipulatorLastValue?:{translation:Vec2;angle:number;origin:Vec2};
@@ -1577,13 +1572,15 @@ export class CadViewportEngine {
     const replacements=new Map(operations.flatMap(operation=>operation.type==="UPDATE_CONSTRAINT"?[[operation.constraintId,operation.constraint] as const]:operation.type==="ADD_CONSTRAINT"?[[operation.constraint.id,operation.constraint] as const]:[]));
     const deleted=new Set(operations.flatMap(operation=>operation.type==="DELETE_CONSTRAINT"?[operation.constraintId]:[]));
     const constraints=[...feature.sketch.constraints.filter(c=>!replacements.has(c.id)&&!deleted.has(c.id)),...replacements.values()];
-    const entities=[...candidateEntities,...sketchReferenceEntities(feature).filter(e=>!candidateEntities.some(candidate=>candidate.id===e.id))];
+    const baseline=sketchReferenceEntities(feature);
+    const candidateIds=new Set(candidateEntities.map(entity=>entity.id));
+    const entities=[...candidateEntities,...baseline.filter(entity=>!candidateIds.has(entity.id))];
     for(const original of constraints){
       if(original.suppressed)continue;
       if(!isDimensionConstraintKind(original.kind)&&!this.showAllSketchConstraints&&!replacements.has(original.id))continue;
-      const measured=isDimensionConstraintKind(original.kind)?measureSketchDimension(original.kind,original.references,entities):undefined;
+      const measured=isDimensionConstraintKind(original.kind)?measureSketchDimension(original.kind,original.references,entities,original.angleSector):undefined;
       const constraint=isDimensionConstraintKind(original.kind)?{...original,value:measured}:original;
-      const placed=sketchConstraintOnMovedGeometry(this.displaySketchConstraint(this.sketchView()!.document.id,featureId,constraint),sketchReferenceEntities(feature),entities);
+      const placed=sketchConstraintOnMovedGeometry(this.displaySketchConstraint(this.sketchView()!.document.id,featureId,constraint),baseline,entities);
       group.add(makeSketchConstraintRenderable(placed,entities,point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},undefined,true));
     }
     arrangeSketchConstraintBadges(group);
@@ -4096,17 +4093,17 @@ export class CadViewportEngine {
     (layer === "selected" ? this.selectedOverlays : this.preselectedOverlays).push(overlay);
   }
 
-  private sketchPoint(x: number, y: number, geometryOnly=false): Vec2 | null {
+  private sketchPoint(x: number, y: number, geometryOnly=false, refresh?:()=>void): Vec2 | null {
     if (!this.sketchPlane) return null;
     this.updatePointer(x, y);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const point = this.raycaster.ray.intersectPlane(rayPlane(this.sketchPlane), new THREE.Vector3());
     if (!point) { this.clearSnapPreview(); return null; }
     const raw = worldToLocal(this.sketchPlane, point);
-    return this.snapSketchLocalPoint(raw, geometryOnly);
+    return this.snapSketchLocalPoint(raw, geometryOnly, undefined, refresh);
   }
 
-  private snapSketchLocalPoint(raw: Vec2, geometryOnly=false, excludedEntityId?:string): Vec2 {
+  private snapSketchLocalPoint(raw: Vec2, geometryOnly=false, excludedEntityId?:string, refresh?:()=>void): Vec2 {
     if (!this.sketchPlane) return raw;
     const snapEntities = this.visibleSketchReferenceEntities().filter(entity=>entity.id!==excludedEntityId);
     const screen = (local: Vec2) => {
@@ -4118,47 +4115,50 @@ export class CadViewportEngine {
     const pixelsPerUnit = Math.max(Math.hypot(second[0] - first[0], second[1] - first[1]), 1.0e-6);
     let snap = this.captureSettings.enabled
       ? resolveSketchSnap(raw, snapEntities, pixelsPerUnit, geometryOnly || !this.captureSettings.sketch.includes("GRID") ? 1 : adaptiveGridSpacing(this.camera, this.renderer.domElement.clientHeight,localToWorld(this.sketchPlane!,[0,0])),
-        SKETCH_INPUT_POLICY.snapThresholdPixels, geometryOnly?this.captureSettings.sketch.filter(kind=>kind!=="GRID"&&kind!=="ORIGIN"):this.captureSettings.sketch, screen, geometryOnly?[]:this.sketchDraftPoints) : undefined;
-    if(this.captureSettings.enabled&&this.captureSettings.sketch.includes("INTERSECTION")){
-      const ticket=JSON.stringify([this.sketchView()?.document.versionId,this.activeSketchID,this.activeToolID,raw,excludedEntityId]);this.intersectionTicket=ticket;
-      const hit=this.exactIntersectionsNear(raw,[],()=>{if(ticket===this.intersectionTicket&&this.activeSketchID&&this.sketchPlane)this.snapSketchLocalPoint(raw,geometryOnly,excludedEntityId)},excludedEntityId).find(h=>h.constraintSupported);
-      if(hit&&(!snap||["GRID","CURVE","MIDPOINT"].includes(snap.kind))){const p=screen(hit.point),q=screen(raw);snap={kind:"INTERSECTION",point:hit.point,distancePixels:Math.hypot(p[0]-q[0],p[1]-q[1]),intersection:hit};}
+        SKETCH_INPUT_POLICY.snapThresholdPixels, geometryOnly?this.captureSettings.sketch.filter(kind=>kind!=="GRID"&&kind!=="ORIGIN"&&kind!=="AXIS"):this.captureSettings.sketch, screen, geometryOnly?[]:this.sketchDraftPoints) : undefined;
+    this.intersectionTicket = "";
+    if (this.captureSettings.enabled && this.captureSettings.sketch.includes("INTERSECTION")
+        && snapEntities.some(e => e.kind !== "LINE" && e.kind !== "POINT")
+        && (!snap || ["AXIS","GRID","CURVE","MIDPOINT","INTERSECTION"].includes(snap.kind))) {
+      const scope = this.dimensionGestureScope(), tool = this.activeToolID;
+      const ticket = JSON.stringify([scope,tool,raw,excludedEntityId,geometryOnly]);
+      this.intersectionTicket = ticket;
+      const hit = this.exactIntersectionsNear(raw,[],()=>{
+        if (ticket !== this.intersectionTicket || !this.sketchPlane || scope !== this.dimensionGestureScope() || tool !== this.activeToolID) return;
+        // A delayed curve crossing also changes the drawing preview and
+        // the target accepted by Enter, even if the pointer stays still.
+        if (refresh) refresh();
+        else this.snapSketchLocalPoint(raw,geometryOnly,excludedEntityId);
+      },excludedEntityId,true).find(h=>h.constraintSupported);
+      if (hit) {
+        const p=screen(hit.point), d=Math.hypot(p[0]-first[0],p[1]-first[1]);
+        if (snap?.kind !== "INTERSECTION" || d < snap.distancePixels)
+          snap={kind:"INTERSECTION",point:hit.point,distancePixels:d,intersection:hit};
+      }
     }
-    if(!geometryOnly)this.lastSketchSnap = snap;
-    if (snap) this.showSnapPreview(snap, 8 / pixelsPerUnit); else this.clearSnapPreview();
+    if (!geometryOnly) this.lastSketchSnap = snap;
+    if (snap) this.showSnapPreview(snap,snapEntities);
+    else this.snapHint?.clear();
     return snap?.point ?? raw;
   }
 
-  private exactIntersectionsNear(raw:Vec2,required:readonly string[]=[],onReady=()=>{this.invalidate()},excludedEntityId?:string){
+  private exactIntersectionsNear(raw:Vec2,required:readonly string[]=[],onReady=()=>{this.invalidate()},excludedEntityId?:string,skipStraightPairs=false){
     const view=this.sketchView();if(!view||!this.activeSketchID||!this.sketchPlane||!this.callbacks.sketchIntersections)return [];
     const sketchId=this.activeSketchID,versionId=view.document.versionId,documentId=view.document.id;
     const project=(p:Vec2):Vec2=>{const v=localToWorld(this.sketchPlane!,p).project(this.camera);return[(v.x+1)*this.renderer.domElement.clientWidth/2,(1-v.y)*this.renderer.domElement.clientHeight/2]};
-    return this.sketchIntersections.near(`${documentId}/${versionId}/${sketchId}/${this.editContext?.occurrencePath??""}`,versionId,sketchId,raw,this.visibleSketchReferenceEntities().filter(e=>e.id!==excludedEntityId),project,(entityIds,signal)=>this.callbacks.sketchIntersections!(documentId,{versionId,sketchId,entityIds},signal),onReady,required);
+    return this.sketchIntersections.near(`${documentId}/${versionId}/${sketchId}/${this.editContext?.occurrencePath??""}`,versionId,sketchId,raw,this.visibleSketchReferenceEntities().filter(e=>e.id!==excludedEntityId),project,(entityIds,signal)=>this.callbacks.sketchIntersections!(documentId,{versionId,sketchId,entityIds},signal),onReady,required,skipStraightPairs);
   }
-  private showSnapPreview(snap: SketchSnapResult, markerRadius: number): void {
-    this.clearSnapPreview();
+  private showSnapPreview(snap: SketchSnapResult, entities = this.visibleSketchReferenceEntities()): void {
     if (!this.sketchPlane) return;
-    const center = localToWorld(this.sketchPlane, snap.point);
-    const group = new THREE.Group();
-    const marker = new THREE.Points(new THREE.BufferGeometry().setFromPoints([center]),
-      this.materials.point(CATIA_VISUAL_THEME.snap, snap.kind === "GRID" ? 19 : 16, false));
-    marker.renderOrder = SKETCH_FEEDBACK_ORDER.snap;
-    const ringPoints = Array.from({ length: 33 }, (_, index) => {
-      const angle = index / 32 * Math.PI * 2;
-      const radius = markerRadius * (snap.kind === "GRID" ? 1.15 : 1);
-      return localToWorld(this.sketchPlane!, [snap.point[0] + Math.cos(angle) * radius, snap.point[1] + Math.sin(angle) * radius]);
-    });
-    const ring = new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPoints),
-      new THREE.LineBasicMaterial({ color: CATIA_VISUAL_THEME.snap, depthTest: false, transparent: true, opacity: 0.92 }));
-    ring.renderOrder = SKETCH_FEEDBACK_ORDER.snap;
-    group.userData.snapKind = snap.kind;
-    group.add(ring, marker); this.attachSketchPreview(group); this.snapPreview = group; this.invalidate();
+    this.snapHint ??= new SketchSnapHint();
+    this.snapHint.show(this.host, snap, localToWorld(this.sketchPlane, snap.point), entities);
+    this.snapHint.update(this.camera,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);
   }
 
   private clearSnapPreview(): void {
-    if (!this.snapPreview) return;
-    this.snapPreview.removeFromParent(); this.disposeRenderable(this.snapPreview);
-    this.snapPreview = undefined; this.invalidate();
+    this.intersectionTicket = this.intersectionToolTicket = "";
+    this.lastSketchSnap = undefined;
+    this.snapHint?.clear();
   }
 
   private updatePointer(x: number, y: number): void {
@@ -4364,16 +4364,41 @@ export class CadViewportEngine {
       sketchManipulatorPointerUp:(id,commit)=>this.sketchManipulator?.pointerUp(id,commit)??false,
       reportPreviewFailure:error=>this.callbacks.operationFailed?.(error),
       reportSketchFailure:(message,unknown)=>{if(this.sketchCommandState)this.setSketchCommandState({...this.sketchCommandState,error:message,phase:unknown?"unknown":"failed"});},
-      sketchPoint: (x, y) => this.sketchPoint(x, y),
+      sketchPoint: (x, y, refresh) => this.sketchPoint(x, y, false, refresh),
       setSketchDraftPoints: points => { this.sketchDraftPoints = [...points]; },
       snapSketchEditPoint: (point, entityId) => this.snapSketchLocalPoint(point, true, entityId),
       retrySketchIntersections:()=>this.sketchIntersections.retry(),
-      sketchIntersectionAt:(x,y,ids)=>{const p=this.rawSketchPoint(x,y);if(!p)return;const ticket=JSON.stringify([this.sketchView()?.document.versionId,this.activeSketchID,this.activeToolID,p,ids]);this.intersectionToolTicket=ticket;const tool=this.activeToolID;
-        const refresh=()=>{if(ticket!==this.intersectionToolTicket||tool!==this.activeToolID||!this.sketchPlane)return;const hit=this.exactIntersectionsNear(p,ids,refresh)[0];if(hit&&(tool==="sketch.intersection"||tool==="sketch.edit.split_intersections"))this.drawPointPreview(hit.point,this.sketchPlane);this.invalidate()};return this.exactIntersectionsNear(p,ids,refresh)[0];},
+      sketchIntersectionAt:(x,y,ids)=>{
+        const p=this.rawSketchPoint(x,y);
+        if (!p) return;
+        const scope=this.dimensionGestureScope(), tool=this.activeToolID;
+        const ticket=JSON.stringify([scope,tool,p,ids]);
+        this.intersectionToolTicket=ticket;
+        const find = () => {
+          const hit=this.exactIntersectionsNear(p,ids,refresh)[0];
+          if (hit) this.showSnapPreview({kind:"INTERSECTION",point:hit.point,intersection:hit,distancePixels:0});
+          return hit;
+        };
+        const refresh=()=>{
+          if(ticket!==this.intersectionToolTicket || tool!==this.activeToolID || scope!==this.dimensionGestureScope() || !this.sketchPlane)return;
+          const hit=find();
+          if(hit && (tool==="sketch.intersection"||tool==="sketch.edit.split_intersections"))this.drawPointPreview(hit.point,this.sketchPlane);
+        };
+        return find();
+      },
       sketchSnapReference: ():CapturedSketchReference|undefined => {
         const snap=this.lastSketchSnap;
         if(!snap)return undefined;
-        if(snap.intersection){const refs=snap.intersection.references;const capture={kind:"POINT_ON_OBJECT" as const,references:refs};return {...refs[0],capture};}
+        if (snap.axis) {
+          const ref:SketchGeometryRef = {target:snap.axis,subElement:"DIRECTION"};
+          return {...ref,capture:{kind:"POINT_ON_OBJECT",references:[ref]}};
+        }
+        if (snap.intersection) {
+          const external=this.sketchView()?.part?.features.find(f=>f.id===this.activeSketchID)?.sketch?.externalGeometry;
+          const refs=snap.intersection.references.map(ref=>ref.entityId && external?.some(e=>e.id===ref.entityId)
+            ? {...ref,target:"EXTERNAL" as const} : ref);
+          return {...refs[0],capture:{kind:"POINT_ON_OBJECT",references:refs}};
+        }
         if(snap.kind==="ORIGIN"){const ref={target:"SKETCH_ORIGIN" as const,subElement:"POINT" as const};return {...ref,capture:{kind:"COINCIDENT",references:[ref]}};}
         if(snap.entityId) {
           const feature=this.sketchView()?.part?.features.find(f=>f.id===this.activeSketchID),entity=this.visibleSketchReferenceEntities().find(e=>e.id===snap.entityId);
@@ -4388,6 +4413,8 @@ export class CadViewportEngine {
       sketchPlacementPoint: (x, y) => this.rawSketchPoint(x, y) ?? null,
       showPolylinePreview: (points, closed = false) => {
         if (this.sketchPlane) this.drawPreview(points, closed, this.sketchPlane);
+        if (this.activeToolID==="sketch.line" && this.lastSketchSnap?.axis && points.length===2)
+          this.showSnapPreview({...this.lastSketchSnap,point:points[1]});
       },
       showSplineControlPreview: (points, mode) => {
         if (!this.preview || !this.sketchPlane) return;
@@ -4401,11 +4428,17 @@ export class CadViewportEngine {
       },
       showReferenceDimensions: (geometry) => {
         if(!this.preview||!this.sketchPlane)return;
-        for(const dimension of sketchReferenceDimensions(geometry)){const label=makeConstraintDimensionLabel(dimension.text,point=>localToWorld(this.sketchPlane!,point),undefined,"preview");
+        const dimensions=sketchReferenceDimensions(geometry);
+        // Keep temporary readings away from the snap marker at any zoom.
+        if(this.lastSketchSnap && this.snapHint && dimensions.length===1 && ["sketch.point","sketch.line","sketch.circle"].includes(this.activeToolID)){
+          this.snapHint.showReading(dimensions[0].text);
+          return;
+        }
+        for(const dimension of dimensions){const label=makeConstraintDimensionLabel(dimension.text,point=>localToWorld(this.sketchPlane!,point),undefined,"preview");
           label.position.copy(localToWorld(this.sketchPlane,dimension.position));label.renderOrder=31;this.preview.add(label);}
         this.invalidate();
       },
-      clearToolPreview: () => {this.intersectionTicket="";this.intersectionToolTicket="";this.clearPreview();this.clearDimensionDefinitionPreview(); this.clearSnapPreview(); },
+      clearToolPreview: (keepSnap) => {this.clearPreview();this.clearDimensionDefinitionPreview();if (!keepSnap) this.clearSnapPreview();},
       commitSketchOperations: (operations,intent) => {const result=this.commitSketchOperations(operations,intent);void result.catch(()=>{});return result;},
       setSketchCommandState: state=>this.setSketchCommandState(state),
       isFeatureSelectionActive:()=>!!this.featureSelection,
@@ -4455,7 +4488,7 @@ export class CadViewportEngine {
       },
       currentModifiers:()=>this.input.getState().modifiers,
       currentSketchReferenceEntities:()=>this.visibleSketchReferenceEntities(),
-      showSketchCreationCandidate:(operations,entities)=>{if(this.activeSketchID)this.showSketchDefinitionCandidate(this.activeSketchID,operations,entities)},
+      showSketchDefinitionCandidate:(operations,entities)=>{if(this.activeSketchID)this.showSketchDefinitionCandidate(this.activeSketchID,operations,entities)},
       previewSketchOperations:async(operations,signal)=>{
         const featureId=this.activeSketchID,scope=this.sketchView()?.document;
         if(!featureId||!scope||!this.callbacks.sketchPreview)throw new Error("草图权威预览不可用");
@@ -4628,7 +4661,7 @@ export class CadViewportEngine {
     const bounds = (box ?? this.contentBounds).clone();
     // A sketch can exist without a solid. Include its geometry and fixed-pixel
     // references, otherwise zooming produces a far plane in front of the sketch.
-    for (const root of [this.helpers, this.sketchContext, this.preview, this.referencePreview, this.referenceHover, this.snapPreview, this.dimensionDefinitionPreview,this.commandPreview,this.repairComparisonGroup]) {
+    for (const root of [this.helpers, this.sketchContext, this.preview, this.referencePreview, this.referenceHover, this.dimensionDefinitionPreview,this.commandPreview,this.repairComparisonGroup]) {
       if (!root) continue;
       root.updateMatrixWorld(true);
       root.traverseVisible(object => {
@@ -4757,6 +4790,7 @@ export class CadViewportEngine {
         this.updateSketchParameterAnchor();
         this.updateCameraClipping();
         this.scene.updateMatrixWorld(true);this.camera.updateMatrixWorld(true);
+        this.snapHint?.update(this.camera, metrics.cssWidth, metrics.cssHeight);
         this.scenePresentation.prepareShadows(this.camera);
         for(const root of [...this.selectedOverlays,...this.preselectedOverlays])root.traverse(object=>object.userData.cadUpdateContour?.(this.camera));
         this.materials.surfaceDepth.render(this.renderer,this.scene,this.camera,this.sceneSettings.ambientOcclusion&&!this.sketchPlane&&this.solidDisplay.mode==='shaded',this.sceneSettings.aoIntensity,true);
@@ -4766,7 +4800,7 @@ export class CadViewportEngine {
         this.sketchColorAdapter.applyOwned(this.helpers,this.sketchColors,sketchScope);
         this.sketchColorAdapter.apply(this.sketchContext,this.sketchColors);
         if(this.sketchPreviewLayer)this.sketchColorAdapter.apply(this.sketchPreviewLayer,this.sketchColors);
-        if(this.sketchPlane)for(const root of [this.preview,this.referencePreview,this.referenceHover,this.snapPreview,this.dimensionDefinitionPreview])if(root)this.sketchColorAdapter.apply(root,this.sketchColors);
+        if(this.sketchPlane)for(const root of [this.preview,this.referencePreview,this.referenceHover,this.dimensionDefinitionPreview])if(root)this.sketchColorAdapter.apply(root,this.sketchColors);
         for(const object of this.sceneObjects.points){
           const material=(object as THREE.Points).material;
           if(material instanceof THREE.ShaderMaterial&&material.uniforms.uPointSize&&typeof material.userData.cssPointSize==="number")

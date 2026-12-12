@@ -9,6 +9,27 @@ try{
  const {SketchIntersectionCache}=await server.ssrLoadModule('/src/cad/interaction/sketch-intersections.ts');
  const {PointSketchTool,LineSketchTool,RectangleSketchTool}=await server.ssrLoadModule('/src/cad/tool/cad-tool.ts');
  const point={id:'point',kind:'POINT',role:'CONSTRUCTION',point:{x:30,y:0}},line={id:'line',kind:'LINE',role:'PROFILE',start:{x:10,y:0},end:{x:60,y:0}};
+ const {resolveSketchSnap}=await server.ssrLoadModule('/src/cad/interaction/sketch-snap.ts');
+ const across={...line,start:{x:-40,y:25},end:{x:80,y:25}};
+ const upright={...line,id:'upright',start:{x:20,y:5},end:{x:20,y:45}};
+ for(const scale of [1,4,25]){
+  const project=([x,y])=>[x*scale,y*scale];
+  const resolve=(p,enabled,entities=[upright,across])=>resolveSketchSnap(p,entities,1,10,11,enabled,project);
+  const cross=resolve([20+2/scale,25-3/scale]);
+  assert.equal(cross.kind,'INTERSECTION','a crossing wins over both midpoints');
+  assert.deepEqual(cross.point,[20,25]);
+  assert.deepEqual(cross.intersection.references.map(r=>r.entityId).sort(),['line','upright']);
+  assert.equal(resolve([20,25],['CURVE','MIDPOINT']).kind,'MIDPOINT');
+  assert.equal(resolve([20,25],['INTERSECTION'],[across,{...upright,suppressed:true}]),undefined);
+  assert.equal(resolve([20,25],['INTERSECTION'],[across,{...upright,end:{x:20,y:24}}]),undefined);
+  assert.equal(resolve([20,25],undefined,[across,{...upright,end:{x:20,y:25}}]).kind,'ENDPOINT');
+  assert.equal(resolve([0,25]).intersection.references.find(r=>!r.entityId).target,'SKETCH_Y_AXIS');
+  assert.equal(resolve([0,25],['INTERSECTION']),undefined);
+  assert.equal(resolve([0,0]).kind,'ORIGIN');
+  assert.equal(resolve([1000,7/scale]).axis,'SKETCH_X_AXIS');
+  assert.equal(resolve([1000,9/scale]),undefined);
+  assert.equal(resolve([7/scale,-1000]).axis,'SKETCH_Y_AXIS');
+ }
  for(const scale of [1,4,.5])for(const entities of [[line,point],[point,line]]){
   const project=([x,y])=>({x:x*scale,y:y*scale});
   assert.equal(resolveSketchReference({x:30*scale+5,y:0},entities,project,'LINEAR_DIMENSION').entityId,'point','point marker beats a distance-zero line');

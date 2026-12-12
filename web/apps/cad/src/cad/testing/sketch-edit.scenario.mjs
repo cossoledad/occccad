@@ -159,6 +159,27 @@ try{
   assert.deepEqual(previews.at(-1).point,[15,25],"accepted result cannot become a new gesture baseline");
   trajectory.pointerUp(pointer(22,30,"up"),context);
   assert.equal(operations.length,clickCount+1);assert.deepEqual(operations.at(-1)[0].point,{x:20,y:30},"pointerup contributes final target");
+  {
+    const waiting=[],solutions=[],before=operations.length,drag=new SelectTool();
+    const dragContext={viewport:{...context.viewport,
+      sketchReferenceAt:()=>({target:"ENTITY",entityId:"a",subElement:"END"}),
+      previewSketchOperations:(ops,signal)=>new Promise(resolve=>waiting.push({ops,signal,resolve})),
+      showSketchDefinitionCandidate:(ops,solved)=>solutions.push({ops,solved})}};
+    drag.pointerDown(pointer(10,0),dragContext);
+    for(const x of [14,16,18])drag.pointerMove(pointer(x,0,"move"),dragContext);
+    assert.deepEqual(previews.at(-1)[0].end,{x:18,y:0},"the line follows the pointer before the solve returns");
+    assert.equal(waiting.length,1);
+    waiting[0].resolve({entities:[]});await Promise.resolve();
+    assert.equal(solutions.length,0);
+    assert.deepEqual(waiting[1].ops[0].point,{x:18,y:0});
+    const moved=[{...entities[0],start:{x:8,y:0},end:{x:18,y:0}},{...entities[1],center:{x:18,y:5}}];
+    waiting[1].resolve({entities:moved});await Promise.resolve();
+    assert.deepEqual(solutions[0].solved,moved,"include connected geometry from the authoritative candidate");
+    drag.pointerMove(pointer(24,0,"move"),dragContext);
+    drag.cancel(dragContext);assert(waiting[2].signal.aborted);
+    waiting[2].resolve({entities:[]});await Promise.resolve();
+    assert.equal(solutions.length,1);assert.equal(operations.length,before);
+  }
   const endpointDrag=new SelectTool();context.viewport.sketchReferenceAt=()=>({target:"ENTITY",entityId:"b",subElement:"END",pointId:"arc-end"});
   endpointDrag.pointerDown(pointer(10,10),context);endpointDrag.pointerMove(pointer(13,14,"move"),context);endpointDrag.pointerUp(pointer(13,14,"up"),context);
   assert.equal(operations.at(-1)[0].type,"UPDATE_ENTITY_POINT");assert.equal(operations.at(-1)[0].subElement,"END");assert.equal(operations.at(-1)[0].entityId,"b");assert.deepEqual(operations.at(-1)[0].point,{x:13,y:14});

@@ -6,7 +6,7 @@ const selectionLabels: Record<SelectionCaptureKind, string> = {
   SKETCH: "草图", CONSTRAINT: "草图约束", DATUM_PLANE: "基准面", DATUM_AXIS: "基准轴 / 坐标系", INSTANCE: "装配实例",
 };
 const sketchLabels: Record<SketchSnapCaptureKind, string> = {
-  GRID: "网格点", ORIGIN: "草图原点", POINT: "独立点", ENDPOINT: "端点", CENTER: "圆心 / 圆弧中心",
+  GRID: "网格点", ORIGIN: "草图原点", AXIS: "草图 X / Y 轴", POINT: "独立点", ENDPOINT: "端点", CENTER: "圆心 / 圆弧中心",
   MIDPOINT: "直线中点", INTERSECTION:"交点", CURVE: "曲线投影",
 };
 

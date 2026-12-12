@@ -30,8 +30,13 @@ try {
     assert.deepEqual(dimension.label.position,[35,offset]);
     assert.deepEqual(dimension.segments[2],[[0,offset],[80,offset]]);
   }
-  assert.deepEqual(layout("LENGTH",[-10,2]).label.position,[0,2]);
-  assert.deepEqual(layout("LENGTH",[100,2]).label.position,[80,2]);
+  for (const [x,tip] of [[-10,0],[100,80]]) {
+    const {segments,label}=layout("LENGTH",[x,2]);
+    assert.deepEqual(label.position,[x,2]);
+    assert.deepEqual(segments[2],[[0,2],[80,2]]);
+    assert.deepEqual(segments.at(-1),[[tip,2],[x,2]]);
+    assert.deepEqual(segments.filter(s=>s.screenAnchor).map(s=>s[0][0]),[0,0,80,80]);
+  }
   for (const kind of Object.keys(refs)) {
     if (kind==="ANGLE") continue;
     for (const point of [undefined,[20,.1],[-400,200]]) {

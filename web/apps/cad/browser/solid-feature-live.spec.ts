@@ -1620,11 +1620,13 @@ test('direction inference is visible and optional, and sketch diagnostics locate
  await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine?.sketchCommandState?.role)).toContain('推断：水平');await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine?.sketchCommandState?.preview)).toBe('authoritative');expect((await current(page,seed.id)).document.versionId).toBe(seed.head);await page.keyboard.press('Enter');
  await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.some((c:any)=>c.kind==='HORIZONTAL')).toBe(true);await settleLiveSketch(page);
  const saved=await sketchView(page,seed.id),relation=saved.s.constraints.find((c:any)=>c.kind==='HORIZONTAL'),lineId=relation.references[0].entityId;
+ expect(saved.s.constraints.some((c:any)=>c.kind==='POINT_ON_OBJECT'&&c.references[1].target==='SKETCH_Y_AXIS')).toBe(true);
  await openSketchCommand(page,'草图诊断');const panel=page.getByRole('dialog',{name:/^草图诊断 ·/});await expect(panel).toBeVisible();const index=saved.s.solve.components.findIndex((component:any)=>component.entityIds.includes(lineId));await panel.getByRole('tab',{name:'自由度',exact:true}).click();const component=panel.locator('.ant-table-row').filter({hasText:`分量 ${index+1}`});await component.click();expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);await component.getByRole('button',{name:'定位',exact:true}).click();
  await expect.poll(()=>page.evaluate(async()=>{const {useWorkbenchStore}=await import('/src/state/workbench-store.ts');return useWorkbenchStore.getState().selections.map((s:any)=>s.entityId)})).toContain(lineId);
  await panel.getByRole('tab',{name:'全部约束',exact:true}).click();let row=panel.locator(`.ant-table-row[data-row-key="${relation.id}"]`);await row.getByRole('button',{name:'停用',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.constraints.find((c:any)=>c.id===relation.id).suppressed).toBe(true);await expect.poll(async()=>(await sketchView(page,seed.id)).s.solve.degreesOfFreedom).toBe(saved.s.solve.degreesOfFreedom+1);
  await row.getByRole('button',{name:'启用',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.solve.degreesOfFreedom).toBe(saved.s.solve.degreesOfFreedom);await page.screenshot({path:testInfo.outputPath('sketch-dof-and-relation.png')});await panel.getByRole('button',{name:'关闭',exact:true}).click();await settleLiveSketch(page);
- await openSketchCommand(page,'直线');await clickReadySketchWorld(page,[-20,-20,0]);end=await worldScreen(page,[0,-19.9,0]);await page.mouse.move(end.x,end.y);await page.getByRole('button',{name:'工具选项',exact:true}).click();const options=page.getByRole('dialog',{name:'工具选项',exact:true});await options.getByRole('combobox',{name:'方向约束推断',exact:true}).click();await page.locator('.ant-select-dropdown:visible').getByText('关闭',{exact:true}).click();await page.getByRole('button',{name:'工具选项',exact:true}).click();await page.getByRole('status',{name:'当前草图动作',exact:true}).getByRole('button',{name:/创\s*建/}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);expect((await sketchView(page,seed.id)).s.constraints).toHaveLength(saved.s.constraints.length);expect(errors).toEqual([]);
+ await openSketchCommand(page,'直线');await clickReadySketchWorld(page,[-20,-20,0]);end=await worldScreen(page,[0,-19.9,0]);await page.mouse.move(end.x,end.y);await page.getByRole('button',{name:'工具选项',exact:true}).click();const options=page.getByRole('dialog',{name:'工具选项',exact:true});await options.getByRole('combobox',{name:'方向约束推断',exact:true}).click();await page.locator('.ant-select-dropdown:visible').getByText('关闭',{exact:true}).click();await page.getByRole('button',{name:'工具选项',exact:true}).click();await page.getByRole('status',{name:'当前草图动作',exact:true}).getByRole('button',{name:/创\s*建/}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);const next=(await sketchView(page,seed.id)).s.constraints.filter((c:any)=>!saved.s.constraints.some((prior:any)=>prior.id===c.id));
+ expect(next).toMatchObject([{kind:'POINT_ON_OBJECT',references:[{subElement:'END'},{target:'SKETCH_Y_AXIS'}]}]);expect(errors).toEqual([]);
 });
 
 test('associated next termination edits signed offsets, cancels and commits one Feature',async({page},testInfo)=>{
@@ -1770,8 +1772,8 @@ test('sketch interaction exact arc crossing split, interval deletion and interse
  let p=await choose('交点分割');const before=analyses;for(let i=0;i<8;i++){await page.mouse.move(p.x+i%2,p.y);};expect(analyses).toBe(before);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);const layers=await page.evaluate(()=>{const e=(window as any).__cameraEngine;let point=0,curve=0,selected=0;e.preview?.traverse((o:any)=>{if(o.isPoints)point=Math.max(point,o.renderOrder)});e.referenceHover?.traverse((o:any)=>{if(o.isLine2){curve=Math.max(curve,o.renderOrder);selected++}});return {point,curve,selected}});expect(layers.selected).toBeGreaterThanOrEqual(2);expect(layers.point).toBeGreaterThan(layers.curve);await page.screenshot({path:testInfo.outputPath('exact-crossing-candidate.png')});await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(4);
  const split=await sketchView(page,seed.id),removed=split.s.entities.find((e:any)=>e.sourceEntityId==='a'&&e.id!=='a');expect(removed).toBeTruthy();await clickReadySketchWorld(page,[20,30+Math.sqrt(300),0]);await page.keyboard.press('Delete');await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);expect((await sketchView(page,seed.id)).s.entities.some((e:any)=>e.id===removed.id)).toBe(false);
  await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(4);await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(2);await page.getByRole('button',{name:'重做',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(4);await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(2);
- p=await choose('创建交点');const head=(await current(page,seed.id)).document.versionId;await page.keyboard.press('Escape');expect((await current(page,seed.id)).document.versionId).toBe(head);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.preview?.children.length??0)).toBe(0);
- p=await choose('创建交点');await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);let saved=await sketchView(page,seed.id);expect(saved.s.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT')).toHaveLength(2);await page.screenshot({path:testInfo.outputPath('exact-intersection-point.png')});
+ p=await choose('交点');const head=(await current(page,seed.id)).document.versionId;await page.keyboard.press('Escape');expect((await current(page,seed.id)).document.versionId).toBe(head);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.preview?.children.length??0)).toBe(0);
+ p=await choose('交点');await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);let saved=await sketchView(page,seed.id);expect(saved.s.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT')).toHaveLength(2);await page.screenshot({path:testInfo.outputPath('exact-intersection-point.png')});
  await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(2);await openSketchCommand(page,'点');p=await worldScreen(page,crossing);await page.mouse.move(p.x,p.y);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.lastSketchSnap?.kind)).toBe('INTERSECTION');await page.screenshot({path:testInfo.outputPath('public-intersection-capture.png')});await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);saved=await sketchView(page,seed.id);expect(saved.s.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT')).toHaveLength(2);await page.reload();await expect(page.locator('canvas')).toBeVisible();expect((await sketchView(page,seed.id)).s).toEqual(saved.s);expect(errors).toEqual([]);
 });
 
@@ -1892,7 +1894,15 @@ test('sketch display points, construction, dimensions and theme remain readable 
  await expect.poll(async()=>(await inspect()).labels[0].ink).not.toBe(initial.labels[0].ink);
  await expect.poll(async()=>(await inspect()).face?.display).not.toBe(initial.face?.display);
  await page.mouse.move(1115,900);await page.screenshot({path:testInfo.outputPath('sketch-light-annotations.png')});
- const from=await worldScreen(page,[40,19,0]),near=await worldScreen(page,[40,11.5,0]);
+ let from=await worldScreen(page,[40,19,0]);
+ for(const x of [90,-10]){
+  const outside=await worldScreen(page,[x,19,0]);
+  await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(outside.x,outside.y,{steps:6});await page.mouse.up();
+  await expect.poll(async()=>Math.abs((await inspect()).labels.find(a=>a.id==='length').anchor[0]-x)).toBeLessThan(.2);
+  await page.screenshot({path:testInfo.outputPath(x>0?'leader-right.png':'leader-left.png')});
+  from=outside;
+ }
+ const near=await worldScreen(page,[40,11.5,0]);
  await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(near.x,near.y,{steps:6});await page.mouse.up();
  await page.mouse.move(1115,900);
  await expect.poll(async()=>Math.abs((await inspect()).labels.find(a=>a.id==='length').anchor[1]-11.5)).toBeLessThan(.2);
@@ -1929,6 +1939,60 @@ test('sketch display points, construction, dimensions and theme remain readable 
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);expect(errors).toEqual([]);
 });
 
+test('sketch snap feedback distinguishes crossings, endpoints and axes and commits their supports',async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  const {restApi:api}=await import('/src/api.ts');
+  let v=await api.createDocument('PART','Sketch snap feedback');
+  const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketch=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[
+   {type:'ADD_ENTITY',entity:{id:'across',kind:'LINE',role:'PROFILE',start:{x:15,y:30},end:{x:95,y:30}}},
+   {type:'ADD_ENTITY',entity:{id:'up',kind:'LINE',role:'PROFILE',start:{x:55,y:10},end:{x:55,y:60}}}
+  ]});
+  return {id,sketch};
+ });
+ await enterLiveSketch(page,seed);
+ const hover=async(x:number,y:number,kind:string,text:string)=>{
+  const p=await worldScreen(page,[x,y,0]);
+  await page.mouse.move(p.x,p.y);
+  const hint=page.locator('.sketch-snap-hint span');
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText(text);
+  await expect(page.locator('.sketch-snap-hint')).toHaveAttribute('data-snap-kind',kind);
+  return p;
+ };
+ const saved=async(n:number)=>{
+  await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(n);
+  await settleLiveSketch(page);
+  return (await sketchView(page,seed.id)).s.constraints;
+ };
+ await openSketchCommand(page,'点');
+ await hover(35,30,'CURVE','直线上');
+ const hit=await hover(55,30,'INTERSECTION','交点');
+ await expect(page.locator('.sketch-snap-hint small')).toContainText('X 55 mm');
+ await page.screenshot({path:testInfo.outputPath('intersection.png')});
+ await page.mouse.click(hit.x,hit.y);
+ const crossing=await saved(3);
+ expect(crossing.filter((c:any)=>c.kind==='POINT_ON_OBJECT').map((c:any)=>c.references[1].entityId).sort()).toEqual(['across','up']);
+ await openSketchCommand(page,'点');
+ const x=await hover(45,0.5,'AXIS','X 轴');
+ await page.mouse.click(x.x,x.y);
+ expect((await saved(4)).some((c:any)=>c.kind==='POINT_ON_OBJECT'&&c.references[1].target==='SKETCH_X_AXIS')).toBe(true);
+ await openSketchCommand(page,'直线');
+ const y=await hover(0.5,60,'AXIS','Y 轴');
+ await page.mouse.click(y.x,y.y);
+ const end=await hover(95,30,'ENDPOINT','端点');
+ await page.screenshot({path:testInfo.outputPath('endpoint.png')});
+ await page.mouse.click(end.x,end.y);
+ const line=await saved(5);
+ expect(line.some((c:any)=>c.kind==='POINT_ON_OBJECT'&&c.references[1].target==='SKETCH_Y_AXIS')).toBe(true);
+ expect(line.some((c:any)=>c.kind==='COINCIDENT'&&c.references[1].entityId==='across'&&c.references[1].subElement==='END')).toBe(true);
+ await page.keyboard.press('Escape');
+ await expect(page.locator('.sketch-snap-hint')).toHaveCount(0);
+});
+
 test('sketch followup shared linear editor and attached manual label follow point dragging',async({page},testInfo)=>{
  await login(page);const seed=await page.evaluate(async()=>{const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Attached dimension acceptance');const id=v.document.id;v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const sketch=v.part!.features.at(-1)!.id;v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'ADD_ENTITY',entity:{id:'line',kind:'LINE',role:'PROFILE',start:{x:20,y:20},end:{x:80,y:20}}}]});return {id,sketch,head:v.document.versionId}});
  await enterLiveSketch(page,seed);
@@ -1937,7 +2001,11 @@ test('sketch followup shared linear editor and attached manual label follow poin
  d=await create();await d.getByLabel('尺寸值或表达式',{exact:true}).fill('30 mm * 2');await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);await settleLiveSketch(page);const accepted=await sketchView(page,seed.id),c=accepted.s.constraints.find((c:any)=>c.kind==='LENGTH');expect(c.value).toBeCloseTo(60,7);
  const label=()=>page.evaluate(id=>{const e=(window as any).__cameraEngine;let result:any;e.helpers.traverse((o:any)=>{if(o.userData.constraintId===id&&o.userData.sketchDimensionLabel){o.geometry.computeBoundingBox();const center=o.geometry.boundingBox.getCenter(e.navigation.target.clone());o.localToWorld(center);center.project(e.camera);const box=e.renderer.domElement.getBoundingClientRect();result={x:box.x+(center.x+1)*box.width/2,y:box.y+(1-center.y)*box.height/2,anchor:[o.position.x,o.position.y]}}});return result},c.id);
  const from=await label(),to=await worldScreen(page,[45,0,0]);await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(to.x,to.y,{steps:8});await page.mouse.up();await expect.poll(()=>page.evaluate(async ids=>{const {useUIPreferences,sketchLabelPositionKey}=await import('/src/state/ui-preferences.ts');return !!useUIPreferences.getState().sketchLabelPositions[sketchLabelPositionKey(...ids)]?.anchor},[seed.id,seed.sketch,c.id])).toBe(true);expect((await current(page,seed.id)).document.versionId).toBe(accepted.v.document.versionId);const before=(await label()).anchor;
- const end=await worldScreen(page,[80,20,0]),target=await worldScreen(page,[95,35,0]);await page.mouse.move(end.x,end.y);await page.mouse.down();await page.mouse.move(target.x,target.y,{steps:10});await page.mouse.up();await expect.poll(async()=>(await current(page,seed.id)).document.versionId).not.toBe(accepted.v.document.versionId);await settleLiveSketch(page);const moved=await sketchView(page,seed.id),changed=moved.s.constraints.find((v:any)=>v.id===c.id),after=(await label()).anchor;expect(changed.parameterId).toBe(c.parameterId);expect(after[0]-before[0]).toBeCloseTo(changed.labelPosition.x-c.labelPosition.x,5);expect(after[1]-before[1]).toBeCloseTo(changed.labelPosition.y-c.labelPosition.y,5);expect(Math.hypot(after[0]-before[0],after[1]-before[1])).toBeGreaterThan(1);await page.screenshot({path:testInfo.outputPath('attached-label-after-point-drag.png')});
+ const end=await worldScreen(page,[80,20,0]),target=await worldScreen(page,[95,35,0]);await page.mouse.move(end.x,end.y);await page.mouse.down();await page.mouse.move(target.x,target.y,{steps:10});
+ await expect.poll(()=>page.evaluate(()=>!!(window as any).__cameraEngine.dimensionDefinitionPreview)).toBe(true);
+ expect((await current(page,seed.id)).document.versionId).toBe(accepted.v.document.versionId);
+ await page.screenshot({path:testInfo.outputPath('attached-label-drag-preview.png')});
+ await page.mouse.up();await expect.poll(async()=>(await current(page,seed.id)).document.versionId).not.toBe(accepted.v.document.versionId);await settleLiveSketch(page);const moved=await sketchView(page,seed.id),changed=moved.s.constraints.find((v:any)=>v.id===c.id),after=(await label()).anchor;expect(changed.parameterId).toBe(c.parameterId);expect(after[0]-before[0]).toBeCloseTo(changed.labelPosition.x-c.labelPosition.x,5);expect(after[1]-before[1]).toBeCloseTo(changed.labelPosition.y-c.labelPosition.y,5);expect(Math.hypot(after[0]-before[0],after[1]-before[1])).toBeGreaterThan(1);await page.screenshot({path:testInfo.outputPath('attached-label-after-point-drag.png')});
  await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities).toEqual(accepted.s.entities);await settleLiveSketch(page);expect((await label()).anchor).toEqual(before);await page.getByRole('button',{name:'重做',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities).toEqual(moved.s.entities);await page.reload();await expect(page.locator('canvas')).toBeVisible();expect((await sketchView(page,seed.id)).s.constraints.find((v:any)=>v.id===c.id).parameterId).toBe(c.parameterId);
 });
 
@@ -1968,9 +2036,9 @@ test('sketch unequal circles expose both crossings for capture, creation and clo
  const original=(await sketchView(page,seed.id)).s;
  // Use visible, separated curve portions; the large circle extends beyond the initial sketch view.
  const choose=async(name:string,reverse=false)=>{await openSketchCommand(page,name);const a=[-52.85109183610791,16.076162767772786,0],b=[44.29659141105835,62.04834752473689,0];await clickReadySketchWorld(page,reverse?b:a);await clickReadySketchWorld(page,reverse?a:b);await expect(page.getByLabel('当前草图动作')).toContainText('选择交点');};
- const hover=async(index:number)=>{const hit=seed.hits[index];const p=await worldScreen(page,[...hit.point,0]);await page.mouse.move(p.x,p.y);await expect.poll(()=>page.evaluate(()=>{const e=(window as any).__cameraEngine;let n=0;e.preview?.traverse((o:any)=>{if(o.isPoints)n++});return n})).toBeGreaterThan(0);return p};
- await choose('创建交点');let p=await hover(0);await page.screenshot({path:testInfo.outputPath('unequal-circles-first-crossing.png')});await page.keyboard.press('Escape');expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
- await choose('创建交点',true);p=await hover(0);await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);let saved=(await sketchView(page,seed.id)).s;expect(saved.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT')).toHaveLength(2);await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(2);
+ const hover=async(index:number)=>{const hit=seed.hits[index];const p=await worldScreen(page,[...hit.point,0]);await page.mouse.move(p.x,p.y);await expect.poll(()=>page.evaluate(()=>{const e=(window as any).__cameraEngine;let n=0;e.preview?.traverse((o:any)=>{if(o.isPoints)n++});return n})).toBeGreaterThan(0);await expect(page.locator('.sketch-snap-hint span')).toContainText('交点');return p};
+ await choose('交点');let p=await hover(0);await page.screenshot({path:testInfo.outputPath('unequal-circles-first-crossing.png')});await page.keyboard.press('Escape');expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await choose('交点',true);p=await hover(0);await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);let saved=(await sketchView(page,seed.id)).s;expect(saved.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT')).toHaveLength(2);await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(2);
  await openSketchCommand(page,'点');p=await worldScreen(page,[...seed.hits[1].point,0]);await page.mouse.move(p.x,p.y);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.lastSketchSnap?.kind)).toBe('INTERSECTION');await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(3);saved=(await sketchView(page,seed.id)).s;expect(saved.constraints.filter((c:any)=>c.kind==='POINT_ON_OBJECT')).toHaveLength(2);await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(2);
  await choose('交点分割');p=await hover(0);const head=(await current(page,seed.id)).document.versionId;await page.mouse.click(p.x,p.y);await expect(page.getByLabel('当前草图动作')).toContainText('选择第二个交点');expect((await current(page,seed.id)).document.versionId).toBe(head);p=await hover(1);await page.screenshot({path:testInfo.outputPath('unequal-circles-second-split-point.png')});await page.mouse.click(p.x,p.y);await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(4);saved=(await sketchView(page,seed.id)).s;expect(saved.entities.every((e:any)=>e.kind==='ARC')).toBe(true);expect(new Set(saved.entities.map((e:any)=>e.id)).size).toBe(4);assertSketchJunctions(saved,seed.hits,4);
  await page.getByRole('button',{name:'撤销',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s).toEqual(original);await page.getByRole('button',{name:'重做',exact:true}).click();await expect.poll(async()=>(await sketchView(page,seed.id)).s).toEqual(saved);await page.reload();await expect(page.locator('canvas')).toBeVisible();expect((await sketchView(page,seed.id)).s).toEqual(saved);
