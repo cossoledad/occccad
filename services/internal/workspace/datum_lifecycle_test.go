@@ -116,32 +116,7 @@ func TestModelingFeatureSuppressionProjection(t *testing.T) {
 	}
 }
 
-func TestFailedBodyDisplayProvenanceAndRecovery(t *testing.T) {
-	model := newPartModel()
-	model.Bodies[0].GeometryKey = "success"
-	previous := model
-	failed := newPartModel()
-	failed.Features = []Feature{{ID: "failed", BodyID: failed.ActiveBodyID, Type: "FILLET", EvaluationStatus: "FAILED"}}
-	retainFailedBodyDisplay(&failed, previous, "success-revision")
-	fallback := failed.Bodies[0].DisplayFallback
-	if failed.Bodies[0].GeometryKey != "" || fallback == nil || fallback.GeometryKey != "success" || fallback.SourceVersionID != "success-revision" {
-		t.Fatal("fallback must never become authoritative geometry")
-	}
-	again := failed
-	again.Bodies = append([]PartBody(nil), failed.Bodies...)
-	again.Bodies[0].DisplayFallback = nil
-	retainFailedBodyDisplay(&again, failed, "failed-revision")
-	if again.Bodies[0].DisplayFallback.SourceVersionID != "success-revision" {
-		t.Fatal("repeated failure lost successful source")
-	}
-	again.Bodies[0].GeometryKey = "repaired"
-	retainFailedBodyDisplay(&again, failed, "failed-revision")
-	if again.Bodies[0].DisplayFallback != nil {
-		t.Fatal("recovery retained stale display")
-	}
-	if bodyDefinition(failed.Bodies[0]).DisplayFallback != nil {
-		t.Fatal("display provenance leaked into compensable definition")
-	}
+func TestHistoricalComparisonVisualOnly(t *testing.T) {
 	a := fallbackVisualArtifact(Artifact{Representations: map[string]Representation{"VISUAL": {ObjectID: "visual"}, "NAMING": {Digest: "naming"}, "BREP": {ObjectID: "exact"}}})
 	if len(a.Representations) != 1 || a.VisualNamingDigest != "naming" {
 		t.Fatal("fallback exposed authoritative representations or lost visual association")

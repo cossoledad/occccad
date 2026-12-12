@@ -19,7 +19,7 @@ try{
  const path={rootDocumentId:'product',canonical:'instance',segments:[{instanceId:'instance',ownerDocumentId:'product',ownerVersionId:'revision',referencedDocumentId:'part',resolvedVersionId:'part-revision'}]};
  const view={document:{id:'product'},resolvedInstances:[{occurrencePath:'instance',instancePath:path,geometryKey:'solid',documentId:'part'}]},pick={kind:'face',instanceId:'instance',instancePath:path,documentId:'part',versionId:'part-revision',geometryKey:'solid',topologyId:1};
  assert(sectionTargetPick(view,{...pick,kind:'vertex'}));assert(sectionTargetPick(view,{...pick,kind:'datum-point',entityId:'point'}));assert(sectionTargetPick(view,{...pick,kind:'reference-point',entityId:'point'}));
- assert(sectionTargetPick(view,pick));assert(!sectionTargetPick(view,{...pick,versionId:'new-head'}));assert(!sectionTargetPick(view,{...pick,instancePath:{...path,segments:[{...path.segments[0],ownerVersionId:'old'}]}}));assert(!sectionTargetPick({...view,resolvedInstances:[{...view.resolvedInstances[0],displayFallback:{}}]},pick));
+ assert(sectionTargetPick(view,pick));assert(!sectionTargetPick(view,{...pick,versionId:'new-head'}));assert(!sectionTargetPick(view,{...pick,instancePath:{...path,segments:[{...path.segments[0],ownerVersionId:'old'}]}}));assert(!sectionTargetPick({...view,resolvedInstances:[{...view.resolvedInstances[0],geometryKey:undefined}]},pick));
  const d=defaultSpatial('SECTION');d.size=[24,20,4];const frozen=JSON.stringify(d);
  const rotated={...d,frame:{translation:[3,4,5],rotation:new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),Math.PI/2).toArray()}};
  const resized=resizeSection(rotated,0,1,6);assert.equal(resized.size[0],30);assert.deepEqual(resized.frame.translation.map(v=>Math.round(v)),[3,7,5]);

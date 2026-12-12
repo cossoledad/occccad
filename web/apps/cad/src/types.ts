@@ -29,7 +29,6 @@ export type MeshData = {
 
 export type NamingAvailability = { status: "READY" | "UNAVAILABLE" | "FAILED" | "CORRUPT" | "INCOMPATIBLE"; canBind: boolean; diagnosticCode?: string; diagnostic?: string };
 
-export type BodyDisplayFallback = { geometryKey: string; sourceVersionId: string };
 export type GraphicProperties={lineStyle?:"SOLID"|"DASHED";pointSize?:number;pointSymbol?:"CROSS"|"DOT"|"PLUS";opacity?:number;roughness?:number;metalness?:number;edgeColor?:string;edgeWidth?:number;edges?:boolean;pickable?:boolean;edgeOpacityMode?:"FOLLOW"|"CLEAR"};
 export type DeleteOptions={deleteDependents?:boolean;deleteExclusiveParents?:boolean};
 export type DeleteImpactItem={kind:string;id:string;name:string;state:string;reason?:string};
@@ -43,7 +42,7 @@ export type PropertyUpdateRequest={targets:PropertyTarget[];name?:string;descrip
 export type OccurrenceAppearance={instancePath:InstancePath;bodyId?:string;name?:string;appearance?:SurfaceAppearance};
 export type PropertyAppearanceProjection={sourceResult?:{featureId:string;resultId:string};objectId?:string;documentId:string;occurrencePath:string;bodyId:string;appearance:ResolvedAppearance};
 export type PropertyPreview={documentId:string;versionId:string;occurrencePath?:string;appearances:PropertyAppearanceProjection[]};
-export type PartBody = { appearance?: SurfaceAppearance; displayFallback?: BodyDisplayFallback; consumed?: boolean; id: string; name: string; visible: boolean; geometryKey?: string; createdByFeatureId?: string };
+export type PartBody = { appearance?: SurfaceAppearance; consumed?: boolean; id: string; name: string; visible: boolean; geometryKey?: string; createdByFeatureId?: string };
 
 export type FeatureInputResolution = { status: "RESOLVED" | "MISSING" | "AMBIGUOUS" | "TYPE_MISMATCH" | "SOURCE_UNAVAILABLE" | "CONTRACT_MISMATCH" | "OUTSIDE_CURRENT_TIP"; diagnosticCode?: string; diagnostic?: string };
 export type FeatureInput = {
@@ -421,7 +420,6 @@ export type Job = {
 
 export type ResolvedInstance = {
   appearance?: ResolvedAppearance;
-  displayFallback?: BodyDisplayFallback;
   bodyId: string; bodyVisible: boolean;
   ownedSketchIds?: string[];
   id: string;

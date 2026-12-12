@@ -2775,6 +2775,9 @@ func normalizedPartStructureChildren(model PartModel, path, documentID, versionI
 		}
 		for _, entry := range featuresByBody[definition.ID] {
 			feature := *entry
+			if featureUnavailable(feature) && body.EvaluationStatus != "FAILED" {
+				body.EvaluationStatus = feature.EvaluationStatus
+			}
 			if consumed[feature.ID] {
 				continue
 			}
@@ -3290,9 +3293,6 @@ func (service *Service) resolveProduct(
 		}
 		for _, body := range model.Bodies {
 			key := body.GeometryKey
-			if key == "" && body.DisplayFallback != nil {
-				key = body.DisplayFallback.GeometryKey
-			}
 			if key == "" || body.Consumed {
 				continue
 			}
@@ -3302,9 +3302,6 @@ func (service *Service) resolveProduct(
 					return err
 				}
 				artifact.BodyID = body.ID
-				if body.GeometryKey == "" {
-					artifact = fallbackVisualArtifact(artifact)
-				}
 				artifacts[key] = artifact
 			}
 			appearance, err := service.bodyAppearanceWithDefaults(ctx, body, model.DefaultAppearance)
@@ -3321,7 +3318,7 @@ func (service *Service) resolveProduct(
 			*output = append(*output, ResolvedInstance{
 				Appearance: appearance,
 				ID:         path + "/body:" + body.ID, Name: name, DocumentID: documentID,
-				BodyID: body.ID, BodyVisible: body.Visible, OwnedSketchIDs: ownedSketchIDs(model, body.ID), GeometryKey: body.GeometryKey, DisplayFallback: body.DisplayFallback,
+				BodyID: body.ID, BodyVisible: body.Visible, OwnedSketchIDs: ownedSketchIDs(model, body.ID), GeometryKey: body.GeometryKey,
 				Translation: parent.Translation, Rotation: parent.Rotation,
 				OccurrencePath: instancePath.Canonical, InstancePath: instancePath, BodyTreeNodeID: treePath + "/body:" + body.ID,
 			})

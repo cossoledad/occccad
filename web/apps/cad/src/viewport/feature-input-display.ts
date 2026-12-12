@@ -29,7 +29,7 @@ export function featureInputDisplay(view: DocumentView, inputs: Artifact[] | und
         const ids=new Set(local?.part?.features.map(f=>f.id)??[]);
         // Remove every active Body tip/fallback, including Bodies with no prefix
         // output. A sibling occurrence retains its complete accepted snapshot.
-        const resolvedInstances=(view.resolvedInstances??[]).map(r=>r.occurrencePath===occurrencePath&&r.documentId===ownerId?{...r,geometryKey:accepted.find(a=>a.bodyId===r.bodyId)?.geometryKey??'',displayFallback:undefined,ownedSketchIds:(r.ownedSketchIds??[]).filter(id=>ids.has(id))}:r);
+        const resolvedInstances=(view.resolvedInstances??[]).map(r=>r.occurrencePath===occurrencePath&&r.documentId===ownerId?{...r,geometryKey:accepted.find(a=>a.bodyId===r.bodyId)?.geometryKey??'',ownedSketchIds:(r.ownedSketchIds??[]).filter(id=>ids.has(id))}:r);
         const template=resolvedInstances.find(r=>r.occurrencePath===occurrencePath&&r.documentId===ownerId);
         if(template)for(const input of accepted){
             if(!input.bodyId||resolvedInstances.some(r=>r.occurrencePath===occurrencePath&&r.bodyId===input.bodyId))continue;
@@ -84,5 +84,5 @@ export function historicalPartDisplay(view: DocumentView, after: string, inputs:
     sketchAnalyses: Object.fromEntries(Object.entries(view.sketchAnalyses ?? {}).filter(([id]) => ids.has(id))),
     sketchDerivedEntities:Object.fromEntries(Object.entries(view.sketchDerivedEntities??{}).filter(([id])=>ids.has(id))),
     part: { ...view.part, features, datumPlanes, datumAxes,
-      bodies: view.part.bodies.map(b => ({ ...b, geometryKey: inputs.find(a => a.bodyId === b.id)?.geometryKey, displayFallback: undefined, consumed: false })) } };
+      bodies: view.part.bodies.map(b => ({ ...b, geometryKey: inputs.find(a => a.bodyId === b.id)?.geometryKey, consumed: false })) } };
 }

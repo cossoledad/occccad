@@ -468,7 +468,7 @@ export class CadViewportEngine {
   }
   initializeSection(d:SpatialAnalysis):SpatialAnalysis {
     this.content.updateMatrixWorld(true);const bounds=new THREE.Box3();
-    for(const [id,b] of this.solidBindings)if(this.sectionIncludes(d,id)&&!this.view?.resolvedInstances?.some(r=>`${r.occurrencePath}/body:${r.bodyId}`===id&&r.displayFallback))bounds.expandByObject(b.mesh);
+    for(const [id,b] of this.solidBindings)if(this.sectionIncludes(d,id))bounds.expandByObject(b.mesh);
     if(bounds.isEmpty())return d;const size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
     return {...d,frame:{...d.frame,translation:center.toArray()},size:[Math.max(1,size.x*1.2),Math.max(1,size.y*1.2),Math.max(1,size.z*.2)]};
   }
@@ -957,7 +957,7 @@ export class CadViewportEngine {
   }
   private geometrySignature(view: DocumentDescriptor, editContext?: ViewportEditContext): string {
     const part = (value?: DocumentDescriptor) => value?.part && [
-      value.part.bodies.map(body=>[body.id,body.geometryKey,body.displayFallback,body.consumed]),
+      value.part.bodies.map(body=>[body.id,body.geometryKey,body.consumed]),
       (value.part.features??[]).filter(f=>f.result).map(f=>[f.id,f.result,f.visible,f.suppressed]),
       value.part.geometricalSets?.map(s=>[s.id,s.parentId,s.visible]),
       value.part.datumPlanes.map(plane=>[plane.id,plane.origin,plane.normal,plane.uDirection,plane.size]),
@@ -967,7 +967,7 @@ export class CadViewportEngine {
     ];
     return JSON.stringify([this.visualPrecision, view.document.id, view.document.type, part(view),view.referenceDisplayScopes?.map(scope=>[scope.documentId,scope.instancePath.canonical,scope.translation,scope.rotation,scope.referenceGeometry.datumPoints?.map(p=>[p.id,p.position]),scope.referenceGeometry.datumPlanes.map(p=>[p.id,p.origin,p.normal,p.uDirection,p.size]),scope.referenceGeometry.datumAxes?.map(a=>[a.id,a.origin,a.direction]),scope.referenceGeometry.axisSystems.map(a=>[a.id,a.origin,a.xDirection,a.yDirection,a.zDirection])]),
       view.referenceDisplayScopes?.map(scope=>[scope.instancePath.canonical,scope.results?.map(r=>[r.featureId,r.resultId,r.geometryKey,r.visible])]),
-      view.resolvedInstances?.map((resolved) => [resolved.occurrencePath,resolved.bodyId, resolved.geometryKey, resolved.displayFallback, resolved.translation, resolved.rotation,
+      view.resolvedInstances?.map((resolved) => [resolved.occurrencePath,resolved.bodyId, resolved.geometryKey, resolved.translation, resolved.rotation,
         resolved.ownedSketchIds]),
       view.product?.instances.map((instance) => [instance.id, instance.translation, instance.rotation]),
       view.contextVariants?.map((variant) => [variant.owningInstancePath.canonical, variant.variantKey]),
@@ -2450,16 +2450,16 @@ export class CadViewportEngine {
     this.addReferenceGeometry({appearances:view.objectAppearances,datumPoints:view.part?.datumPoints,datumPlanes:view.datumPlanes??view.part?.datumPlanes??[],axisSystems:view.axisSystems??view.part?.axisSystems??[],datumAxes:view.datumAxes??view.part?.datumAxes??[]},this.helpers,{documentId:view.document.id,versionId:view.document.versionId,geometryKey:view.artifact?.geometryKey??'',occurrencePath:'',treeNodeId:rootPath});
     for (const body of view.part?.bodies ?? []) {
       if (body.consumed) continue;
-      const displayKey = body.geometryKey || body.displayFallback?.geometryKey;
+      const displayKey = body.geometryKey;
       const artifact = displayKey ? view.artifacts?.[displayKey] : undefined;
       if (!artifact) continue;
       const bodyTreeNodeId = `${rootPath}/body:${body.id}`;
       const context: SolidContext = { bodyId:body.id, documentId:view.document.id,versionId:view.document.versionId,
         geometryKey:artifact.geometryKey,occurrencePath:"",treeNodeId:bodyTreeNodeId,displayStageFeatureId:artifact.displayStageFeatureId };
-      if (body.geometryKey) this.addVisualPrimitives(view.sketchVisualization??artifact.visualization, this.helpers, context, true,
+      this.addVisualPrimitives(view.sketchVisualization??artifact.visualization, this.helpers, context, true,
         new Set((view.part?.features??[]).filter(feature=>feature.type==="SKETCH_PATTERN"&&feature.bodyId===body.id&&!feature.suppressed).map(feature=>feature.id)));
       if (triangleCount(artifact.mesh)) {
-        const solid=body.geometryKey ? this.makeSolid(artifact,CATIA_VISUAL_THEME.surface,context,view.bodyAppearances?.[body.id]) : this.makeFailedBody(artifact,body.visible,context);
+        const solid=this.makeSolid(artifact,CATIA_VISUAL_THEME.surface,context,view.bodyAppearances?.[body.id]);
         this.content.add(solid);
       }
     }
@@ -2506,7 +2506,7 @@ export class CadViewportEngine {
       const referencedOccurrences = new Set<string>();
       for (const resolved of view.resolvedInstances ?? []) {
         if (!resolved.id.startsWith(prefix)) continue;
-        const artifact = view.artifacts?.[resolved.geometryKey || resolved.displayFallback?.geometryKey || ""];
+        const artifact = view.artifacts?.[resolved.geometryKey || ""];
         if (!artifact) continue;
         const resolvedGroup = new THREE.Group();
         resolvedGroup.userData = { occurrencePath: resolved.occurrencePath };
@@ -2520,7 +2520,7 @@ export class CadViewportEngine {
             contextVariantKey: view.contextVariants?.find((variant) => variant.owningInstancePath.canonical === resolved.occurrencePath)?.variantKey,
             instancePath: resolved.instancePath, occurrencePath: resolved.occurrencePath, treeNodeId: resolved.bodyTreeNodeId, instanceId: instance.id
           };
-          const solid = resolved.geometryKey ? this.makeSolid(artifact, CATIA_VISUAL_THEME.productSurface, context,resolved.appearance) : this.makeFailedBody(artifact,resolved.bodyVisible,context);
+          const solid = this.makeSolid(artifact, CATIA_VISUAL_THEME.productSurface, context,resolved.appearance);
           resolvedGroup.add(solid);
         }
         const visualContext = {
@@ -3456,18 +3456,6 @@ export class CadViewportEngine {
 	  parent.userData.sketchDisplaySignature=signature;changed=true;
 	}
 	if(changed){this.overlayEpoch++;this.refreshInteractionHighlights();}
-  }
-
-  private makeFailedBody(artifact: Artifact, visible: boolean, context: SolidContext): THREE.Group {
-    const group = new THREE.Group(); group.visible = visible;
-    group.userData = { ...context, kind: "body", id: context.occurrencePath ? `${context.occurrencePath}:body:${context.bodyId}` : context.bodyId, displayFallback: true };
-    const mesh = new THREE.Mesh(makeGeometry(artifact), this.materials.surface(0xb86151));
-    mesh.material.transparent = true; mesh.material.opacity = .6;
-    mesh.material.depthWrite = false; mesh.material.roughness = .85;
-    // Camera navigation may use the display, modeling picks cannot.
-    if(artifact.geometryDomain==='SHEET_SET')for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])material.side=THREE.DoubleSide;
-    mesh.raycast = acceleratedRaycast; markNavigationPickable(mesh);
-    group.add(mesh); return group;
   }
 
   private topologyAssociationContext(artifact:Artifact,context:SolidContext,kind:string,id:number):Pick<SelectionItem,"associatedFeatureIds"|"sourceFeatureIds"|"treeNodeId"|"patternId"|"patternMemberSlot"> {

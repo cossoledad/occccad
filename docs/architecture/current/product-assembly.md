@@ -53,7 +53,7 @@ CATIA 参考：`online/asmug_C2/asmugbt0608.htm`（Analyzing Degrees of Freedom�
 
 Product 的“空间分析 → 碰撞”计算独立只读，复用 `AnalyzeInterference`。范围支持全部零件、所选内部、所选与其余、两组之间；树／视图区使用同一选择会话，子装配展开为接受的叶零件，两组重叠时去重并排除自身。隐藏不排除；已消费 Body 排除，无活动实体的零件计入范围说明。同一叶 Part 内 Body 不互检，不同叶零件（包括同一模块内部）按 Body 配对。
 
-`static_interference.go` 从确切 Product Revision 的接受引用展开完整 InstancePath、Part Revision、ContextVariant、Body、精确 BREP 和组合位姿，不从显示行建立范围，不读取来源新 Head。失败 Variant、失败实体、缺失 BREP 与 displayFallback 不能充当有效输入；未完成配对保留 INCONCLUSIVE。零对、取消、超限或部分失败不报告全部通过；已有冲突与未完成分别表达。开始前预检 128 Body、8192 对、256 MiB 去重 BREP，不截断。
+`static_interference.go` 从确切 Product Revision 的接受引用展开完整 InstancePath、Part Revision、ContextVariant、Body、精确 BREP 和组合位姿，不从显示行建立范围，不读取来源新 Head。失败 Variant、失败实体、缺失 BREP 与旧显示网格不能充当有效输入；未完成配对保留 INCONCLUSIVE。零对、取消、超限或部分失败不报告全部通过；已有冲突与未完成分别表达。开始前预检 128 Body、8192 对、256 MiB 去重 BREP，不截断。
 
 OCCT 在私有几何上计算分离、接触、干涉及包含；包含通过真实残余差集校验，不以总体积相近代替。Worker 使用有界 BREP／已准备形状及精确配对缓存。阈值检查可用保守包围距离证明间隙满足，此时不生成虚假的精确距离或见证点；选中配对后按需求精确距离、真实 Section 交线及 Common 交叠体的临时网格。图形离散不参与工程分类；局部显示超限／失败不改变已完成的数值判定。包含／干涉不绘制虚构的穿透向量，当前没有穿透深度算法。接触提供可靠见证，未实现完整接触／间隙区域面。
 

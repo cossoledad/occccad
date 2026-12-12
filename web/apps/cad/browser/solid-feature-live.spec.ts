@@ -516,7 +516,7 @@ test("revolve picks an individual sketch line and previews parameter changes",as
  await page.reload();await expect(page.locator("canvas")).toBeVisible();expect(errors).toEqual([]);
 });
 
-test("chamfered box fillet and shell retain exact history, failed display and tree suppression",async({page})=>{
+test("chamfered box fillet and shell retain exact history, independent modeling and tree suppression",async({page})=>{
  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));await login(page);
  const seed=await page.evaluate(async()=>{
   // @ts-ignore production Vite module
@@ -550,24 +550,43 @@ test("chamfered box fillet and shell retain exact history, failed display and tr
   await apply({type:"EDIT_FEATURE",targetId:chamfer.id,expectedFeatureDigest:node(chamfer.id).definitionDigest,feature:{...chamfer,length:.5}});
   const top=await picks("FACE",p=>p.persistentSelection.anchor.outputSlot.startsWith("END_CAP/"));
   await apply({type:"CREATE_MODIFY_FEATURE",feature:{type:"SHELL",bodyId,length:1,selections:top}});
-  const shell=v.part!.features.at(-1)!,successfulRevision=v.document.versionId;
+  const shell=v.part!.features.at(-1)!;
   const shellVolume=Number((await api.getTopologyProperties(v.document.id,(v.artifacts![v.part!.bodies.find(b=>b.id===bodyId)!.geometryKey!]).geometryKey!,"BODY",0,v.document.versionId)).properties.volume);
   await apply({type:"EDIT_FEATURE",targetId:chamfer.id,expectedFeatureDigest:node(chamfer.id).definitionDigest,feature:{...chamfer,length:1000}});
-  return {id,bodyId,chamferName:chamfer.name,shellName:shell.name,successfulRevision,filletVolume,shellVolume};
+  await apply({type:"CREATE_SKETCH",plane:"XY"});
+  const free=v.part!.features.at(-1)!;
+  await apply({type:"EDIT_SKETCH",sketchId:free.id,operations:[{type:"ADD_RECTANGLE",first:{x:40,y:0},second:{x:50,y:10}}]});
+  return {id,bodyId,free,chamferName:chamfer.name,shellName:shell.name,filletVolume,shellVolume};
  });
  expect(seed.filletVolume).toBeGreaterThan(0);expect(seed.filletVolume).toBeLessThan(23680);
  expect(seed.shellVolume).toBeCloseTo(4324,5);
  await page.goto(`/documents/${seed.id}`);await expect(page.locator("canvas")).toBeVisible();
  await expect(page.locator(".cad-failed-body-notice")).toHaveCount(0);
  const failed=await current(page,seed.id),body=failed.part.bodies.find((b:{id:string})=>b.id===seed.bodyId);
- expect(body.geometryKey??"").toBe("");expect(body.displayFallback.sourceVersionId).toBe(seed.successfulRevision);
- expect(Object.keys(failed.artifacts[body.displayFallback.geometryKey].representations)).toEqual(["VISUAL"]);
- expect(failed.artifacts[body.displayFallback.geometryKey].visualNamingDigest).toBeTruthy();
- const display=failed.artifacts[body.displayFallback.geometryKey].representations.VISUAL;
- const displayResponse=await page.request.get(`/api/documents/${seed.id}/representations/${display.objectId}`);expect(displayResponse.ok()).toBeTruthy();
+ expect(body.geometryKey??"").toBe("");expect(body.displayFallback).toBeUndefined();
+ expect(Object.values(failed.artifacts??{}).some((a:any)=>a.bodyId===seed.bodyId)).toBeFalsy();
+ await worldScreen(page,[0,0,0]);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.solidBindings.size)).toBe(0);
+ expect(failed.structureTree.health?.severity).not.toBe("ERROR");
+ expect(failed.structureTree.children.find((n:any)=>n.entityId===seed.bodyId)?.evaluationStatus).toBe("FAILED");
+ await expect(page.locator(`[role=treeitem][data-tree-key$="body:${seed.bodyId}"]`).getByLabel("状态 计算失败")).toBeVisible();
  await page.screenshot({path:test.info().outputPath("failed-body-display.png")});
  await page.reload();await expect(page.locator(".cad-failed-body-notice")).toHaveCount(0);
  const revealTree=treeNavigator(page);
+ await revealTree(seed.free.name!,`sketch:${seed.free.id}`);
+ await page.locator(`[role=treeitem][data-tree-key$="sketch:${seed.free.id}"]`).click();
+ await openCommand(page,"拉伸");
+ const dialog=page.getByRole("dialog",{name:"创建 拉伸",exact:true});
+ await expect(dialog.locator(".ant-segmented-item-selected").filter({hasText:"新实体"})).toBeVisible();
+ await ready(page,dialog);
+ await dialog.getByRole("button",{name:confirmCommandName}).click();
+ await expect(dialog).toHaveCount(0);
+ const independent=await current(page,seed.id);
+ expect(independent.part.bodies).toHaveLength(3);
+ expect(independent.part.bodies.at(-1).geometryKey).toBeTruthy();
+ expect(independent.part.bodies.find((b:any)=>b.id===seed.bodyId).geometryKey).toBeFalsy();
+ await worldScreen(page,[0,0,0]);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.solidBindings.size)).toBe(1);
  for(const name of [seed.shellName,seed.chamferName]){
   await revealTree(name);const feature=page.getByRole("treeitem").filter({hasText:name}).first();
   await feature.click({button:"right"});await page.getByRole("menuitem",{name:/对象/}).hover();

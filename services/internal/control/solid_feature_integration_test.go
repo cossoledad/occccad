@@ -243,7 +243,7 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 		}
 	}
 	findFeature([]workspace.DocumentStructureNode{*view.StructureTree}, chamfer.ID)
-	lastReadyKey, lastReadyRevision := activeBodyArtifact(t, view).GeometryKey, view.Document.VersionID
+	lastReadyKey := activeBodyArtifact(t, view).GeometryKey
 	chamfer.Length = 1000
 	view = apply(workspace.CommandRequest{Type: "EDIT_FEATURE", TargetID: chamfer.ID, ExpectedFeatureDigest: digest, Feature: &chamfer})
 	var revisionState string
@@ -292,38 +292,34 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 		t.Fatal("accepted failed Revision has no retained diagnostic")
 	}
 	assertArchivedRevision(view, "APPLY")
-	assertFallback := func(v workspace.DocumentView) {
+	assertHidden := func(v workspace.DocumentView) {
 		t.Helper()
 		for _, b := range v.Part.Bodies {
 			if b.ID != base.BodyID {
 				continue
 			}
-			if b.GeometryKey != "" || b.DisplayFallback == nil || b.DisplayFallback.GeometryKey != lastReadyKey || b.DisplayFallback.SourceVersionID != lastReadyRevision {
-				t.Fatalf("failed Body lost visual provenance: %+v", b)
-			}
-			display := v.Artifacts[lastReadyKey]
-			if _, ok := display.Representations["VISUAL"]; !ok || len(display.Representations) != 1 || display.VisualNamingDigest == "" {
-				t.Fatal("fallback exposed authority artifacts or lost GLB association")
+			if _, stale := v.Artifacts[lastReadyKey]; b.GeometryKey != "" || stale {
+				t.Fatalf("failed Body still exposes stale material: %+v", b)
 			}
 		}
 	}
-	assertFallback(view)
+	assertHidden(view)
 	reopened, err = service.GetDocument(t.Context(), doc, p6Actor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertFallback(reopened)
+	assertHidden(reopened)
 	if _, e := service.ExchangeExportGraph(t.Context(), doc, workspace.ExchangeExportOptions{}); e == nil {
 		t.Fatal("failed Part exported stale result")
 	}
 	view = apply(workspace.CommandRequest{Type: "RENAME_FEATURE", TargetID: chamfer.ID, Name: "Failed chamfer"})
-	assertFallback(view)
+	assertHidden(view)
 	if e := db.QueryRow(t.Context(), `SELECT state FROM occccad.document_versions WHERE id=$1`, view.Document.VersionID).Scan(&revisionState); e != nil || revisionState != "FAILED" {
 		t.Fatal("metadata edit cleared failed Revision state")
 	}
 	view = apply(workspace.CommandRequest{Type: "UNDO"}) // Undo metadata while geometry is still failed.
 	assertArchivedRevision(view, "HISTORY")
-	assertFallback(view)
+	assertHidden(view)
 	view = apply(workspace.CommandRequest{Type: "UNDO"}) // Undo the invalid dimension.
 	view = apply(workspace.CommandRequest{Type: "REDO"}) // Failed definitions are still replayable history.
 	assertArchivedRevision(view, "HISTORY")
@@ -332,8 +328,8 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 	}
 	view = apply(workspace.CommandRequest{Type: "UNDO"})
 	for _, body := range view.Part.Bodies {
-		if body.ID == base.BodyID && body.DisplayFallback != nil {
-			t.Fatal("recovery retained fallback")
+		if body.ID == base.BodyID && body.GeometryKey == "" {
+			t.Fatal("recovery lost geometry")
 		}
 	}
 	if measuredArtifactVolume(t, activeBodyArtifact(t, view)) <= expectedVolume {

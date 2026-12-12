@@ -319,7 +319,9 @@ func TestSketchSupportUpstreamGeometryFailureThroughRouter(t *testing.T) {
 		t.Helper()
 		seq++
 		r.ActorID = p6Actor
-		r.RequestID = fmt.Sprintf("%s-blocker-%d", view.Document.ID, seq)
+		if r.RequestID == "" {
+			r.RequestID = fmt.Sprintf("%s-blocker-%d", view.Document.ID, seq)
+		}
 		view, err = service.ApplyCommand(t.Context(), view.Document.ID, r)
 		if err != nil {
 			t.Fatal(r.Type, err)
@@ -352,5 +354,68 @@ func TestSketchSupportUpstreamGeometryFailureThroughRouter(t *testing.T) {
 	}
 	if _, e := service.GetFeatureInput(t.Context(), view.Document.ID, workspace.FeatureInputRequest{VersionID: view.Document.VersionID, FeatureID: sketch.ID, BodyID: fillet.BodyID}); e == nil || !strings.Contains(e.Error(), fillet.ID) {
 		t.Fatal("actual input-stage blocker lost", e)
+	}
+
+	plane := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-plane", Type: "CREATE_DATUM_PLANE", Origin: [3]float64{0, 0, 7}, Normal: [3]float64{0, 0, 1}, UDirection: [3]float64{1, 0, 0}}
+	datumPreview, err := service.PreviewCommand(t.Context(), view.Document.ID, plane)
+	if err != nil || datumPreview.PreviewID == "" || datumPreview.ReferenceGeometry == nil || datumPreview.Artifact != nil {
+		t.Fatal("independent datum preview", err)
+	}
+	plane.PreviewID = datumPreview.PreviewID
+	apply(plane)
+	// A new sketch on an origin plane does not consume the failed Body tip.
+	create := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-sketch", Type: "CREATE_SKETCH", Plane: "XY"}
+	supportPreview, err := service.PreviewCommand(t.Context(), view.Document.ID, create)
+	if err != nil || supportPreview.PreviewID == "" || supportPreview.ReferenceGeometry == nil {
+		t.Fatal("independent support preview", err)
+	}
+	create.PreviewID = supportPreview.PreviewID
+	apply(create)
+	free := view.Part.Features[len(view.Part.Features)-1]
+	draw := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-draw", Type: "EDIT_SKETCH", SketchID: free.ID, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: 30, Y: 30}, Second: &workspace.SketchPoint2{X: 40, Y: 40}}}}
+	preview, err := service.PreviewCommand(t.Context(), view.Document.ID, draw)
+	if err != nil || preview.PreviewID == "" {
+		t.Fatal("independent sketch preview", err)
+	}
+	draw.PreviewID = preview.PreviewID
+	apply(draw)
+	extrude := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-extrude", Type: "CREATE_SOLID_FEATURE", SketchID: free.ID, Generator: "LINEAR_EXTRUDE", Operation: "ADD", Length: 5}
+	if _, e := service.PreviewCommand(t.Context(), view.Document.ID, extrude); e == nil {
+		t.Fatal("cannot preview an addition on a failed tip")
+	}
+	extrude.RequestID += "-direct"
+	if _, e := service.ApplyCommand(t.Context(), view.Document.ID, extrude); e == nil {
+		t.Fatal("cannot commit an addition on a failed tip")
+	}
+	extrude.Operation = "NEW_BODY"
+	extrude.RequestID += "-new"
+	preview, err = service.PreviewCommand(t.Context(), view.Document.ID, extrude)
+	if err != nil || preview.Artifact == nil || preview.PreviewID == "" {
+		t.Fatal("independent solid preview", err)
+	}
+	extrude.PreviewID = preview.PreviewID
+	apply(extrude)
+	if len(view.Part.Bodies) != 2 || view.Part.Bodies[0].GeometryKey != "" || view.Part.Bodies[1].GeometryKey == "" || measuredArtifactVolume(t, activeBodyArtifact(t, view)) < 499.99 {
+		t.Fatal("new Body must have its own material")
+	}
+	apply(workspace.CommandRequest{Type: "UNDO"})
+	if len(view.Part.Bodies) != 1 || view.Part.Bodies[0].GeometryKey != "" {
+		t.Fatal("undo leaked failed material")
+	}
+	apply(workspace.CommandRequest{Type: "REDO"})
+	if len(view.Part.Bodies) != 2 || view.Part.Bodies[1].GeometryKey == "" {
+		t.Fatal("redo lost independent output")
+	}
+	draw.RequestID += "-second"
+	draw.PreviewID = ""
+	draw.Operations = []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: 50, Y: 30}, Second: &workspace.SketchPoint2{X: 60, Y: 40}}}
+	preview, err = service.PreviewCommand(t.Context(), view.Document.ID, draw)
+	if err != nil || preview.Artifact == nil || preview.ResultBodyID != view.Part.Bodies[1].ID || math.Abs(measuredArtifactVolume(t, preview.Artifact)-1000) > 1e-6 {
+		t.Fatal("re-edit must preview the consuming Body", err)
+	}
+	draw.PreviewID = preview.PreviewID
+	apply(draw)
+	if math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, view))-1000) > 1e-6 {
+		t.Fatal("independent sketch edit failed to regenerate the new Body")
 	}
 }

@@ -13,27 +13,20 @@ import (
 
 // GeometryKey is a derived result frozen with the Revision, not a mutable
 // business property. Body commands/history compare only the definition.
-type BodyDisplayFallback struct {
-	GeometryKey     string `json:"geometryKey"`
-	SourceVersionID string `json:"sourceVersionId"`
-}
-
 type PartBody struct {
-	Appearance         *SurfaceAppearance   `json:"appearance,omitempty"`
-	DisplayFallback    *BodyDisplayFallback `json:"displayFallback,omitempty"`
-	Consumed           bool                 `json:"consumed,omitempty"`
-	CreatedByFeatureID string               `json:"createdByFeatureId,omitempty"`
-	Order              int                  `json:"order"`
-	ID                 string               `json:"id"`
-	Name               string               `json:"name"`
-	Visible            bool                 `json:"visible"`
-	GeometryKey        string               `json:"geometryKey,omitempty"`
+	Appearance         *SurfaceAppearance `json:"appearance,omitempty"`
+	Consumed           bool               `json:"consumed,omitempty"`
+	CreatedByFeatureID string             `json:"createdByFeatureId,omitempty"`
+	Order              int                `json:"order"`
+	ID                 string             `json:"id"`
+	Name               string             `json:"name"`
+	Visible            bool               `json:"visible"`
+	GeometryKey        string             `json:"geometryKey,omitempty"`
 }
 
 func bodyDefinition(b PartBody) PartBody {
 	b.GeometryKey = ""
 	b.Consumed = false
-	b.DisplayFallback = nil
 	return b
 }
 func bodyIndex(m PartModel, id string) int {
@@ -273,14 +266,12 @@ func (s *Service) evaluatePartBodies(ctx context.Context, requestID string, m *P
 		}
 		if blockedBody {
 			m.Bodies[i].GeometryKey = ""
-			m.Bodies[i].DisplayFallback = nil
 			continue
 		}
 		// Each Body in this ordered evaluation runs once. Recursive stage reads
 		// use evaluateBody's request-local memo with their own frozen scope.
 		key, err := s.buildBody(ctx, requestID+"/body/"+m.Bodies[i].ID, bodyModel(*m, m.Bodies[i].ID), *m)
 		m.Bodies[i].GeometryKey = ""
-		m.Bodies[i].DisplayFallback = nil
 		if err != nil {
 			matches := featureFailurePattern.FindAllStringSubmatch(err.Error(), -1)
 			var match []string
@@ -362,9 +353,6 @@ func (s *Service) bodyArtifacts(ctx context.Context, m PartModel) (map[string]Ar
 	result := map[string]Artifact{}
 	for _, b := range m.Bodies {
 		key := b.GeometryKey
-		if key == "" && b.DisplayFallback != nil {
-			key = b.DisplayFallback.GeometryKey
-		}
 		if key == "" {
 			continue
 		}
@@ -373,9 +361,6 @@ func (s *Service) bodyArtifacts(ctx context.Context, m PartModel) (map[string]Ar
 			return nil, err
 		}
 		a.BodyID = b.ID
-		if b.GeometryKey == "" {
-			a = fallbackVisualArtifact(a)
-		}
 		result[key] = a
 	}
 	for _, f := range m.Features {
@@ -593,10 +578,28 @@ func onlySuppressionFailures(model PartModel) bool {
 	return true
 }
 
+// Only issues owned by actual Bodies can be localized in the Part tree.
+// Datum and independent geometrical-set failures still need a Part diagnostic.
+func onlyBodyFailures(model PartModel) bool {
+	if !partHasFailedFeature(model) {
+		return false
+	}
+	issues := partIssueNodes(model)
+	if len(issues) == 0 {
+		return false
+	}
+	for _, f := range model.Features {
+		if featureUnavailable(f) && bodyIndex(model, f.BodyID) >= 0 && f.Type != "GEOMETRY" {
+			delete(issues, modelcore.DependencyKey("feature:"+f.ID))
+		}
+	}
+	return len(issues) == 0
+}
+
 // Independent commands can regenerate a Part with existing localized issues.
 // A newly failed or blocked definition must still pass the command's own gate.
-func inheritedSuppressionFailures(before, after PartModel) bool {
-	if !onlySuppressionFailures(after) {
+func inheritedPartFailures(before, after PartModel) bool {
+	if !onlyBodyFailures(after) && !onlySuppressionFailures(after) {
 		return false
 	}
 	prior := partIssueNodes(before)
@@ -635,47 +638,6 @@ func suppressionDescendants(model PartModel) map[modelcore.DependencyKey]bool {
 	return result
 }
 
-// A stale visual is provenance-bearing display context, never a Body result.
-// It survives re-open and repeated failures; successful evaluation clears it.
-func retainFailedBodyDisplay(model *PartModel, before PartModel, sourceVersion string) {
-	var downstream map[modelcore.DependencyKey]bool
-	if partHasFailedFeature(*model) {
-		downstream = suppressionDescendants(*model)
-	}
-	for i := range model.Bodies {
-		body := &model.Bodies[i]
-		if body.GeometryKey != "" {
-			body.DisplayFallback = nil
-			continue
-		}
-		failed := false
-		for _, f := range model.Features {
-			if f.BodyID == body.ID && (f.EvaluationStatus == "FAILED" || f.EvaluationStatus == "BLOCKED") {
-				if downstream[modelcore.DependencyKey("feature:"+f.ID)] {
-					continue
-				}
-				failed = true
-				break
-			}
-		}
-		if !failed {
-			body.DisplayFallback = nil
-			continue
-		}
-		index := bodyIndex(before, body.ID)
-		if index < 0 {
-			body.DisplayFallback = nil
-			continue
-		}
-		previous := before.Bodies[index]
-		if previous.GeometryKey != "" {
-			body.DisplayFallback = &BodyDisplayFallback{GeometryKey: previous.GeometryKey, SourceVersionID: sourceVersion}
-		} else if previous.DisplayFallback != nil {
-			copy := *previous.DisplayFallback
-			body.DisplayFallback = &copy
-		}
-	}
-}
 func fallbackVisualArtifact(a Artifact) Artifact {
 	// A fallback can pass through several read-model projections after its
 	// authoritative representations have already been removed.

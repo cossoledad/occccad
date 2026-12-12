@@ -45,7 +45,7 @@ func (s *Service) definitionSketchSupport(ctx context.Context, pick FeatureSelec
 }
 
 // This is the existing Feature input-stage contract, also usable when the old
-// sketch support cannot resolve. No final failed Body or displayFallback is read.
+// sketch support cannot resolve. No failed Body or previous display is read.
 func (s *Service) sketchSupportInput(ctx context.Context, view DocumentView, r FeatureInputRequest, index int) (FeatureInput, error) {
 	if r.BodyID != "" && bodyIndex(*view.Part, r.BodyID) < 0 {
 		return FeatureInput{}, fmt.Errorf("%w: input Body missing", ErrValidation)

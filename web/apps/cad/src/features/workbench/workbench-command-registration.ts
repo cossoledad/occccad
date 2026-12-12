@@ -14,7 +14,7 @@ import type {DocumentView,Feature} from "../../types";
 import type {SelectionItem} from "../../types";
 import type {ShareResource} from "../../components/share-dialog";
 import type {CadViewportHandle} from "../../viewport/cad-viewport";
-import {deletableTreeNodesForSelections,isSolidFeature} from "./workbench-tree-model";
+import {defaultGeneratorOperation,deletableTreeNodesForSelections,isSolidFeature} from "./workbench-tree-model";
 import type {SpecificationTreeNode} from "./specification-tree";
 import {selectionSummaryCommand} from "./commands/selection-summary";
 import {treeNodesForSelections} from "./tree-projection-index";
@@ -105,8 +105,8 @@ export function workbenchCommands(bindings:WorkbenchCommandBindings):CadCommand[
         setSolidEditor({feature:{id:"",type:"LINEAR_EXTRUDE",operation:"ADD",bodyId:workingBodyID,extent:"TO_NEXT",reversed:true,
           thinWall:{rib:true,input:"CHAINS",mode:"SYMMETRIC",side:"LEFT",join:"MITER",thickness:2,entityIds:[]}}});
       },isEnabled:()=>canEdit&&!command.isPending&&!store.activeSketchID&&!!editingView?.part?.features.some(isSolidFeature)}),
-      ({id:"part.sweep",execute:()=>{setDatumEditor(undefined);setBooleanDialog(undefined);store.setActiveTool("select","once");setSolidEditor({feature:{id:"",type:"SWEEP",bodyId:workingBodyID,operation:"ADD",sweep:{path:{sketchId:"",entityIds:[]},frameMode:"CORRECTED_FRENET",cornerMode:"MITER"}}});},isEnabled:()=>canEdit&&!command.isPending&&!store.activeSketchID}),
-      ({id:"part.loft",execute:()=>{setDatumEditor(undefined);setBooleanDialog(undefined);store.setActiveTool("select","once");setSolidEditor({feature:{id:"",type:"LOFT",bodyId:workingBodyID,operation:"ADD",sections:[]}});},isEnabled:()=>canEdit&&!command.isPending&&!store.activeSketchID}),
+      ({id:"part.sweep",execute:()=>{setDatumEditor(undefined);setBooleanDialog(undefined);store.setActiveTool("select","once");setSolidEditor({feature:{id:"",type:"SWEEP",bodyId:workingBodyID,operation:defaultGeneratorOperation(editingView, workingBodyID),sweep:{path:{sketchId:"",entityIds:[]},frameMode:"CORRECTED_FRENET",cornerMode:"MITER"}}});},isEnabled:()=>canEdit&&!command.isPending&&!store.activeSketchID}),
+      ({id:"part.loft",execute:()=>{setDatumEditor(undefined);setBooleanDialog(undefined);store.setActiveTool("select","once");setSolidEditor({feature:{id:"",type:"LOFT",bodyId:workingBodyID,operation:defaultGeneratorOperation(editingView, workingBodyID),sections:[]}});},isEnabled:()=>canEdit&&!command.isPending&&!store.activeSketchID}),
       ...modifierTypes.map(type=>({id:`part.${type.toLowerCase()}`, execute:()=>{setDatumEditor(undefined);setBooleanDialog(undefined);store.setActiveTool("select","once");setSolidEditor({feature:defaultModifierFeature(type,store.selection?.bodyId??workingBodyID)});},isEnabled:()=>canEdit&&!command.isPending&&!store.activeSketchID})),
       ({ id: "part.boolean", execute: () => {setDatumEditor(undefined);setSolidEditor(undefined);store.setActiveTool("select","once");setBooleanDialog({});}, isEnabled: () => canEdit&&!command.isPending && !store.activeSketchID }),
       {id:'geometry.curvature-analysis',execute:()=>bindings.openShapeQuality?.(),isActive:()=>!!bindings.shapeQualityOpen,isEnabled:()=>Boolean(bindings.openShapeQuality&&editingView?.part&&editingView.document.id===view?.document.id&&!store.activeSketchID&&!command.isPending)},

@@ -24,6 +24,51 @@ type documentPreviewInput struct {
 	diagnostic     *OperationDiagnostic
 }
 
+// A failed Part may have no reusable evaluation plan. Scope previews of
+// sketches and datums by their real consumers, not the active Body or the
+// sketch's tree parent. A sketch can feed a different, healthy Body.
+func localPreviewScope(ctx context.Context, model PartModel, seeds []modelcore.DependencyKey, bodyID string) (string, bool, error) {
+	var graph *modelcore.DependencyGraph
+	if plan := executionPlan(ctx); plan != nil {
+		graph = plan.graph
+	} else {
+		var err error
+		graph, err = buildPartGraph(model)
+		if err != nil {
+			return "", false, err
+		}
+	}
+	affected := graph.DirtyClosure(seeds)
+	if len(affected) == 0 {
+		return bodyID, true, nil
+	}
+	impacted := make(map[modelcore.DependencyKey]bool, len(affected))
+	for _, key := range affected {
+		impacted[key] = true
+	}
+	var target string
+	for _, f := range model.Features {
+		if !impacted[modelcore.DependencyKey("feature:"+f.ID)] {
+			continue
+		}
+		if f.Type == "GEOMETRY" {
+			return bodyID, true, nil
+		}
+		if !isBodyFeature(f.Type) {
+			continue
+		}
+		if target != "" && target != f.BodyID {
+			// Keep the usual preview target for multi-Body changes.
+			return bodyID, true, nil
+		}
+		target = f.BodyID
+	}
+	if target == "" {
+		return bodyID, false, nil
+	}
+	return target, true, nil
+}
+
 func previewPartDocument(ctx context.Context, service *Service, input documentPreviewInput) (CommandPreview, *PartModel, error) {
 	if input.prepared.command.TypeURI == typeSetFeatureSuppression {
 		return previewSuppression(ctx, service, input)
@@ -106,20 +151,27 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			return CommandPreview{}, err
 		}
 		finish()
-		var membership []SolidMemberChange
-		// Sketch drawing needs a solved sketch candidate, not a new Body mesh.
-		// Real consumers of an edited profile remain dirty and use normal preview.
-		if prepared.command.TypeURI == typeEditSketch && (executionPlan(ctx) != nil || request.AnalyzeSketchPreview) {
-			geometryDirty := executionPlan(ctx) == nil
-			for _, body := range model.Bodies {
-				geometryDirty = geometryDirty || needsPartBody(ctx, body.ID)
-			}
-			for _, f := range model.Features {
-				if f.Type == "GEOMETRY" && needsPartNode(ctx, "feature:"+f.ID) {
-					geometryDirty = true
+		bodyID := previewBodyID(prepared.command.Payload, model)
+		scoped, needsGeometry := false, true
+		switch prepared.command.TypeURI {
+		case typeCreateSketch, typeEditSketch, typeCreateDatumPlane, typeCreateDatumAxis, typeEditDatum, typeReferencePoint, typeEditParameter:
+			if !requiresOrderedEvaluation(prepared.command) && onlyBodyFailures(beforeModel) {
+				scoped = true
+				bodyID, needsGeometry, err = localPreviewScope(ctx, model, input.previewChanges.ImpactSeeds, bodyID)
+				if err != nil {
+					return CommandPreview{}, err
 				}
 			}
-			var affected []FeaturePreviewIssue
+		}
+		var membership []SolidMemberChange
+		var affected []FeaturePreviewIssue
+		// Sketch drawing needs a solved sketch candidate, not a new Body mesh.
+		// Real consumers of an edited profile remain dirty and use normal preview.
+		if prepared.command.TypeURI == typeEditSketch {
+			if !scoped && executionPlan(ctx) != nil {
+				needsGeometry = slices.ContainsFunc(model.Bodies, func(b PartBody) bool { return needsPartBody(ctx, b.ID) }) ||
+					slices.ContainsFunc(model.Features, func(f Feature) bool { return f.Type == "GEOMETRY" && needsPartNode(ctx, "feature:"+f.ID) })
+			}
 			if request.AnalyzeSketchPreview {
 				var edit editSketchPayload
 				if err := json.Unmarshal(prepared.command.Payload, &edit); err != nil {
@@ -148,24 +200,11 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 					}
 				}
 			}
-			// A broken profile cannot produce a replacement mesh. Return the
-			// solved sketch with every affected consumer. Commit evaluates the
-			// bodies normally and records individual failure diagnostics.
-			if !geometryDirty || len(affected) > 0 {
-				nextJSON, err = json.Marshal(model)
-				if err != nil {
-					return CommandPreview{}, err
-				}
-				previewID := newID("preview")
-				service.interactionCandidates.put(interactionCandidate{contextKey: prepared.contextKey, id: previewID, documentID: documentID, actorID: prepared.actorID,
-					headRevision: prepared.headRevision, headSequence: prepared.headSequence, commandType: prepared.command.TypeURI,
-					payloadDigest: modelcore.ValueDigest(prepared.command.Payload), intentPayload: prepared.command.Payload, nextJSON: nextJSON, changes: previewChanges,
-					expiresAt: time.Now().Add(interactionCandidateTTL)})
-				return CommandPreview{PreviewID: previewID, BaseVersionID: prepared.headRevision, BaseSequence: prepared.headSequence, ModelHash: canonicalModelHash(nextJSON),
-					MemberChanges: membership, RepairRequired: affected, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
-			}
 		}
-		if _, broken := firstUnresolvedExternal(model); broken {
+		// Keep solved, independent definitions previewable without a Body. A
+		// broken profile likewise has no replacement mesh. Commit still evaluates
+		// the full change and checks for newly failed or blocked definitions.
+		if _, broken := firstUnresolvedExternal(model); !needsGeometry || len(affected) > 0 || broken {
 			nextJSON, err = json.Marshal(model)
 			if err != nil {
 				return CommandPreview{}, err
@@ -175,11 +214,12 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				headRevision: prepared.headRevision, headSequence: prepared.headSequence, commandType: prepared.command.TypeURI,
 				payloadDigest: modelcore.ValueDigest(prepared.command.Payload), intentPayload: prepared.command.Payload, nextJSON: nextJSON, changes: previewChanges,
 				expiresAt: time.Now().Add(interactionCandidateTTL)})
-			return CommandPreview{PreviewID: previewID, BaseVersionID: prepared.headRevision, BaseSequence: prepared.headSequence, ModelHash: canonicalModelHash(nextJSON)}, nil
+			return CommandPreview{PreviewID: previewID, BaseVersionID: prepared.headRevision, BaseSequence: prepared.headSequence, ModelHash: canonicalModelHash(nextJSON),
+				ReferenceGeometry: datumPreviewReferences(prepared.command, model), ParameterCandidates: parameterPreviewCandidates(prepared.command, model),
+				MemberChanges: membership, RepairRequired: affected, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
 		}
 		diagnostic.stage("GEOMETRY")
 		finishGeometry := perf.Start(ctx, "geometry-evaluate")
-		bodyID := previewBodyID(prepared.command.Payload, model)
 		if partConsumesMeasurementOutputs(model) {
 			graph, _, err := buildPartEvaluation(model, "", "", nil, nil)
 			if err != nil {

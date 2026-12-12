@@ -42,7 +42,7 @@ export function Properties(p:PropertiesProps){
   for(const [key,value] of Object.entries(topology.properties??{}))if(props[key])add(key,props[key],Array.isArray(value)?value.map(v=>typeof v==='number'?number(v):'—').join(', '):typeof value==='number'?number(key==='semiAngle'?value*180/Math.PI:value):typeof value==='boolean'?value?'是':'否':'—');
  }else if(s.kind==='body'){
   const body=view.part?.bodies.find(b=>b.id===s.bodyId),resolved=p.view.resolvedInstances?.find(i=>i.bodyId===s.bodyId&&i.documentId===s.documentId&&i.occurrencePath===(s.occurrencePath??''));
-  add('name','实体',body?.name??resolved?.name??'引用实体暂不可用');add('path','所属位置',s.instancePath?.display??view.document.name);add('state','状态',body?.displayFallback?'计算失败，显示上次成功结果':body?.consumed?'已用于布尔运算':'参与输出');add('visible','显示',body?.visible===false?'隐藏':'可见');
+  add('name','实体',body?.name??resolved?.name??'引用实体暂不可用');add('path','所属位置',s.instancePath?.display??view.document.name);add('state','状态',body&&bodyNeedsRepair(view,body.id)?'有特征待修复':body?.consumed?'已用于布尔运算':'参与输出');add('visible','显示',body?.visible===false?'隐藏':'可见');
   if(p.intrinsicLoading)add('intrinsic-loading','几何属性',<Spin size="small"/>);
   else if(p.intrinsic?.kind==='BODY'&&p.intrinsic.geometryKey===(s.geometryKey??body?.geometryKey)){
     const values=p.intrinsic.properties;
@@ -92,4 +92,9 @@ export function Properties(p:PropertiesProps){
 export function History({entries,onRestore,canRestore=true}:{entries:HistoryEntry[];onRestore:(entry:HistoryEntry)=>void;canRestore?:boolean}){
  return <List className="history-list" dataSource={[...entries].reverse()} locale={{emptyText:'尚无编辑历史'}} renderItem={entry=><List.Item actions={!entry.isHead&&canRestore?[<Button key="restore" type="link" onClick={()=>onRestore(entry)}>恢复</Button>]:[]}><List.Item.Meta title={<Space><span>{entry.versionName||historyAction(entry.commandType)}</span>{entry.isHead&&<Tag color="blue">当前版本</Tag>}</Space>} description={new Date(entry.createdAt).toLocaleString()}/></List.Item>}/>;
 }
-export function PartBodies({view}:{view:DocumentView}){return view.part?<section aria-label="实体"><strong>实体</strong>{view.part.bodies.map(body=><div key={body.id}><Space wrap><strong>{body.name||'实体'}</strong>{body.id===view.part!.activeBodyId&&<Tag>活动实体</Tag>}<Tag>{body.visible?'可见':'隐藏'}</Tag>{body.consumed&&<Tag>已用于布尔</Tag>}{body.displayFallback&&<Tag color="error">计算失败，显示上次成功结果</Tag>}</Space>{body.displayFallback&&<p>修复失败特征后可更新实体。</p>}</div>)}</section>:null;}
+function bodyNeedsRepair(view: DocumentView, bodyId: string) {
+  return view.part?.features.some(feature => feature.bodyId === bodyId &&
+    (feature.evaluationStatus === "FAILED" || feature.evaluationStatus === "BLOCKED"));
+}
+
+export function PartBodies({view}:{view:DocumentView}){return view.part?<section aria-label="实体"><strong>实体</strong>{view.part.bodies.map(body=><div key={body.id}><Space wrap><strong>{body.name||'实体'}</strong>{body.id===view.part!.activeBodyId&&<Tag>活动实体</Tag>}<Tag>{body.visible?'可见':'隐藏'}</Tag>{body.consumed&&<Tag>已用于布尔</Tag>}{bodyNeedsRepair(view,body.id)&&<Tag color="error">有特征待修复</Tag>}</Space></div>)}</section>:null;}

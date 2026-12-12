@@ -125,4 +125,9 @@ func applyDocumentHealth(view *DocumentView, health map[string]*DocumentHealth) 
 		}
 	}
 	apply(view.StructureTree)
+	// Keep Revision health for export, document lists and assembly consumers.
+	// Inside the Part, the owning Body carries the actionable status.
+	if root := view.StructureTree; root != nil && root.Kind == "PART" && root.Health != nil && root.Health.Severity == HealthError && view.Part != nil && onlyBodyFailures(*view.Part) {
+		root.Health = nil
+	}
 }

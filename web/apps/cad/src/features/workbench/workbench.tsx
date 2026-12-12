@@ -144,7 +144,7 @@ import {applicationDisplay,restoredApplicationSources} from "../../cad/assembly/
 import type {MotionPlayback} from "../../cad/assembly/motion-study";
 import {DeveloperInfoPanel} from "./developer-info-panel";
 import { WorkbenchInspectorPanel } from "./workbench-inspector-panel";
-import { associatedTreeKeyForSelection, deletableTreeNodesForSelections, ancestorHintKeysForSelections, findStructureEntity, findStructureOccurrenceEntity, isSolidFeature, selectedFeature, structureSelection, treeData, treeKeyForSelection, treeKeysForSelections } from "./workbench-tree-model";
+import { defaultGeneratorOperation, associatedTreeKeyForSelection, deletableTreeNodesForSelections, ancestorHintKeysForSelections, findStructureEntity, findStructureOccurrenceEntity, isSolidFeature, selectedFeature, structureSelection, treeData, treeKeyForSelection, treeKeysForSelections } from "./workbench-tree-model";
 import { assemblyStatusAfterPreviewFailure, assemblySupportPresentation,
   validateReconnectCandidate, assemblyConstraintActionFailure } from "../../cad/assembly/assembly-constraint-ux";
 
@@ -1317,13 +1317,15 @@ export function Workbench() {
     if(store.activeSketchID)finishSketch();
     openFeatureEditor(node);
   };
-  const openSolidFeature = (generator: "LINEAR_EXTRUDE" | "REVOLVE", operation: "NEW_BODY" | "ADD" | "REMOVE" = "ADD") => {
+  const openSolidFeature = (generator: "LINEAR_EXTRUDE" | "REVOLVE", requestedOperation?: "NEW_BODY" | "ADD" | "REMOVE") => {
     if(sketchInteractionBusy)return;
     const activeSketch=editingView?.part?.features.find(f=>f.id===useWorkbenchStore.getState().activeSketchID);
     if(activeSketch)finishSketch();
     setDatumEditor(undefined);setReferenceEditor(undefined);setGeometricalSetEditor(undefined);setBooleanDialog(undefined); store.setActiveTool("select","once");
     setSolidSketchWorkflow(undefined);
-    setSolidEditor({feature:{id:"",type:generator,bodyId:activeSketch?.bodyId??workingBodyID,operation,...(generator==="REVOLVE"?{angle:360}:{length:40}),extent:"FINITE",reversed:defaultSolidReversed(generator,operation)}});
+    const bodyId = activeSketch?.bodyId ?? workingBodyID;
+    const operation = requestedOperation ?? defaultGeneratorOperation(editingView, bodyId);
+    setSolidEditor({feature:{id:"",type:generator,bodyId,operation,...(generator==="REVOLVE"?{angle:360}:{length:40}),extent:"FINITE",reversed:defaultSolidReversed(generator,operation)}});
   };
   const createPartComponent = (values: { name?: string; description?: string }) => {
     if (view?.document.type !== "PRODUCT" || !newPartTarget) return;

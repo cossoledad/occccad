@@ -128,9 +128,12 @@ func TestBoundaryFilletLifecycleThroughRouter(t *testing.T) {
 		}
 	}
 	for _, b := range view.Part.Bodies {
-		if b.ID == base.BodyID && (b.GeometryKey != "" || b.DisplayFallback == nil || b.DisplayFallback.GeometryKey != readyKey) {
+		if b.ID == base.BodyID && (b.GeometryKey != "" || view.Artifacts[readyKey].GeometryKey != "") {
 			t.Fatal("failed candidate replaced ready geometry")
 		}
+	}
+	if _, e := service.ApplyCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-invalid-tip", Type: "CREATE_SOLID_FEATURE", BodyID: base.BodyID, SketchID: sketch, Generator: "LINEAR_EXTRUDE", Operation: "ADD", Length: 4}); e == nil {
+		t.Fatal("accepted a new feature with a failed stock input")
 	}
 	apply(workspace.CommandRequest{Type: "UNDO"})
 	if math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, view))-readyVolume) > 1e-7 {

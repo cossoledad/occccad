@@ -59,8 +59,8 @@ func TestMeasurementOutputDrivenBodyWaitAndUpdateThroughRouter(t *testing.T) {
 		t.Fatal("source change did not invalidate measurement", view.Part.Measurements)
 	}
 	for _, body := range view.Part.Bodies {
-		if body.ID == targetFeature.BodyID && (body.GeometryKey != "" || body.DisplayFallback == nil) {
-			t.Fatal("dependent Body used stale value or lost its last display", body)
+		if body.ID == targetFeature.BodyID && (body.GeometryKey != "") {
+			t.Fatal("dependent Body used stale value", body)
 		}
 	}
 	for _, f := range view.Part.Features {
@@ -79,7 +79,7 @@ func TestMeasurementOutputDrivenBodyWaitAndUpdateThroughRouter(t *testing.T) {
 		}
 	}
 	for _, body := range view.Part.Bodies {
-		if body.ID == targetFeature.BodyID && (body.GeometryKey == "" || body.DisplayFallback != nil) {
+		if body.ID == targetFeature.BodyID && (body.GeometryKey == "") {
 			t.Fatal("dependent Body not recovered", body)
 		}
 	}

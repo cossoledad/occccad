@@ -241,7 +241,7 @@ func TestAcceptedStaticInterferenceContextAndMissingInputsThroughRouter(t *testi
 		t.Fatal(e)
 	}
 	// Inject missing exact input into this test-owned immutable revision. It is
-	// restored on cleanup; fallback is deliberately valid and must not be used.
+	// restored on cleanup. Missing BREP must remain an explicit issue.
 	x := newInsertionScene(t)
 	root, e := x.s.CreateDocument(t.Context(), workspace.CreateDocumentRequest{ActorID: p6Actor, Type: "PRODUCT", Name: "Missing static input"})
 	if e != nil {
@@ -261,7 +261,6 @@ func TestAcceptedStaticInterferenceContextAndMissingInputsThroughRouter(t *testi
 	if e = json.Unmarshal(original, &failed); e != nil {
 		t.Fatal(e)
 	}
-	failed.Bodies[0].DisplayFallback = &workspace.BodyDisplayFallback{GeometryKey: failed.Bodies[0].GeometryKey, SourceVersionID: x.v.Document.VersionID}
 	failed.Bodies[0].GeometryKey = "missing-static-brep"
 	next, _ := json.Marshal(failed)
 	if _, e = x.db.Exec(t.Context(), `UPDATE occccad.document_versions SET model_json=$1 WHERE id=$2`, next, x.v.Document.VersionID); e != nil {

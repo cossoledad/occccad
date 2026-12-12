@@ -292,15 +292,13 @@ func TestRepresentationDownloadAuthorizationAndSnapshot(t *testing.T) {
 	if response := get(actor, ref.ObjectID, "", ""); response.Code != 404 {
 		t.Fatalf("removed occurrence still exposes artifact: %d", response.Code)
 	}
-	// Seed the derived failure display in this test's own Part snapshot. Its
-	// successful source representations remain stored, but only Visual is readable.
+	// Removing the Body result also removes access to its old visual.
 	view = partSnapshot
 	body := view.Part.Bodies[1]
 	// Mutate this test's own snapshot with the shared JSON model, so the
 	// authorization fixture runs on both supported database dialects.
 	model := *view.Part
 	model.Bodies = append([]workspace.PartBody(nil), model.Bodies...)
-	model.Bodies[1].DisplayFallback = &workspace.BodyDisplayFallback{GeometryKey: body.GeometryKey, SourceVersionID: view.Document.VersionID}
 	model.Bodies[1].GeometryKey = ""
 	raw, err := json.Marshal(model)
 	if err != nil {
@@ -311,12 +309,12 @@ func TestRepresentationDownloadAuthorizationAndSnapshot(t *testing.T) {
 	}
 	bodyScope = body.ID
 	visual := view.Artifacts[body.GeometryKey].Representations["VISUAL"]
-	if response := get(actor, visual.ObjectID, view.Document.VersionID, ""); response.Code != 200 {
-		t.Fatalf("failure display unavailable: %d %s", response.Code, response.Body.String())
+	if response := get(actor, visual.ObjectID, view.Document.VersionID, ""); response.Code != 404 {
+		t.Fatalf("stale display exposed: %d %s", response.Code, response.Body.String())
 	}
 	for role, objectID := range authorityIDs {
 		if response := get(actor, objectID, view.Document.VersionID, ""); response.Code != 404 {
-			t.Fatalf("fallback exposed %s: %d", role, response.Code)
+			t.Fatalf("failed Body exposed %s: %d", role, response.Code)
 		}
 	}
 }

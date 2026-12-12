@@ -58,9 +58,10 @@ assert.ok(!/<button|<input|contenteditable|ant-typography-edit/.test(files), "Bo
 view.part.datumAxes=[{id:"axis-custom",name:"Inspection axis",origin:[3,4,5],direction:[0,1,0]}];
 const axisHTML=renderToStaticMarkup(React.createElement(Properties,{view,selection:{kind:"axis",axis:"DATUM",entityId:"axis-custom",id:"root:axis-custom"},workbench:builtinCatalog.tabs[0].workbench,activeTool:"select",navigationProfile:"cad"}));
 assert.ok(axisHTML.includes("Inspection axis") && axisHTML.includes("3, 4, 5") && axisHTML.includes("0, 1, 0"),"custom axis inspector displays exact origin and direction");
-view.part.bodies[0]={...view.part.bodies[0],geometryKey:undefined,displayFallback:{geometryKey:"ga",sourceVersionId:"successful-revision"}};
+view.part.bodies[0]={...view.part.bodies[0],geometryKey:undefined};
+view.part.features.push({id:"failed",bodyId:view.part.bodies[0].id,type:"FILLET",evaluationStatus:"FAILED"});
 const failedHTML=renderToStaticMarkup(React.createElement(PartBodies,{view}));
-assert.ok(failedHTML.includes("上次成功结果"));
+assert.ok(failedHTML.includes("有特征待修复")&&!failedHTML.includes("上次成功结果"));
 assert.equal((failedHTML.match(/>Download</g)??[]).length,0,"internal artifacts are not engineering properties");
 
 const dimension={Length:1,Mass:0,Time:0,Current:0,Temperature:0,Amount:0,Luminous:0,Semantic:''};

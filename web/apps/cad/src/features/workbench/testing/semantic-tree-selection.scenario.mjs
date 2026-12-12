@@ -6,6 +6,13 @@ import { createServer } from "vite";
 const server = await createServer({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } });
 try {
   const tree = await server.ssrLoadModule("/src/features/workbench/workbench-tree-model.tsx");
+  const stock = {part:{bodies:[{id:"empty"},{id:"broken"},{id:"valid",geometryKey:"current"}],features:[
+    {bodyId:"broken",type:"FILLET",evaluationStatus:"FAILED"},
+    {bodyId:"valid",type:"SKETCH",evaluationStatus:"BLOCKED"}
+  ]}};
+  assert.equal(tree.defaultGeneratorOperation(stock,"empty"),"ADD");
+  assert.equal(tree.defaultGeneratorOperation(stock,"broken"),"NEW_BODY");
+  assert.equal(tree.defaultGeneratorOperation(stock,"valid"),"ADD");
   const { selectionKey, sameSelection } = await server.ssrLoadModule("/src/cad/interaction/selection-identity.ts");
   const { selectionModeForTool } = await server.ssrLoadModule("/src/cad/interaction/selection-mode.ts");
   const { Properties } = await server.ssrLoadModule("/src/features/workbench/workbench-inspector.tsx");

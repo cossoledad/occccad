@@ -1074,21 +1074,20 @@ type CopyDocumentRequest struct {
 }
 
 type ResolvedInstance struct {
-	OccurrenceColor string               `json:"-"`
-	Appearance      ResolvedAppearance   `json:"appearance,omitempty"`
-	DisplayFallback *BodyDisplayFallback `json:"displayFallback,omitempty"`
-	BodyID          string               `json:"bodyId"`
-	BodyVisible     bool                 `json:"bodyVisible"`
-	OwnedSketchIDs  []string             `json:"ownedSketchIds,omitempty"`
-	ID              string               `json:"id"`
-	Name            string               `json:"name"`
-	DocumentID      string               `json:"documentId"`
-	GeometryKey     string               `json:"geometryKey"`
-	Translation     [3]float64           `json:"translation"`
-	Rotation        [4]float64           `json:"rotation"`
-	OccurrencePath  string               `json:"occurrencePath"`
-	InstancePath    InstancePath         `json:"instancePath"`
-	BodyTreeNodeID  string               `json:"bodyTreeNodeId"`
+	OccurrenceColor string             `json:"-"`
+	Appearance      ResolvedAppearance `json:"appearance,omitempty"`
+	BodyID          string             `json:"bodyId"`
+	BodyVisible     bool               `json:"bodyVisible"`
+	OwnedSketchIDs  []string           `json:"ownedSketchIds,omitempty"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	DocumentID      string             `json:"documentId"`
+	GeometryKey     string             `json:"geometryKey"`
+	Translation     [3]float64         `json:"translation"`
+	Rotation        [4]float64         `json:"rotation"`
+	OccurrencePath  string             `json:"occurrencePath"`
+	InstancePath    InstancePath       `json:"instancePath"`
+	BodyTreeNodeID  string             `json:"bodyTreeNodeId"`
 }
 
 // DocumentStructureNode is the UI-independent specification tree contract.

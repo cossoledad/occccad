@@ -375,7 +375,7 @@ func (s *Service) insertionInput(ctx context.Context, documentID string, request
 }
 
 // Use the same recursive datum dependency edges as the creation/order gate.
-// Numerical frames are read from this Revision, never from displayFallback.
+// Numerical frames are read from this Revision, never from a previous display.
 func referenceGeometryBefore(model PartModel, limit int) (ReferenceGeometry, error) {
 	graph, _, err := buildPartEvaluation(model, "", "", nil, nil)
 	if err != nil {

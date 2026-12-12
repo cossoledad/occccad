@@ -35,8 +35,4 @@ try {
  CadViewportEngine.prototype.setFeatureSelection.call(engine,{role:"axis",sketchIds:["sketch"],selections:[]});
  assert.equal(reframed,false,"starting a feature selection preserves camera");
  assert.deepEqual(profileSessions,[engine.featureSelection],"selection updates the shared profile overlay lifecycle");
- const stale={bodyId:"body",geometryKey:"old",mesh:{vertices:[[0,0,0],[1,0,0],[0,1,0]],triangles:[[0,1,2]],faceIds:[1]}};
- const failedGroup=CadViewportEngine.prototype.makeFailedBody.call({materials},stale,true,{bodyId:"body",documentId:"document",occurrencePath:"",treeNodeId:"body-node"});
- assert.equal(failedGroup.children[0].material.color.getHex(),0xb86151);
- assert.equal(failedGroup.children[0].material.opacity,.6);assert.equal(failedGroup.userData.displayFallback,true);
 } finally {await server.close();}

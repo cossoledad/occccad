@@ -139,7 +139,7 @@ func TestFeatureInputRepairThroughRouter(t *testing.T) {
 			// The visible material is the current valid prefix. The old complete
 			// tip and a foreign artifact are both inadmissible for replacement.
 			for _, body := range view.Part.Bodies {
-				if body.ID == base.BodyID && (body.GeometryKey == "" || body.GeometryKey == previousTip || body.DisplayFallback != nil) {
+				if body.ID == base.BodyID && (body.GeometryKey == "" || body.GeometryKey == previousTip) {
 					t.Fatal("current material did not replace the stale display", body)
 				}
 			}

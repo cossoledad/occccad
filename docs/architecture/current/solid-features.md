@@ -94,7 +94,7 @@ Boolean 并/差最多32工具，交集一个；工具定义保存 Body+Feature �
 
 显示和拾取统一使用冻结 Revision、occurrence 与全局插入前缀；取消、提交、Revision 或目标改变后退出，不建立持久历史游标。普通生成器面板支持编辑或创建输入草图再返回。既有生成器的新输入插在消费者之前，新历史生成器的新输入创建后，其插入边界推进到新草图；保留原 Feature/Parameter ID、原始数量文本和最新接受快照。首个实体之前复用既有空 Body 的只读可视化前缀制品：SourceFeatureID 为空，不授权捕获后续实体面或边。
 
-`afterFeatureId` 是全局数组插入边界，`SourceFeatureID` 是该前缀中来源 Body 的实际实体阶段，不能将草图边界或语义 Anchor 当作实体阶段。`feature-input` 的独立 `afterFeatureId + bodyId + versionId` 模式重建精确前缀：圆角/倒角选边，拔模/抽壳选目标 Body 的面。GeometryKey、来源 Revision、Body、实际 SourceFeatureID 与 PersistentSelection 在创建端再次验证。目标 Body 的首个生成器前可读取空前缀，但空前缀不能授权拓扑拾取；跨 Body 参考必须有该前缀中的真实上游实体阶段。拔模实体中性面也经该接口绑定，`referenceBodyId` 单独指定同 Part 来源 Body，按同一全局历史前缀取其有效阶段；显示与下载使用相同授权。标准/自定义基准面按递归依赖顺序检查。ContextVariant 插入按冻结的 Product Revision、Variant 和 occurrence 重建已接受投影的目标/参考 Body 前缀，GeometryKey 与显示/拾取阶段一致；正式 PersistentSelection、实际来源阶段和 CreationEvidence 仍用独立定义校验，不保存投影拓扑或回写投影参数。预览、直接提交及携带预览确认共用此校验，过期上下文拒绝。该模式与编辑输入、只读 `ResultStage` 不混用，不能用最终结果、下游或 displayFallback 冒充历史输入。
+`afterFeatureId` 是全局数组插入边界，`SourceFeatureID` 是该前缀中来源 Body 的实际实体阶段，不能将草图边界或语义 Anchor 当作实体阶段。`feature-input` 的独立 `afterFeatureId + bodyId + versionId` 模式重建精确前缀：圆角/倒角选边，拔模/抽壳选目标 Body 的面。GeometryKey、来源 Revision、Body、实际 SourceFeatureID 与 PersistentSelection 在创建端再次验证。目标 Body 的首个生成器前可读取空前缀，但空前缀不能授权拓扑拾取；跨 Body 参考必须有该前缀中的真实上游实体阶段。拔模实体中性面也经该接口绑定，`referenceBodyId` 单独指定同 Part 来源 Body，按同一全局历史前缀取其有效阶段；显示与下载使用相同授权。标准/自定义基准面按递归依赖顺序检查。ContextVariant 插入按冻结的 Product Revision、Variant 和 occurrence 重建已接受投影的目标/参考 Body 前缀，GeometryKey 与显示/拾取阶段一致；正式 PersistentSelection、实际来源阶段和 CreationEvidence 仍用独立定义校验，不保存投影拓扑或回写投影参数。预览、直接提交及携带预览确认共用此校验，过期上下文拒绝。该模式与编辑输入、只读 `ResultStage` 不混用，不能用最终结果、下游或旧显示网格冒充历史输入。
 
 原 `CREATE_SKETCH`、`CREATE_SOLID_FEATURE` 和 `CREATE_MODIFY_FEATURE` 携带临时插入信息，在内存候选中直接插入并同步全局数组/Order；按稳定 ID 读取新定义。新 Feature、参数与后续 Order 变化进入同一 ChangeSet/Transaction，沿既有预览、幂等、CAS、补偿历史与缓存提交。原定义和参数身份不变。插入和移动复用候选依赖、实际来源阶段、全 Part 引用/几何检查；下游或跨 Body 失败指出阻塞对象并原子拒绝。固定节点保持相对顺序，允许以其合法输出为锚点，不套用移动的固定边界规则；已有 FEATURE_DELTA 的有序成员集合不能改变。
 
@@ -114,7 +114,7 @@ Boolean 并/差最多32工具，交集一个；工具定义保存 Body+Feature �
 
 精确边的直线识别由同一个内核判定供类型查询、方向属性与 Naming evidence 使用。非周期 B-spline 在实际裁剪参数区间内，正权控制点全部落在端点直线的 `Precision::Confusion()`（1e-7 mm）容差内，且沿直线单调排列时，识别为 `LINE`；不依据显示折线或有限采样。原 BREP 和真实 History 保留，属性同时报告 `underlyingCurveType=BSPLINE_CURVE` 与原生参数。选择 evidence 使用解析直线原点、单位方向和端点距离参数，现有轴/方向解析及外部几何投影消费同一证据，不能把 0–1 的样条参数当作毫米。弯曲、回折或周期样条保守保留曲线类型。evaluator 版本进入缓存键；旧制品须经正常特征编辑/重新求值生成新的成套 Naming/Visual，再选择其边。
 
-Feature 定义编辑保持稳定 ID、顺序和名称；生成和局部修改保持所属 Body。参数 Source 的更新与新增/移除和定义共用一次 ChangeSet。实体与布尔编辑器的抑制开关和结构树直接提交同一抑制命令。树节点显示计算失败、草图支撑丢失和上游受阻。编辑失败特征可替换失效输入，编辑失去支撑的草图可重选支撑。抑制导致的局部失败仅在特征节点诊断。视口显示本修订中仍可求值的材料前缀，无材料时隐藏该 Body。其他求值错误仍可回看上次成功的显示。专用 `SET_FEATURE_SUPPRESSION` 命令检查 definition digest 并只改变显式 suppressed 字段，沿用 entity ChangeSet 和 Undo/Redo；导入基础实体保持受保护。失败状态与诊断为派生值，不进入可补偿的 Feature 定义。
+Feature 定义编辑保持稳定 ID、顺序和名称；生成和局部修改保持所属 Body。参数 Source 的更新与新增/移除和定义共用一次 ChangeSet。实体与布尔编辑器的抑制开关和结构树直接提交同一抑制命令。树节点显示计算失败、草图支撑丢失和上游受阻。编辑失败特征可替换失效输入，编辑失去支撑的草图可重选支撑。抑制导致的局部失败由 Body 和特征节点提示。视口只显示本修订中仍可求值的材料前缀，无材料时隐藏该 Body。专用 `SET_FEATURE_SUPPRESSION` 命令检查 definition digest 并只改变显式 suppressed 字段，沿用 entity ChangeSet 和 Undo/Redo；导入基础实体保持受保护。失败状态与诊断为派生值，不进入可补偿的 Feature 定义。
 
 ## 用户操作与编辑上下文
 
@@ -152,7 +152,11 @@ OCCT 在安全输入模式下按内核长度与角度容差识别同域。检查
 
 创建失败与预览失败原子拒绝。已有 Feature、参数或草图编辑引起的可识别实体求值失败可以提交 FAILED Revision：失败 Feature 为 FAILED，依赖后代为 BLOCKED，受影响 Body 不携带旧成功 GeometryKey。参数/定义修复或 Undo 重新求值；Redo 可恢复失败定义，显示元数据编辑也不能把 FAILED Revision 标为成功。预览不推进 Head，变更输入或 Revision 后不能采用旧候选。
 
-失败 Body 可携带派生 `displayFallback{geometryKey,sourceVersionId}`，指向该 Body 最近成功修订的显示结果；连续失败或显示元数据编辑保持同一成功来源，恢复成功立即清除。Part/Product 视口以半透明红褐色显示旧 Mesh，结构树标记失败与受阻节点，并在 Body 折叠时保留状态提示。可直接修复的输入在树下提供快捷操作。三维视口不显示常驻报错横幅。失去支撑或受阻的草图保留定义与树节点，不显示也不提供几何拾取。显示遵循 Body/occurrence 可见性。旧实体可用于相机导航，不能参与建模拾取。快照仅开放其 Visual 制品，BREP/Naming 下载、持久绑定和导出仍要求当前成功结果；fallback 不进入可补偿 Body 定义。重复投影为只含 Visual 的读模型时，继续保留原 `visualNamingDigest`，保证重开和缩略图仍可验证 GLB 的来源关联。
+当所有失败或受阻的节点都属于实体时，零件结构树将诊断收在各自的 Body 上。展开可以查看具体失败特征和受阻后代，折叠仍能看到状态。基准等零件级错误保留根节点提示。文档列表和装配继续使用原有 Revision 健康状态。
+
+Part 和 Product 视口仅显示当前修订的有效结果。缺少当前结果的 Body 不显示旧网格，也不提供旧结果的拾取或下载。失去支撑或受阻的草图保留定义与树节点，隐藏几何。编辑失败特征时可重建其输入阶段，历史对照仍只供查看。
+
+独立命令可以保留已有的局部失败。按稳定 ID 和状态检查失败及受阻节点，新增失败或受阻的创建命令仍被拒绝。草图、基准等预览按命令变更的依赖关系查找使用方。没有实体或曲面使用时只返回求解后的定义。只有一个实体使用草图时，预览该实体，即使草图在结构树中归属另一个已失败的实体。工作实体因实体特征失败或受阻而没有当前结果时，拉伸、旋转、扫掠和放样面板默认选择“新实体”。用户也可选其他有效目标。加料、切除等需要原实体的操作仍须有有效输入。
 
 结构或参数验证错误仍拒绝候选；草图支撑及外部几何按[各自的失败与重指定合同](part-sketch.md#支撑与外部几何)处理。这里没有把所有数据库/网络错误归为可持久化的模型失败。
 
@@ -160,7 +164,7 @@ OCCT 在安全输入模式下按内核长度与角度容差识别同域。检查
 
 `feature_input.go:GetFeatureInput` 重建目标特征之前的精确上游阶段，再逐项解析原边/面及中性面。`picks` 保留原索引和每项状态：RESOLVED、MISSING、AMBIGUOUS、TYPE_MISMATCH、OUTSIDE_CURRENT_TIP、SOURCE_UNAVAILABLE 或 CONTRACT_MISMATCH；只有唯一解析的项带 localId。实体中性面还要求精确 PLANE。跨 Body 来源被抑制为空时保留目标几何并报告中性面缺失；上游自身求值失败则返回实际失败 Feature ID/名称及原错误，不转换为引用状态。权限、服务和制品读取错误仍沿原错误链返回。
 
-输入阶段的制品下载通过 `GetFeatureInputGeometry` 独立重建合法几何，再核对文档、Revision、Feature、Body 与对象范围，不依赖旧引用是否解析成功。Boolean 工具仍限定保存的上游工具阶段，历史结果仍只读；不能用下游结果或 displayFallback 绑定输入。
+输入阶段的制品下载通过 `GetFeatureInputGeometry` 独立重建合法几何，再核对文档、Revision、Feature、Body 与对象范围，不依赖旧引用是否解析成功。Boolean 工具仍限定保存的上游工具阶段，历史结果仍只读；不能用下游结果或旧显示网格绑定输入。
 
 `solid-feature-editor.tsx` 保留全部原定义，仅对有效项高亮。失效项必须明确替换或移除；未处理项、空的必需边/面集、未指定有效中性面都禁止预览和确认。新选择从同一只读阶段绑定正式 `sourceVersionId + sourceFeatureId + PersistentSelection`，不自动采用歧义候选或最近几何。保留的有效输入不重新绑定。
 

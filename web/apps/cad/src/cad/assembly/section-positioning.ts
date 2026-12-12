@@ -9,6 +9,6 @@ export function sectionTargetPick(view:DocumentView,pick:SelectionItem):boolean 
  if(!accepted||accepted.segments.length!==path.segments.length)return false;
  if(path.segments.some((p,i)=>{const a=accepted.segments[i];return p.instanceId!==a.instanceId||p.ownerDocumentId!==a.ownerDocumentId||p.ownerVersionId!==a.ownerVersionId||p.resolvedVersionId!==a.resolvedVersionId||p.referencedDocumentId!==a.referencedDocumentId}))return false;
  const leaf=accepted.segments.at(-1)!;if((pick.ownerDocumentId??pick.documentId)!==leaf.referencedDocumentId||pick.versionId!==leaf.resolvedVersionId)return false;
- if(pick.geometryKey&&!view.resolvedInstances?.some(r=>r.occurrencePath===path.canonical&&r.geometryKey===pick.geometryKey&&!r.displayFallback))return false;
+ if(pick.geometryKey&&!view.resolvedInstances?.some(r=>r.occurrencePath===path.canonical&&r.geometryKey===pick.geometryKey))return false;
  return true;
 }

@@ -75,7 +75,7 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 				apply(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &workspace.Feature{Type: "FILLET", BodyID: original, Length: 1, Selections: []workspace.FeatureSelection{{Selection: edge.Selection, SourceVersionID: edge.SourceVersionID}}}})
 				on := true
 				apply(workspace.CommandRequest{Type: "SET_FEATURE_SUPPRESSION", TargetID: addition.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, v.StructureTree, addition.ID), Suppressed: &on})
-				if v.Part.Features[len(v.Part.Features)-1].EvaluationStatus != "FAILED" || v.Part.Bodies[0].DisplayFallback != nil {
+				if v.Part.Features[len(v.Part.Features)-1].EvaluationStatus != "FAILED" {
 					t.Fatal("expected localized fillet failure")
 				}
 				if volume := measuredArtifactVolume(t, activeBodyArtifact(t, v)); math.Abs(volume-4000) > 1e-5 {
@@ -214,7 +214,7 @@ func TestSuppressionImpactAndComponentPartition(t *testing.T) {
 				if v.Document.Health == nil || v.Document.Health.Severity != workspace.HealthNormal {
 					t.Fatalf("unexpected Part health %+v", v.Document.Health)
 				}
-				if !v.Part.Features[1].Suppressed || v.Part.Features[2].EvaluationStatus != "FAILED" || v.Part.Bodies[0].DisplayFallback != nil || v.Part.Bodies[0].GeometryKey != "" {
+				if !v.Part.Features[1].Suppressed || v.Part.Features[2].EvaluationStatus != "FAILED" || v.Part.Bodies[0].GeometryKey != "" {
 					t.Fatal("suppression state")
 				}
 

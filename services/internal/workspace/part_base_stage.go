@@ -27,9 +27,6 @@ func (s *Service) importBaseStage(ctx context.Context, baseKey string, base geom
 			continue
 		}
 		key := body.GeometryKey
-		if key == "" && body.DisplayFallback != nil {
-			key = body.DisplayFallback.GeometryKey
-		}
 		if key == "" {
 			return nil, nil
 		}

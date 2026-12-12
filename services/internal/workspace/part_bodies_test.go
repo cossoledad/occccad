@@ -72,3 +72,25 @@ func TestBodyRejectsMissingCreatingFeature(t *testing.T) {
 		t.Fatal("dangling Body owner accepted")
 	}
 }
+
+func TestPartTreeLocalizesOnlyBodyIssues(t *testing.T) {
+	m := newPartModel()
+	m.Features = []Feature{{ID: "failed", Type: "FILLET", BodyID: m.ActiveBodyID, EvaluationStatus: "FAILED"}, {ID: "blocked", Type: "SKETCH", BodyID: m.ActiveBodyID, EvaluationStatus: "BLOCKED"}}
+	v := DocumentView{Part: &m, StructureTree: &DocumentStructureNode{Kind: "PART", VersionID: "v"}}
+	v.Document.VersionID = "v"
+	health := map[string]*DocumentHealth{"v": {Severity: HealthError}}
+	applyDocumentHealth(&v, health)
+	if v.StructureTree.Health != nil || v.Document.Health != health["v"] {
+		t.Fatal("local issue should not duplicate on the tree root or clear revision health")
+	}
+	previous := clonePartModel(m)
+	m.Features = append(m.Features, Feature{ID: "added", Type: "LINEAR_EXTRUDE", BodyID: m.ActiveBodyID, EvaluationStatus: "BLOCKED"})
+	if inheritedPartFailures(previous, m) {
+		t.Fatal("new blocked feature classified as inherited")
+	}
+	m.DatumPoints = append(m.DatumPoints, DatumPoint{ID: "point", EvaluationStatus: "FAILED"})
+	applyDocumentHealth(&v, health)
+	if v.StructureTree.Health != health["v"] {
+		t.Fatal("Part-level failure disappeared")
+	}
+}
