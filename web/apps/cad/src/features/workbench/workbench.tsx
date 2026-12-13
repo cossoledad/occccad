@@ -614,7 +614,8 @@ export function Workbench() {
       if(old.diagnostic||added||removed)message.info(title+(old.diagnostic?" 已恢复":(added?" 新增 "+added:"")+(removed?" 移除 "+removed:""))+"，共 "+(group.ids?.length??0)+" 项");
     }
   },[editingView,store.activeSketchID,documentID,activeID,activeInstancePath]);
-  sketchCreationScope.current.activate("create-sketch",JSON.stringify([documentID,activeID,activeInstancePath]));
+  const sketchCreationContext=JSON.stringify([documentID,activeID,activeInstancePath]);
+  sketchCreationScope.current.activate("create-sketch",sketchCreationContext);
   // Even the last sketch can have a different input artifact from the
   // displayed Body (for example after adding its datum). Bind a pick only
   // against the same upstream stage that validates external geometry.
@@ -1304,6 +1305,31 @@ export function Workbench() {
       }
     }
     commandRegistry.cancel();
+    if(!sketchId&&draft.inputRole==="SWEEP_NORMAL"&&draft.feature.sweep){
+      // Cancelling the sweep clears the previous command's pick scope.
+      sketchCreationScope.current.activate("create-sketch",sketchCreationContext);
+      const generation=sketchCreationScope.current.latest();
+      const path=draft.feature.sweep.path,position=workflow.inputInsertion;
+      setSolidEditor(undefined);setFeatureSelection(undefined);setFeatureInputs(undefined);viewport.current?.clearCommandPreview();
+      void (async()=>{
+        const scope=contextScopeForView(editingView),versionId=editingView.document.versionId;
+        const context=position?await api.getFeatureInput(editingView.document.id,{...scope,versionId,bodyId:position.bodyId,afterFeatureId:position.afterFeatureId}):undefined;
+        if(!sketchCreationScope.current.current(generation))return;
+        const updated=await commitInsertedSketch(editingView,{...scope,type:"CREATE_SKETCH",requestId:randomUUID(),versionId,
+          sweepPath:path,bodyId:position?.bodyId??draft.feature.bodyId,afterFeatureId:position?.afterFeatureId,geometryKey:context?.artifact.geometryKey},position);
+        if(!sketchCreationScope.current.current(generation))return;
+        const sketch=createdSketchFeature(editingView,updated),plane=sketch&&featureSketchPlane(updated,sketch);
+        if(!sketch||!plane)throw new CommandInputError('无法进入路径起点草图，请检查路径。');
+        setSolidSketchWorkflow({...workflow,created:true,sketchId:sketch.id});
+        newSketchSession.current=undefined;
+        store.beginSketch(sketch.id,occurrenceSketchPlane(plane,activeResolvedInstance?.translation,activeResolvedInstance?.rotation));
+      })().catch(error=>{
+        if(!sketchCreationScope.current.current(generation))return;
+        restoreSolidSketchEditor(workflow,editingView);
+        operationFeedback(error,"创建路径起点草图");
+      });
+      return;
+    }
     if(sketchId){
       const sketch=editingView.part.features.find(f=>f.id===sketchId),plane=sketch&&featureSketchPlane(editingView,sketch);
       if(!plane)return;

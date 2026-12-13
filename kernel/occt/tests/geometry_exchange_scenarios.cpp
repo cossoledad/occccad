@@ -213,6 +213,67 @@ TEST(GeometryExchange, CurvedVisualSnapshotUsesEveryAdjacentMeshBoundary) {
     }
 }
 
+TEST(GeometryExchange, RecognizesImportedCoaxialLandsWithAndWithoutTopologyCache) {
+    const auto blank = BRepPrimAPI_MakeCylinder(12., 20.).Shape();
+    const auto through = BRepPrimAPI_MakeCylinder(3., 21.).Shape();
+    const auto counter = BRepPrimAPI_MakeCylinder(6., 8.).Shape();
+    const auto shape = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(blank, through).Shape(), counter).Shape();
+    OcctKernel kernel;
+    std::ostringstream stream;
+    BRepTools::Write(shape, stream);
+    const auto bytes = stream.str();
+    TemporaryStepFile step(kernel.serializeStep(kernel.loadBrepr({bytes.begin(), bytes.end()})));
+    for (const bool warm : {true, false}) {
+        OcctKernel reader;
+        const auto id = reader.loadStepRoot(step.path().string(), 1U);
+        if (warm)
+            (void)reader.getTopology(id);
+        int shafts = 0, bores = 0;
+        for (uint64_t i = 1; i <= reader.getTopologySummary(id).face_count; ++i) {
+            const auto& f = reader.getTopologyProperties(id, "FACE", i).faces.at(0);
+            if (f.recognized_kind == "BORE") {
+                ++bores;
+                ASSERT_EQ(f.coaxial_faces.size(), 1U);
+                const auto peer = f.coaxial_faces.front();
+                EXPECT_NE(peer, i);
+                EXPECT_EQ(reader.getTopologyProperties(id, "FACE", peer).faces.at(0).coaxial_faces,
+                          std::vector<uint64_t>{i});
+            }
+            if (f.recognized_kind == "SHAFT") {
+                ++shafts;
+                EXPECT_TRUE(f.coaxial_faces.empty());
+            }
+        }
+        EXPECT_EQ(bores, 2);
+        EXPECT_EQ(shafts, 1);
+    }
+}
+
+TEST(GeometryExchange, RecognizesImportedFilletByItsTangentNeighbors) {
+    const auto box = BRepPrimAPI_MakeBox(20, 30, 40).Shape();
+    BRepFilletAPI_MakeFillet fillet(box);
+    TopExp_Explorer edge(box, TopAbs_EDGE);
+    fillet.Add(3, TopoDS::Edge(edge.Current()));
+    fillet.Build();
+    ASSERT_TRUE(fillet.IsDone());
+    std::ostringstream stream;
+    BRepTools::Write(fillet.Shape(), stream);
+    const auto bytes = stream.str();
+    OcctKernel kernel;
+    TemporaryStepFile step(kernel.serializeStep(kernel.loadBrepr({bytes.begin(), bytes.end()})));
+    const auto id = kernel.loadStepRoot(step.path().string(), 1U);
+    int candidates = 0;
+    for (const auto& face : kernel.getTopology(id).faces) {
+        const auto& f = kernel.getTopologyProperties(id, "FACE", face.local_id).faces.at(0);
+        if (f.recognized_kind == "FILLET_CANDIDATE") {
+            ++candidates;
+            EXPECT_EQ(f.tangent_faces.size(), 2U);
+            EXPECT_TRUE(f.coaxial_faces.empty());
+        }
+    }
+    EXPECT_EQ(candidates, 1);
+}
+
 TEST(GeometryExchange, VisualSnapshotRejectsUnmeshedFace) {
     const auto face=BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0,0,0),gp_Dir(0,0,1))).Face();
     std::ostringstream stream; BRepTools::Write(face,stream); const auto data=stream.str();
@@ -4924,13 +4985,21 @@ TEST(GeometryExchange, RemovalRangeRejectsAddedMaterialDespiteLowerTotalVolume) 
 
 TEST(GeometryExchange, SweepSmoothMiterClosedAndAnnularHaveColdStableNaming) {
  const double pi=std::acos(-1.0);
- for(const std::string mode:{"STRAIGHT","SMOOTH","MITER","CLOSED","ANNULAR"}) {
+ for(const std::string mode:{"STRAIGHT","SMOOTH","MITER","CLOSED","ANNULAR","FIXED","FIXED_CHAIN"}) {
   SCOPED_TRACE(mode);ProfilePadSpec spec;spec.feature_id="sweep";spec.body_id="body";spec.profile_feature_id="section";spec.generator="SWEEP";spec.body_operation="ADD";
   spec.plane_normal={1,0,0};spec.plane_u_direction={0,1,0};
   ProfileCurveSpec circle;circle.entity_id="outer";circle.kind="CIRCLE";circle.radius=1;
   ProfileRegionSpec region;region.id="region";region.outer.id="loop";region.outer.curves={circle};
   auto& path=spec.sweep_path;path.sketch_id="path";path.chain_id="chain";path.plane_normal={0,0,1};path.plane_u_direction={1,0,0};
   ProfileCurveSpec a;a.entity_id="a";a.kind="LINE";a.end={10,0};path.curves={a};double want=10*pi;
+  if(mode=="FIXED"||mode=="FIXED_CHAIN"){
+   path.frame_mode="FIXED";
+   if(mode=="FIXED_CHAIN"){
+    ProfileCurveSpec arc;arc.entity_id="b";arc.kind="ARC";arc.center={10,5};arc.radius=5;
+    arc.start_angle=-pi/2;arc.end_angle=-pi/6;path.curves.push_back(arc);
+    want+=pi*5*std::sin(pi/3);
+   }
+  }
   if(mode=="SMOOTH"){ProfileCurveSpec arc;arc.entity_id="b";arc.kind="ARC";arc.center={10,5};arc.radius=5;arc.start_angle=-pi/2;arc.end_angle=0;path.curves.push_back(arc);want=pi*(10+5*pi/2);}
   if(mode=="MITER"){auto line=a;line.entity_id="b";line.start={10,0};line.end={10,10};path.curves.push_back(line);want=20*pi;}
   if(mode=="CLOSED"){auto c=circle;c.entity_id="path-circle";c.radius=10;path.curves={c};path.closed=true;spec.plane_origin={10,0,0};spec.plane_normal={0,1,0};spec.plane_u_direction={1,0,0};want=20*pi*pi;}
@@ -4939,6 +5008,11 @@ TEST(GeometryExchange, SweepSmoothMiterClosedAndAnnularHaveColdStableNaming) {
   EXPECT_NEAR(kernel.getVolume(hot.geometry_id),want,1e-5);ASSERT_EQ(hot.feature_results.size(),1U);EXPECT_TRUE(hot.feature_results[0].topology_history_complete);
   OcctKernel cold;const auto rebuilt=cold.evaluateProfilePadsWithHistory({spec});EXPECT_EQ(hot.geometry_id,rebuilt.geometry_id);EXPECT_EQ(hot.feature_results[0].topology_history.evidence_digest,rebuilt.feature_results[0].topology_history.evidence_digest);
   auto wrong=spec;wrong.plane_normal={0,0,1};wrong.plane_u_direction={1,0,0};EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({wrong}),std::invalid_argument);
+  if(mode=="CLOSED"||mode=="MITER"||mode=="SMOOTH"||mode=="ANNULAR"){
+   auto rejected=spec;
+   rejected.sweep_path.frame_mode="FIXED";
+   EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({rejected}),std::invalid_argument);
+  }
  }
 }
 

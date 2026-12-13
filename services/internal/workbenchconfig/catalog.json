@@ -6168,6 +6168,138 @@
       }
     },
     {
+      "id": "geometry.resize-shaft",
+      "name": "修改轴径",
+      "helpText": "修改完整圆柱轴段的外径",
+      "iconKey": "hole",
+      "repeatable": false,
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "geometry.translate-face",
+      "name": "平移面",
+      "helpText": "沿指定方向移动平面并添加或切除材料",
+      "iconKey": "move",
+      "repeatable": false,
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "geometry.rotate-face",
+      "name": "旋转平面",
+      "helpText": "绕共面轴旋转平面并添加或切除材料",
+      "iconKey": "rotate",
+      "repeatable": false,
+      "implementation": "form",
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "targetType",
+            "equals": "PART"
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          },
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          }
+        ]
+      }
+    },
+    {
       "id": "geometry.thicken",
       "name": "加厚",
       "helpText": "加厚",
@@ -8563,6 +8695,21 @@
           "commandId": "geometry.resize-bore",
           "groupKey": "primary",
           "order": 30
+        },
+        {
+          "commandId": "geometry.resize-shaft",
+          "groupKey": "primary",
+          "order": 40
+        },
+        {
+          "commandId": "geometry.translate-face",
+          "groupKey": "primary",
+          "order": 50
+        },
+        {
+          "commandId": "geometry.rotate-face",
+          "groupKey": "primary",
+          "order": 60
         }
       ]
     },

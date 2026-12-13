@@ -189,7 +189,7 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 			if !reflect.DeepEqual(canonical.Selection.CreationEvidence, pick.Selection.CreationEvidence) {
 				return insertionBlocked(p.Feature, "sketch support must retain independent definition evidence")
 			}
-		} else if support.Type != "DATUM_PLANE" {
+		} else if support.Type != "DATUM_PLANE" && support.Type != "PATH_NORMAL" {
 			return insertionBlocked(p.Feature, "sketch requires a datum or upstream planar face")
 		}
 	}

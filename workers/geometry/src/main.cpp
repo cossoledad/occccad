@@ -810,6 +810,68 @@ public:
         response->set_complete(complete);response->set_kernel_build("occt-" OCC_VERSION_COMPLETE "+" OCCCCAD_OCCT_RECIPE_REVISION "/spatial-geometry-v1");return grpc::Status::OK;
     }
 
+    template <class Reader>
+    occccad::kernel::SweepPathSpec read_sweep_path(const worker_api::SweepPathSpec& p,
+                                                   Reader&& input_artifact) {
+        if (p.curves_size() > 256)
+            throw std::invalid_argument("SWEEP_PATH_BUDGET");
+        occccad::kernel::SweepPathSpec path;
+        if (p.has_exact_path())
+            path.exact_path = std::make_shared<occccad::kernel::GeometryFeatureInput>(
+                read_geometry_input(p.exact_path(), input_artifact));
+        path.sketch_id = p.sketch_id();
+        path.chain_id = p.chain_id();
+        path.closed = p.closed();
+        path.frame_mode = p.frame_mode();
+        path.corner_mode = p.corner_mode();
+        path.align_profile = p.align_profile();
+        path.plane_origin = {p.plane_origin().x(), p.plane_origin().y(), p.plane_origin().z()};
+        path.plane_normal = {p.plane_normal().x(), p.plane_normal().y(), p.plane_normal().z()};
+        path.plane_u_direction = {p.plane_u_direction().x(), p.plane_u_direction().y(),
+                                  p.plane_u_direction().z()};
+        for (const auto& c : p.curves())
+            path.curves.push_back(exact_sketch_curve(c));
+        return path;
+    }
+    template <class List, class Reader>
+    std::vector<occccad::kernel::LoftGuide> read_loft_guides(const List& list, Reader&& read) {
+        if (list.size() > 16)
+            throw std::invalid_argument("LOFT_GUIDE_BUDGET");
+        std::vector<occccad::kernel::LoftGuide> guides;
+        GeometrySources sources;
+        for (const auto& item : list) {
+            if (item.anchors_size() > 32)
+                throw std::invalid_argument("LOFT_GUIDE_BUDGET");
+            guides.push_back({std::make_shared<occccad::kernel::GeometryFeatureInput>(
+                                  read_geometry_input(item.curve(), read, &sources)),
+                              {item.anchors().begin(), item.anchors().end()}});
+        }
+        return guides;
+    }
+    grpc::Status ResolveSweepFrame(grpc::ServerContext* context,
+                                   const worker_api::ResolveSweepFrameRequest* request,
+                                   worker_api::ResolveSweepFrameResponse* response) override {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (context->IsCancelled())
+                return {grpc::StatusCode::CANCELLED, "sweep frame cancelled"};
+            const auto path = read_sweep_path(
+                request->path(), [&](const auto& ref) { return read_shared_input(ref, false); });
+            const auto frame = occccad::kernel::sweep_start_frame(path);
+            const auto write = [](const auto& v, auto* dest) {
+                dest->set_x(v.x);
+                dest->set_y(v.y);
+                dest->set_z(v.z);
+            };
+            write(frame.origin, response->mutable_origin());
+            write(frame.normal, response->mutable_normal());
+            return grpc::Status::OK;
+        } catch (const Standard_Failure& e) {
+            return {grpc::StatusCode::INVALID_ARGUMENT, e.GetMessageString()};
+        } catch (const std::exception& e) {
+            return {grpc::StatusCode::INVALID_ARGUMENT, e.what()};
+        }
+    }
     grpc::Status ResolveLoftCorrespondence(
         grpc::ServerContext* context, const worker_api::ResolveLoftCorrespondenceRequest* request,
         worker_api::ResolveLoftCorrespondenceResponse* response) override {
@@ -822,9 +884,20 @@ public:
                 sections.push_back(read_loft_section(s));
             const auto resolved = occccad::kernel::resolve_loft_correspondence(sections);
             const auto points = occccad::kernel::loft_connection_points(resolved);
+            std::vector<std::vector<std::string>> anchors;
+            if (request->guides_size()) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (context->IsCancelled())
+                    return {grpc::StatusCode::CANCELLED, "loft cancelled"};
+                const auto guides = read_loft_guides(request->guides(), [&](const auto& ref) {
+                    return read_shared_input(ref, false);
+                });
+                anchors = occccad::kernel::loft_guide_anchors(resolved, guides);
+            }
             for (std::size_t i = 0; i < resolved.size(); ++i) {
                 const auto& s = resolved[i];
                 auto* out = response->add_sections();
+                if(!anchors.empty()) for(const auto& anchor:anchors.at(i))out->add_guide_anchors(anchor);
                 out->set_seam_entity_id(s.seam_entity_id);
                 out->set_reversed(s.reversed);
                 out->set_seam_angle(s.seam_angle);
@@ -834,6 +907,11 @@ public:
                     b->set_seam_entity_id(s.bore->seam_entity_id);
                     b->set_seam_angle(s.bore->seam_angle);
                     b->set_reversed(s.bore->reversed);
+                }
+                for (const auto& seam : occccad::kernel::loft_seam_choices(s, points[i].size())) {
+                    auto* choice = out->add_seam_choices();
+                    choice->set_entity_id(seam.entity_id);
+                    choice->set_angle(seam.angle);
                 }
                 for (const auto& p : points[i]) {
                     auto* v = out->add_boundary_points();
@@ -1918,12 +1996,10 @@ public:
                     for(const auto& source:value.sources())origin.sources.push_back({source.feature_id(),source.output_slot(),{source.source_ids().begin(),source.source_ids().end()}});
                     pad.profile_origins.push_back(std::move(origin));
                 }
-                if(input.has_sweep_path()) {
- const auto& p=input.sweep_path(); if(p.curves_size()>256)throw std::invalid_argument("SWEEP_PATH_BUDGET");
- auto& path=pad.sweep_path;if(p.has_exact_path())path.exact_path=std::make_shared<occccad::kernel::GeometryFeatureInput>(read_geometry_input(p.exact_path(),input_artifact));path.sketch_id=p.sketch_id();path.chain_id=p.chain_id();path.closed=p.closed();path.frame_mode=p.frame_mode();path.corner_mode=p.corner_mode();
- path.plane_origin={p.plane_origin().x(),p.plane_origin().y(),p.plane_origin().z()};path.plane_normal={p.plane_normal().x(),p.plane_normal().y(),p.plane_normal().z()};path.plane_u_direction={p.plane_u_direction().x(),p.plane_u_direction().y(),p.plane_u_direction().z()};
- for(const auto& c:p.curves())path.curves.push_back(exact_sketch_curve(c));
- }
+                if (input.has_sweep_path()) pad.sweep_path = read_sweep_path(input.sweep_path(), input_artifact);
+                if (input.has_split_surface()) pad.split_surface = std::make_shared<occccad::kernel::GeometryFeatureInput>(
+                    read_geometry_input(input.split_surface(), input_artifact));
+                pad.loft_guides = read_loft_guides(input.loft_guides(),input_artifact);
                 pad.termination_surface = {input.termination_surface().feature_id(), input.termination_surface().output_slot(), {input.termination_surface().source_ids().begin(), input.termination_surface().source_ids().end()}};
                 pad.opposite_surface = {input.opposite_surface().feature_id(), input.opposite_surface().output_slot(), {input.opposite_surface().source_ids().begin(), input.opposite_surface().source_ids().end()}};
                 pad.profile_face = {input.profile_face().feature_id(), input.profile_face().output_slot(), {input.profile_face().source_ids().begin(), input.profile_face().source_ids().end()}};
@@ -2586,6 +2662,9 @@ public:
                 output->set_surface_type(face.surface_type);
                 fill_bbox(face.bbox, output->mutable_bbox());
                 fill_properties(face.properties, output->mutable_properties());
+                output->set_recognized_kind(face.recognized_kind);
+                for (auto id : face.coaxial_faces) output->add_coaxial_faces(id);
+                for (auto id : face.tangent_faces) output->add_tangent_faces(id);
             }
             for (const auto& edge : topology.edges) {
                 if (!request->topology_type().empty() && request->topology_type() != "EDGE")

@@ -66,7 +66,13 @@ type LoftLoopCorrespondence struct {
 	SeamAngle    float64 `json:"seamAngle,omitempty"`
 	Reversed     bool    `json:"reversed,omitempty"`
 }
+type LoftSeamChoice struct {
+	EntityID string
+	Angle    float64 // radians
+}
 type LoftSection struct {
+	GuideAnchors               []string         `json:"guideAnchors,omitempty"`
+	SeamChoices                []LoftSeamChoice `json:"-"`
 	Bore                       *LoftLoopCorrespondence
 	BoundaryPoints             [][3]float64
 	CorrespondenceResolved     bool
@@ -84,6 +90,7 @@ type ProfileOrigin struct {
 	Sources   []modelcore.SemanticTopologyRef
 }
 type SweepPath struct {
+	AlignProfile                              bool
 	ExactPath                                 *workerv1.GeometryFeatureInput
 	SketchID, ChainID                         string
 	Curves                                    []ProfileCurve
@@ -119,6 +126,8 @@ type ProfilePad struct {
 	FilletStations                                      []FilletStation
 	Rib                                                 bool
 	ChamferMode                                         string
+	SplitSurface                                        *workerv1.GeometryFeatureInput
+	LoftGuides                                          []*workerv1.LoftGuide
 	GeometryGenerator                                   *workerv1.GeometryFeatureSpec
 	LoftStart, LoftEnd                                  *LoftBoundary
 	HolePositions                                       []HolePosition
@@ -180,7 +189,7 @@ func topologyNamingPolicyProto() *workerv1.TopologyNamingPolicy {
 func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 	result := make([]*workerv1.ProfilePadSpec, 0, len(pads))
 	for _, pad := range pads {
-		value := &workerv1.ProfilePadSpec{GeometryGenerator: pad.GeometryGenerator, FeatureId: pad.FeatureID, BodyId: pad.BodyID,
+		value := &workerv1.ProfilePadSpec{SplitSurface: pad.SplitSurface, LoftGuides: pad.LoftGuides, GeometryGenerator: pad.GeometryGenerator, FeatureId: pad.FeatureID, BodyId: pad.BodyID,
 			InputFeatureId: pad.InputFeatureID, ProfileFeatureId: pad.ProfileFeatureID,
 			PadLength: pad.Length, Units: "mm", Plane: pad.Plane,
 			HoleKind: pad.HoleKind, RecessDiameter: pad.RecessDiameter, RecessDepth: pad.RecessDepth, CountersinkAngle: pad.CountersinkAngle,
@@ -221,7 +230,7 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 			value.Selections = append(value.Selections, &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs})
 		}
 		if p := pad.SweepPath; p != nil {
-			value.SweepPath = &workerv1.SweepPathSpec{ExactPath: p.ExactPath, SketchId: p.SketchID, ChainId: p.ChainID, Closed: p.Closed, FrameMode: p.FrameMode, CornerMode: p.CornerMode, PlaneOrigin: &workerv1.Vec3{X: p.PlaneOrigin[0], Y: p.PlaneOrigin[1], Z: p.PlaneOrigin[2]}, PlaneNormal: &workerv1.Vec3{X: p.PlaneNormal[0], Y: p.PlaneNormal[1], Z: p.PlaneNormal[2]}, PlaneUDirection: &workerv1.Vec3{X: p.PlaneUDirection[0], Y: p.PlaneUDirection[1], Z: p.PlaneUDirection[2]}}
+			value.SweepPath = &workerv1.SweepPathSpec{ExactPath: p.ExactPath, SketchId: p.SketchID, ChainId: p.ChainID, Closed: p.Closed, FrameMode: p.FrameMode, CornerMode: p.CornerMode, AlignProfile: p.AlignProfile, PlaneOrigin: &workerv1.Vec3{X: p.PlaneOrigin[0], Y: p.PlaneOrigin[1], Z: p.PlaneOrigin[2]}, PlaneNormal: &workerv1.Vec3{X: p.PlaneNormal[0], Y: p.PlaneNormal[1], Z: p.PlaneNormal[2]}, PlaneUDirection: &workerv1.Vec3{X: p.PlaneUDirection[0], Y: p.PlaneUDirection[1], Z: p.PlaneUDirection[2]}}
 			for _, c := range p.Curves {
 				value.SweepPath.Curves = append(value.SweepPath.Curves, profileCurveProto(c))
 			}
@@ -1213,10 +1222,22 @@ func firstImportSeed(seeds []*workerv1.ImportTopologySeed) *workerv1.ImportTopol
 	return nil
 }
 
+func (client *Client) ResolveSweepFrame(ctx context.Context, requestID string, path *SweepPath) ([3]float64, [3]float64, error) {
+	p := profilePadsProto([]ProfilePad{{SweepPath: path}})[0].SweepPath
+	r, err := client.worker.ResolveSweepFrame(ctx, &workerv1.ResolveSweepFrameRequest{RequestId: requestID, Path: p})
+	if err != nil {
+		return [3]float64{}, [3]float64{}, err
+	}
+	if r.Origin == nil || r.Normal == nil {
+		return [3]float64{}, [3]float64{}, fmt.Errorf("SWEEP_PATH_SINGULAR")
+	}
+	return [3]float64{r.Origin.X, r.Origin.Y, r.Origin.Z}, [3]float64{r.Normal.X, r.Normal.Y, r.Normal.Z}, nil
+}
+
 // ResolveLoftCorrespondence is pure. Its accepted choices are persisted with the feature.
-func (client *Client) ResolveLoftCorrespondence(ctx context.Context, requestID string, sections []LoftSection) ([]LoftSection, error) {
+func (client *Client) ResolveLoftCorrespondence(ctx context.Context, requestID string, sections []LoftSection, guides ...*workerv1.LoftGuide) ([]LoftSection, error) {
 	inputs := profilePadsProto([]ProfilePad{{Sections: sections}})[0].Sections
-	response, err := client.worker.ResolveLoftCorrespondence(ctx, &workerv1.ResolveLoftCorrespondenceRequest{RequestId: requestID, Sections: inputs})
+	response, err := client.worker.ResolveLoftCorrespondence(ctx, &workerv1.ResolveLoftCorrespondenceRequest{RequestId: requestID, Sections: inputs, Guides: guides})
 	if err != nil {
 		return nil, err
 	}
@@ -1231,6 +1252,12 @@ func (client *Client) ResolveLoftCorrespondence(ctx context.Context, requestID s
 		result[i].SeamEntityID = choice.SeamEntityId
 		result[i].SeamAngle = choice.SeamAngle
 		result[i].Reversed = choice.Reversed
+		result[i].GuideAnchors = choice.GuideAnchors
+		result[i].SeamChoices = nil
+		result[i].BoundaryPoints = nil
+		for _, seam := range choice.SeamChoices {
+			result[i].SeamChoices = append(result[i].SeamChoices, LoftSeamChoice{EntityID: seam.EntityId, Angle: seam.Angle})
+		}
 		result[i].CorrespondenceResolved = true
 		for _, p := range choice.BoundaryPoints {
 			result[i].BoundaryPoints = append(result[i].BoundaryPoints, [3]float64{p.X, p.Y, p.Z})

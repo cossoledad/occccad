@@ -195,7 +195,7 @@ func supportFrame(model PartModel, support SketchSupport) ([3]float64, [3]float6
 	if support.Status == "FAILED_SUPPORT" || support.Status == "BLOCKED" {
 		return [3]float64{}, [3]float64{}, [3]float64{}, false
 	}
-	if support.Type == "PLANAR_FACE" || support.Type == "PATTERN_FRAME" {
+	if support.Type == "PLANAR_FACE" || support.Type == "PATTERN_FRAME" || support.Type == "PATH_NORMAL" {
 		origin, xDirection, normal, err := validatedSupportFrame(support.Origin, support.XDirection, support.Normal)
 		return origin, xDirection, normal, err == nil && support.Status != "FAILED_SUPPORT" && support.Status != "BLOCKED"
 	}
@@ -357,7 +357,22 @@ func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID,
 			}
 			continue
 		}
-		if support.Type == "" || support.Type == "DATUM_PLANE" {
+		if support.Type == "PATH_NORMAL" {
+			if support.SweepPath == nil || support.PathReferenceX == nil {
+				return fmt.Errorf("%w: SWEEP_PATH_FRAME_REQUIRED", ErrValidation)
+			}
+			prefix := *model
+			prefix.Features = prefix.Features[:index]
+			next, err := service.pathSupport(ctx, requestID+"/"+feature.ID, prefix, *support.SweepPath, support.PathReferenceX)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				failSupport(feature, "SWEEP_PATH_FRAME_FAILED", err.Error())
+				continue
+			}
+			*support = next
+		} else if support.Type == "" || support.Type == "DATUM_PLANE" {
 			origin, xDirection, normal, ok := datumSupportFrame(*model, *support)
 			if !ok {
 				failSupport(feature, "SUPPORT_MISSING", "datum plane is missing")
@@ -365,6 +380,8 @@ func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID,
 			}
 			support.Type, support.Origin, support.XDirection, support.Normal = "DATUM_PLANE", origin, xDirection, normal
 			support.OrientationRule, support.Status = sketchSupportOrientationRule, "CONNECTED"
+		}
+		if support.Type == "PATH_NORMAL" || support.Type == "DATUM_PLANE" {
 			support.DiagnosticCode, support.Diagnostic = "", ""
 			if err := service.resolveExternalGeometry(ctx, documentID, requestID, model, index, ""); err != nil {
 				return err

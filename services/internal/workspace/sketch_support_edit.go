@@ -150,6 +150,14 @@ func (s *Service) bindSketchReplacementSupport(ctx context.Context, documentID s
 	if index < 0 {
 		return SketchSupport{}, fmt.Errorf("%w: sketch missing", ErrValidation)
 	}
+	if r.SweepPath != nil {
+		if r.TargetKind != "" || r.DatumPlaneID != "" || r.Plane != "" {
+			return SketchSupport{}, fmt.Errorf("%w: SWEEP_PATH_VARIANT_AMBIGUOUS", ErrValidation)
+		}
+		prefix := *view.Part
+		prefix.Features = prefix.Features[:index]
+		return s.pathSupport(ctx, r.RequestID, prefix, *r.SweepPath, nil)
+	}
 	if r.TargetKind != "" && r.TargetKind != "PLANE" && r.TargetKind != "FACE" {
 		return SketchSupport{}, fmt.Errorf("%w: unsupported sketch support kind", ErrValidation)
 	}

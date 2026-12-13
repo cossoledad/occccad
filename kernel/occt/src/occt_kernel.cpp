@@ -19,6 +19,7 @@
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <internal/shell_history.hpp>
@@ -86,6 +87,9 @@
 #include <Geom_Ellipse.hxx>
 #include <Geom_Line.hxx>
 #include <Geom_Plane.hxx>
+#include <GeomAPI_IntCS.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <BRepFill.hxx>
 #include <Geom_SphericalSurface.hxx>
 #include <Geom_ToroidalSurface.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -321,6 +325,80 @@ int analytic_material_side(const TopoDS_Face& face, const BRepAdaptor_Surface& s
     return side;
 }
 
+// Recognition is a read-only aid for the current artifact. Never turn a
+// geometric similarity into a persistent reference or cross solid boundaries.
+void recognize_face(const TopoDS_Face& face, const TopTools_IndexedMapOfShape& faces,
+                    const TopTools_IndexedMapOfShape& solids, FaceInfo& result) {
+    if (solids.IsEmpty() || faces.Extent() > 4096)
+        return;
+    TopTools_IndexedMapOfShape owner;
+    for (int i = 1; i <= solids.Extent(); ++i) {
+        owner.Clear();
+        TopExp::MapShapes(solids(i), TopAbs_FACE, owner);
+        if (owner.Contains(face))
+            break;
+    }
+    if (!owner.Contains(face))
+        return;
+    BRepAdaptor_Surface surface(face);
+    const bool cylinder = surface.GetType() == GeomAbs_Cylinder;
+    const auto land = [](const TopoDS_Face& f) {
+        std::vector<TopoDS_Edge> rims;
+        TopoDS_Edge seam;
+        return detail::geometry_features::complete_cylindrical_land(f, rims, seam);
+    };
+    const bool full = cylinder && land(face);
+    if (full)
+        result.recognized_kind = analytic_material_side(face, surface) < 0 ? "BORE" : "SHAFT";
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(face, TopAbs_EDGE, edges);
+    for (int j = 1; j <= owner.Extent(); ++j) {
+        const auto other = TopoDS::Face(owner(j));
+        if (other.IsSame(face))
+            continue;
+        BRepAdaptor_Surface adjacent(other);
+        const auto id = faces.FindIndex(other);
+        if (full && adjacent.GetType() == GeomAbs_Cylinder &&
+            analytic_material_side(face, surface) == analytic_material_side(other, adjacent) &&
+            surface.Cylinder().Axis().IsCoaxial(adjacent.Cylinder().Axis(), Precision::Angular(),
+                                                Precision::Confusion()) &&
+            land(other))
+            result.coaxial_faces.push_back(id);
+        for (TopExp_Explorer it(other, TopAbs_EDGE); it.More(); it.Next()) {
+            const auto e = TopoDS::Edge(it.Current());
+            if (!edges.Contains(e) || BRep_Tool::Degenerated(e))
+                continue;
+            bool tangent = BRep_Tool::Continuity(e, face, other) >= GeomAbs_G1;
+            // STEP may omit continuity metadata at a plane/cylinder join.
+            if ((cylinder && adjacent.GetType() == GeomAbs_Plane) ||
+                (surface.GetType() == GeomAbs_Plane && adjacent.GetType() == GeomAbs_Cylinder)) {
+                const auto plane = cylinder ? adjacent.Plane() : surface.Plane();
+                const auto wall = cylinder ? surface.Cylinder() : adjacent.Cylinder();
+                tangent = plane.Axis().IsNormal(wall.Axis(), Precision::Angular()) &&
+                          std::abs(plane.Distance(wall.Location()) - wall.Radius()) <=
+                              Precision::Confusion();
+            }
+            if (tangent) {
+                result.tangent_faces.push_back(id);
+                break;
+            }
+        }
+    }
+    if (cylinder && !full && result.tangent_faces.size() >= 2)
+        result.recognized_kind = "FILLET_CANDIDATE";
+}
+
+void append_recognition(const TopoDS_Face& face, const TopTools_IndexedMapOfShape& faces,
+                        const TopTools_IndexedMapOfShape& solids, FaceInfo& result) {
+    try {
+        recognize_face(face, faces, solids, result);
+    } catch (const Standard_Failure&) {
+        // A missing adaptor on imported geometry must not hide its properties.
+        result.recognized_kind.clear();
+        result.coaxial_faces.clear();
+        result.tangent_faces.clear();
+    }
+}
 void append_surface_properties(const TopoDS_Face& face, FaceInfo& output) {
     BRepAdaptor_Surface surface(face, Standard_True);
     output.properties.push_back(text_property("lengthUnit", "mm"));
@@ -1291,10 +1369,136 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
 std::string ref_key(const SemanticTopologyRef& ref);
 bool topology_contains(const TopoDS_Shape& owner, const TopoDS_Shape& member);
 
-ToolBuild make_exact_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* runtime) {
-    const auto& path = spec.sweep_path;
-    if (!path.exact_path || !path.curves.empty() || spec.regions.empty())
-        throw std::invalid_argument("SWEEP_EXACT_PATH_INVALID");
+// Preserve the same history interface for moving frames and pure translation.
+// MakePipe does not implement a fixed trihedron. MakePipeShell exposes the
+// explicit Ax2 law and per-generator history, including the original wires.
+class SolidSweepPipe {
+    std::unique_ptr<BRepOffsetAPI_MakePipe> rotating;
+    std::unique_ptr<BRepOffsetAPI_MakePipeShell> fixed;
+    TopoDS_Shape first, last;
+    int spans = 0;
+
+    TopoDS_Shape cap(const TopoDS_Shape& boundary) {
+        if (boundary.IsNull())
+            throw std::invalid_argument("SWEEP_FIXED_CAP_HISTORY_MISSING");
+        if (boundary.ShapeType() == TopAbs_FACE)
+            return boundary;
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(boundary, TopAbs_EDGE, edges);
+        for (TopExp_Explorer it(fixed->Shape(), TopAbs_FACE); it.More(); it.Next()) {
+            TopTools_IndexedMapOfShape face_edges;
+            TopExp::MapShapes(it.Current(), TopAbs_EDGE, face_edges);
+            if (edges.Extent() != face_edges.Extent() || edges.IsEmpty())
+                continue;
+            int i = 1;
+            while (i <= edges.Extent() && face_edges.Contains(edges(i)))
+                ++i;
+            if (i > edges.Extent())
+                return it.Current();
+        }
+        throw std::invalid_argument("SWEEP_FIXED_CAP_HISTORY_MISSING");
+    }
+
+public:
+    SolidSweepPipe(const TopoDS_Wire& path, const TopoDS_Face& face, const std::string& mode,
+                   const ProfileFrame& frame) {
+        if (mode != "FIXED") {
+            rotating = std::make_unique<BRepOffsetAPI_MakePipe>(
+                path, face, mode == "FRENET" ? GeomFill_IsFrenet : GeomFill_IsCorrectedFrenet,
+                Standard_False);
+            rotating->Build();
+            return;
+        }
+        TopTools_IndexedMapOfShape wires, edges;
+        TopExp::MapShapes(face, TopAbs_WIRE, wires);
+        if (wires.Extent() != 1)
+            throw std::invalid_argument("SWEEP_FIXED_SINGLE_LOOP_REQUIRED");
+        TopExp::MapShapes(path, TopAbs_EDGE, edges);
+        spans = edges.Extent();
+        fixed = std::make_unique<BRepOffsetAPI_MakePipeShell>(path);
+        fixed->SetMode(gp_Ax2(frame.origin, frame.normal, frame.u_direction));
+        fixed->Add(BRepTools::OuterWire(face), Standard_False, Standard_False);
+        fixed->Build();
+        if (!fixed->IsDone() || !fixed->MakeSolid())
+            throw std::invalid_argument("SWEEP_CONSTRUCTION_FAILED");
+        first = cap(fixed->FirstShape());
+        last = cap(fixed->LastShape());
+    }
+    bool IsDone() const { return fixed ? fixed->IsDone() : rotating->IsDone(); }
+    TopoDS_Shape Shape() const { return fixed ? fixed->Shape() : rotating->Shape(); }
+    TopoDS_Shape FirstShape() const { return fixed ? first : rotating->FirstShape(); }
+    TopoDS_Shape LastShape() const { return fixed ? last : rotating->LastShape(); }
+    TopoDS_Shape Generated(const TopoDS_Edge& path, const TopoDS_Edge& profile) const {
+        if (!fixed)
+            return rotating->Generated(path, profile);
+        const auto sides = fixed->Generated(profile);
+        const auto from_path = fixed->Generated(path);
+        TopoDS_Shape result;
+        for (const auto& side : sides) {
+            if (side.ShapeType() != TopAbs_FACE)
+                continue;
+            if (spans > 1 &&
+                std::none_of(from_path.begin(), from_path.end(),
+                             [&](const auto& generated) { return side.IsSame(generated); }))
+                continue;
+            if (!result.IsNull())
+                throw std::invalid_argument("SWEEP_FIXED_SIDE_HISTORY_AMBIGUOUS");
+            result = side;
+        }
+        if (result.IsNull())
+            throw std::invalid_argument("SWEEP_FIXED_SIDE_HISTORY_AMBIGUOUS");
+        return result;
+    }
+};
+
+ProfileFrame sweep_section_frame(const ProfilePadSpec& spec, const gp_Pnt& start,
+                                 const gp_Vec& tangent) {
+    auto frame = profile_frame(spec);
+    if (!spec.sweep_path.align_profile)
+        return frame;
+    const gp_Vec normal(frame.normal), u(frame.u_direction);
+    gp_Vec axis = normal.Crossed(tangent);
+    gp_Trsf rotate;
+    if (axis.Magnitude() > 1e-12)
+        rotate.SetRotation(gp_Ax1(frame.origin, gp_Dir(axis)), normal.Angle(tangent));
+    else if (normal.Dot(tangent) < 0)
+        rotate.SetRotation(gp_Ax1(frame.origin, frame.u_direction), std::acos(-1.));
+    const gp_Dir x(u.Transformed(rotate)), z(tangent);
+    return {start, z, x, z.Crossed(x)};
+}
+
+// Parallel sections are disjoint only while the signed displacement along
+// the initial tangent is strictly increasing. On a circular arc the tangent
+// projection is sinusoidal. Positive ends less than pi apart must be in one positive half-wave.
+void check_fixed_path(const TopoDS_Wire& wire, const gp_Vec& forward) {
+    constexpr auto invalid = "SWEEP_FIXED_REQUIRES_FORWARD_PATH";
+    for (BRepTools_WireExplorer it(wire); it.More(); it.Next()) {
+        const auto edge = it.Current();
+        BRepAdaptor_Curve curve(edge);
+        const double sign = edge.Orientation() == TopAbs_REVERSED ? -1. : 1.;
+        const double a = curve.FirstParameter(), b = curve.LastParameter();
+        if (curve.GetType() != GeomAbs_Line && curve.GetType() != GeomAbs_Circle)
+            throw std::invalid_argument(invalid);
+        for (const auto u : {a, b}) {
+            gp_Pnt point;
+            gp_Vec tangent;
+            curve.D1(u, point, tangent);
+            if (sign * tangent.Normalized().Dot(forward) <= topology_angular_tolerance_radians)
+                throw std::invalid_argument(invalid);
+        }
+        // A positive half-wave is strictly shorter than pi.
+        if (curve.GetType() == GeomAbs_Circle && b - a >= std::acos(-1.))
+            throw std::invalid_argument(invalid);
+    }
+}
+
+struct ExactSweepSpine {
+    TopoDS_Wire wire;
+    gp_Pnt first;
+    gp_Vec first_tangent, previous_tangent;
+    std::vector<std::pair<TopoDS_Edge, SemanticTopologyRef>> edges;
+};
+ExactSweepSpine exact_sweep_spine(const SweepPathSpec& path, const PartRuntimeOptions* runtime) {
     auto source = detail::read_geometry_input(*path.exact_path);
     if (TopExp_Explorer(source.shape, TopAbs_FACE).More())
         throw std::invalid_argument("SWEEP_PATH_REQUIRES_CURVES");
@@ -1353,12 +1557,23 @@ ToolBuild make_exact_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOpt
     }
     if (count != edges.size())
         throw std::invalid_argument("SWEEP_PATH_BRANCHING");
+    return {spine, first, first_tangent, previous_tangent, std::move(edges)};
+}
+
+ToolBuild make_exact_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* runtime) {
+    const auto& path = spec.sweep_path;
+    if (!path.exact_path || !path.curves.empty() || spec.regions.empty())
+        throw std::invalid_argument("SWEEP_EXACT_PATH_INVALID");
+    const auto [spine, first, first_tangent, previous_tangent, edges] =
+        exact_sweep_spine(path, runtime);
+    if (path.frame_mode == "FIXED")
+        check_fixed_path(spine, first_tangent);
     const bool closed = BRep_Tool::IsClosed(spine);
     if (closed &&
         (first_tangent.Dot(previous_tangent) <= 0 ||
          first_tangent.Crossed(previous_tangent).Magnitude() > topology_angular_tolerance_radians))
         throw std::invalid_argument("SWEEP_SPATIAL_PATH_REQUIRES_G1");
-    const auto frame = profile_frame(spec);
+    const auto frame = sweep_section_frame(spec,first,first_tangent);
     if (gp_Vec(frame.normal).Crossed(first_tangent).Magnitude() >
             topology_angular_tolerance_radians ||
         std::abs(gp_Vec(frame.origin, first).Dot(gp_Vec(frame.normal))) > 1e-7)
@@ -1386,11 +1601,7 @@ ToolBuild make_exact_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOpt
         face.Build();
         if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
             throw std::invalid_argument("SWEEP_PROFILE_INVALID");
-        BRepOffsetAPI_MakePipe pipe(
-            spine, face.Face(),
-            path.frame_mode == "FRENET" ? GeomFill_IsFrenet : GeomFill_IsCorrectedFrenet,
-            Standard_False);
-        pipe.Build();
+        SolidSweepPipe pipe(spine,face.Face(),path.frame_mode,frame);
         if (!pipe.IsDone())
             throw std::invalid_argument("SWEEP_CONSTRUCTION_FAILED");
         ToolBuild part;
@@ -1447,7 +1658,7 @@ ToolBuild make_exact_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOpt
 
 ToolBuild make_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* runtime) {
     const auto& path = spec.sweep_path;
-    if ((path.frame_mode != "CORRECTED_FRENET" && path.frame_mode != "FRENET") ||
+    if ((path.frame_mode != "CORRECTED_FRENET" && path.frame_mode != "FRENET" && path.frame_mode != "FIXED") ||
         (path.corner_mode != "MITER" && path.corner_mode != "G1_ONLY"))
         throw std::invalid_argument("SWEEP_DEFINITION_INVALID");
     if (path.exact_path)
@@ -1459,7 +1670,7 @@ ToolBuild make_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* 
     path_spec.plane_origin = path.plane_origin;
     path_spec.plane_normal = path.plane_normal;
     path_spec.plane_u_direction = path.plane_u_direction;
-    const auto path_frame = profile_frame(path_spec), frame = profile_frame(spec);
+    const auto path_frame = profile_frame(path_spec);
     BRepBuilderAPI_MakeWire wire;
     std::vector<TopoDS_Edge> path_edges;
     std::vector<gp_Pnt> starts,ends;std::vector<gp_Vec> tangents,end_tangents;
@@ -1487,8 +1698,13 @@ ToolBuild make_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* 
         if(ends.back().Distance(starts.front())>1e-7)throw std::invalid_argument("SWEEP_PATH_DISCONNECTED");
         if(end_tangents.back().Dot(tangents.front())<=0||end_tangents.back().Crossed(tangents.front()).Magnitude()>topology_angular_tolerance_radians)g1=false;
     }
+    const auto frame=sweep_section_frame(spec,starts.front(),tangents.front());
     if(gp_Vec(frame.normal).Crossed(tangents.front()).Magnitude()>topology_angular_tolerance_radians||std::abs(gp_Vec(frame.origin,starts.front()).Dot(gp_Vec(frame.normal)))>1e-7)
         throw std::invalid_argument("SWEEP_PROFILE_MUST_BE_NORMAL_AT_PATH_START");
+    if (path.frame_mode=="FIXED") {
+        if (!g1) throw std::invalid_argument("SWEEP_FIXED_REQUIRES_FORWARD_PATH");
+        check_fixed_path(wire.Wire(),tangents.front());
+    }
     if(!g1&&(!lines||path.corner_mode!="MITER"))throw std::invalid_argument("SWEEP_G0_REQUIRES_LINE_MITER_OR_SKETCH_FILLET");
     std::size_t edges_count=0;for(const auto& r:spec.regions){edges_count+=r.outer.curves.size();for(const auto& h:r.holes)edges_count+=h.curves.size();}
     if(edges_count*path_edges.size()>4096)throw std::invalid_argument("SWEEP_COMPLEXITY_BUDGET");
@@ -1552,8 +1768,8 @@ ToolBuild make_sweep_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* 
             auto loop=[&](const ProfileLoopSpec& l){BRepBuilderAPI_MakeWire b;for(const auto& c:l.curves){b.Add(make_profile_edge(c,frame));if(!b.IsDone())throw std::invalid_argument("SWEEP_PROFILE_WIRE_INVALID");edges.push_back({c.entity_id,b.Edge()});}return b.Wire();};
             BRepBuilderAPI_MakeFace face(gp_Pln(gp_Ax3(frame.origin,frame.normal,frame.u_direction)),loop(region.outer),true);
             for(const auto& h:region.holes)face.Add(loop(h));face.Build();if(!face.IsDone()||!BRepCheck_Analyzer(face.Face()).IsValid())throw std::invalid_argument("SWEEP_PROFILE_INVALID");
-            BRepOffsetAPI_MakePipe pipe(wire.Wire(),face.Face(),path.frame_mode=="FRENET"?GeomFill_IsFrenet:GeomFill_IsCorrectedFrenet,Standard_False);
-            pipe.Build();if(!pipe.IsDone())throw std::invalid_argument("SWEEP_CONSTRUCTION_FAILED");
+            SolidSweepPipe pipe(wire.Wire(),face.Face(),path.frame_mode,frame);
+            if(!pipe.IsDone())throw std::invalid_argument("SWEEP_CONSTRUCTION_FAILED");
             ToolBuild part;part.feature_id=spec.feature_id;part.shape=pipe.Shape();
             TopTools_IndexedMapOfShape members;TopExp::MapShapes(part.shape,members);
             const auto record=[&](std::vector<SemanticTopologyRef> inputs,const SemanticTopologyRef& out,const TopoDS_Shape& shape){if(!shape.IsNull()&&members.Contains(shape)){part.named.push_back({out,shape});part.generated.push_back({inputs,out,TopologyLineageKind::generated,{}});}};
@@ -2587,6 +2803,181 @@ std::vector<NamedShape> frozen_loft_supports(const ProfilePadSpec& spec, bool wi
     return out;
 }
 
+ToolBuild finish_loft_shell(BRepBuilderAPI_Sewing& sewing, ToolBuild tool,
+                            const ProfilePadSpec& spec) {
+    sewing.Perform();
+    const auto sewn = sewing.SewedShape();
+    if (sewn.IsNull() || sewn.ShapeType() != TopAbs_SHELL)
+        throw std::invalid_argument("LOFT_BOUNDARY_SEWING_FAILED");
+    for (auto& n : tool.named) {
+        if (sewing.IsModified(n.shape))
+            n.shape = sewing.Modified(n.shape);
+        else if (sewing.IsModifiedSubShape(n.shape))
+            n.shape = sewing.ModifiedSubShape(n.shape);
+    }
+    BRepBuilderAPI_MakeSolid solid(TopoDS::Shell(sewn));
+    if (!solid.IsDone())
+        throw std::invalid_argument("LOFT_BOUNDARY_SOLID_FAILED");
+    auto shape = solid.Solid();
+    if (!BRepLib::OrientClosedSolid(shape))
+        throw std::invalid_argument("LOFT_BOUNDARY_ORIENTATION_FAILED");
+    tool.shape = shape;
+    validate_body_solid_set(tool.shape);
+    if (!BRepAlgoAPI_Check(tool.shape, Standard_True, Standard_True).IsValid())
+        throw std::invalid_argument("LOFT_SELF_INTERFERENCE");
+    auto closure = complete_boolean_topology_naming(tool.shape, tool.named, spec.feature_id);
+    tool.generated.insert(tool.generated.end(), closure.begin(), closure.end());
+    return tool;
+}
+
+// A station is the unique intersection with the bounded rail. Store the
+// directed outgoing sketch edge at each station, never its vertex ordinal.
+struct LoftRails {
+    std::vector<std::vector<std::string>> anchors;
+    std::vector<std::vector<TopoDS_Edge>> sections, rails;
+    std::map<std::size_t, SemanticTopologyRef> sources;
+};
+LoftRails directed_loft_rails(const std::vector<LoftSectionSpec>& sections,
+                              const std::vector<LoftGuide>& guides, bool require_anchors,
+                              const PartRuntimeOptions* runtime) {
+    const auto n = loft_boundary_count(sections);
+    if (guides.empty() || guides.size() > 16 || guides.size() > n)
+        throw std::invalid_argument("LOFT_GUIDE_BUDGET");
+    LoftRails out;
+    out.anchors.resize(sections.size());
+    out.rails.resize(sections.size() - 1, std::vector<TopoDS_Edge>(n));
+    for (const auto& section : sections) {
+        if (!section.point_id.empty() || loft_circle(section))
+            throw std::invalid_argument("LOFT_GUIDE_POLYGON_REQUIRED");
+        out.sections.push_back(loft_edges(section, n));
+        for (const auto& edge : out.sections.back())
+            if (BRepAdaptor_Curve(edge).GetType() != GeomAbs_Line)
+                throw std::invalid_argument("LOFT_GUIDE_POLYGON_REQUIRED");
+    }
+    auto vertex = [&](size_t i, size_t j) {
+        return BRep_Tool::Pnt(TopExp::FirstVertex(out.sections[i][j], Standard_True));
+    };
+    for (const auto& guide : guides) {
+        if (!guide.curve || ((require_anchors || !guide.anchors.empty()) &&
+                             guide.anchors.size() != sections.size()))
+            throw std::invalid_argument("LOFT_GUIDE_ANCHOR_LOST");
+        const auto source = detail::read_geometry_input(*guide.curve);
+        const auto edge = detail::geometry_features::single_edge(source);
+        double a, b;
+        auto curve = BRep_Tool::Curve(edge, a, b);
+        if (curve.IsNull() || BRep_Tool::IsClosed(edge))
+            throw std::invalid_argument("LOFT_GUIDE_OPEN_REQUIRED");
+        Handle(Geom_TrimmedCurve) bounded = new Geom_TrimmedCurve(curve, a, b);
+        size_t column = n;
+        double previous = 0;
+        int sign = 0;
+        for (size_t i = 0; i < sections.size(); ++i) {
+            if (runtime && runtime->cancelled && runtime->cancelled())
+                throw std::runtime_error("EVALUATION_CANCELLED");
+            const auto frame = loft_frame(sections[i]);
+            GeomAPI_IntCS hit(bounded, new Geom_Plane(frame.origin, frame.normal));
+            if (!hit.IsDone() || hit.NbPoints() != 1 || hit.NbSegments() != 0)
+                throw std::invalid_argument("LOFT_GUIDE_INTERSECTION_AMBIGUOUS");
+            double u, v, t;
+            hit.Parameters(1, u, v, t);
+            const auto p = hit.Point(1);
+            std::size_t match = n;
+            for (std::size_t j = 0; j < n; ++j)
+                if (vertex(i, j).Distance(p) <= Precision::Confusion()) {
+                    if (match != n)
+                        throw std::invalid_argument("LOFT_GUIDE_INTERSECTION_AMBIGUOUS");
+                    match = j;
+                }
+            if (match == n)
+                throw std::invalid_argument("LOFT_GUIDE_VERTEX_MISSING");
+            const auto c = loft_curves(sections[i])[match];
+            const auto anchor = make_geometry_id(
+                ref_key({sections[i].sketch_id, c.entity_id, {c.reversed ? "END" : "START"}}));
+            if (!guide.anchors.empty() && guide.anchors[i] != anchor)
+                throw std::invalid_argument("LOFT_GUIDE_ANCHOR_LOST");
+            out.anchors[i].push_back(anchor);
+            if (i == 0) {
+                column = match;
+                if (!out.sources.emplace(column, detail::geometry_features::named(source, edge).ref)
+                         .second)
+                    throw std::invalid_argument("LOFT_GUIDE_DUPLICATE");
+            } else {
+                if (match != column)
+                    throw std::invalid_argument("LOFT_GUIDE_CORRESPONDENCE_CONFLICT");
+                if (i == 1)
+                    sign = t > previous ? 1 : -1;
+                if (sign * (t - previous) <= Precision::PConfusion())
+                    throw std::invalid_argument("LOFT_GUIDE_ORDER");
+                Handle(Geom_TrimmedCurve) span =
+                    new Geom_TrimmedCurve(bounded, std::min(t, previous), std::max(t, previous));
+                if (sign < 0)
+                    span->Reverse();
+                out.rails[i - 1][match] = BRepBuilderAPI_MakeEdge(span).Edge();
+            }
+            previous = t;
+        }
+    }
+    for (size_t i = 0; i < out.rails.size(); ++i)
+        for (size_t j = 0; j < n; ++j)
+            if (out.rails[i][j].IsNull())
+                out.rails[i][j] = BRepBuilderAPI_MakeEdge(vertex(i, j), vertex(i + 1, j)).Edge();
+    return out;
+}
+
+ToolBuild guided_loft(const ProfilePadSpec& spec, const std::vector<LoftSectionSpec>& sections,
+                      const PartRuntimeOptions* runtime) {
+    if (spec.ruled || !spec.loft_start.condition.empty() || !spec.loft_end.condition.empty())
+        throw std::invalid_argument("LOFT_GUIDE_END_CONFLICT");
+    const auto data = directed_loft_rails(sections, spec.loft_guides, true, runtime);
+    ToolBuild tool;
+    tool.feature_id = spec.feature_id;
+    BRepBuilderAPI_Sewing sewing(Precision::Confusion());
+    for (const auto i : {std::size_t(0), sections.size() - 1}) {
+        BRepBuilderAPI_MakeWire wire;
+        for (const auto& edge : data.sections[i])
+            wire.Add(edge);
+        const auto frame = loft_frame(sections[i]);
+        const auto cap =
+            BRepBuilderAPI_MakeFace(gp_Pln(frame.origin, frame.normal), wire.Wire()).Face();
+        sewing.Add(cap);
+        append_generated(
+            tool,
+            {sections[i].sketch_id,
+             "PROFILE_REGION/" + sections[i].region.id,
+             {sections[i].region.id}},
+            {spec.feature_id, i == 0 ? "LOFT_START_CAP" : "LOFT_END_CAP", {sections[i].sketch_id}},
+            cap);
+    }
+    for (size_t i = 0; i < data.rails.size(); ++i) {
+        const auto& rails = data.rails[i];
+        const auto first = loft_curves(sections[i]), last = loft_curves(sections[i + 1]);
+        for (size_t j = 0; j < rails.size(); ++j) {
+            if (runtime && runtime->cancelled && runtime->cancelled())
+                throw std::runtime_error("EVALUATION_CANCELLED");
+            const size_t next = (j + 1) % rails.size();
+            const auto side = BRepFill::Face(rails[j], rails[next]);
+            sewing.Add(side);
+            std::vector<SemanticTopologyRef> sources{
+                {sections[i].sketch_id, "PROFILE_EDGE/" + first[j].entity_id, {first[j].entity_id}},
+                {sections[i + 1].sketch_id,
+                 "PROFILE_EDGE/" + last[j].entity_id,
+                 {last[j].entity_id}}};
+            for (const auto column : {j, next})
+                if (data.sources.count(column))
+                    sources.push_back(data.sources.at(column));
+            std::vector<std::string> ids;
+            for (const auto& source : sources)
+                ids.push_back(ref_key(source));
+            SemanticTopologyRef ref{
+                spec.feature_id,
+                "LOFT_GUIDED_SIDE/" + detail::geometry_features::signature(sources), ids};
+            tool.named.push_back({ref, side});
+            tool.generated.push_back({sources, ref, TopologyLineageKind::generated, {}});
+        }
+    }
+    return finish_loft_shell(sewing, std::move(tool), spec);
+}
+
 ToolBuild make_constrained_loft(const ProfilePadSpec& spec,const std::vector<LoftSectionSpec>& sections,const PartRuntimeOptions* runtime) {
     const auto count=loft_boundary_count(sections);
     if(spec.ruled||std::any_of(sections.begin(),sections.end(),[](const auto& s){return !s.point_id.empty();}))throw std::invalid_argument("LOFT_BOUNDARY_REQUIRES_PROFILE_SECTIONS");
@@ -2667,15 +3058,13 @@ ToolBuild make_constrained_loft(const ProfilePadSpec& spec,const std::vector<Lof
             tool.generated.push_back({inputs,ref,TopologyLineageKind::generated,{}});
         }
     }
-    sewing.Perform();const auto sewn=sewing.SewedShape();if(sewn.IsNull()||sewn.ShapeType()!=TopAbs_SHELL)throw std::invalid_argument("LOFT_BOUNDARY_SEWING_FAILED");
-    for(auto& n:tool.named){if(sewing.IsModified(n.shape))n.shape=sewing.Modified(n.shape);else if(sewing.IsModifiedSubShape(n.shape))n.shape=sewing.ModifiedSubShape(n.shape);}
-    BRepBuilderAPI_MakeSolid solid(TopoDS::Shell(sewn));if(!solid.IsDone())throw std::invalid_argument("LOFT_BOUNDARY_SOLID_FAILED");auto shape=solid.Solid();if(!BRepLib::OrientClosedSolid(shape))throw std::invalid_argument("LOFT_BOUNDARY_ORIENTATION_FAILED");tool.shape=shape;
-    validate_body_solid_set(tool.shape);if(!BRepAlgoAPI_Check(tool.shape,Standard_True,Standard_True).IsValid())throw std::invalid_argument("LOFT_SELF_INTERFERENCE");
-    auto closure=complete_boolean_topology_naming(tool.shape,tool.named,spec.feature_id);tool.generated.insert(tool.generated.end(),closure.begin(),closure.end());return tool;
+    return finish_loft_shell(sewing,std::move(tool),spec);
+
 }
 
 ToolBuild make_loft_envelope(const ProfilePadSpec& spec,const PartRuntimeOptions* runtime) {
     const auto sections = resolve_loft_sections(spec.sections);
+    if(!spec.loft_guides.empty())return guided_loft(spec,sections,runtime);
     if(!spec.loft_start.condition.empty()||!spec.loft_end.condition.empty())return make_constrained_loft(spec,sections,runtime);
     const auto count = loft_boundary_count(sections);
     BRepOffsetAPI_ThruSections algorithm(Standard_True, spec.ruled, 1e-7);
@@ -3043,6 +3432,7 @@ ToolBuild make_loft_tool(const ProfilePadSpec& spec, const PartRuntimeOptions* r
     ProfilePadSpec inner = spec;
     inner.sections = loft_bore_sections(spec.sections);
     // End conditions refer to the exterior skin and its selected supports.
+    inner.loft_guides.clear();
     inner.loft_start = {};
     inner.loft_end = {};
     auto shell = make_loft_envelope(spec, runtime);
@@ -4376,6 +4766,89 @@ ToolBuild rebuild_through_hole(const ThroughHoleTool& recipe, const TopoDS_Shape
     return tool;
 }
 
+struct SplitSurface {
+    TopoDS_Face face;
+    SemanticTopologyRef ref;
+};
+SplitSurface split_surface(const ProfilePadSpec& spec) {
+    if (!spec.split_surface)
+        return {};
+    const auto source = detail::read_geometry_input(*spec.split_surface);
+    const auto faces = detail::geometry_features::members(source.shape, TopAbs_FACE);
+    if (faces.size() != 1 || TopExp_Explorer(source.shape, TopAbs_SOLID).More())
+        throw std::invalid_argument("SPLIT_SURFACE_SINGLE_FACE_REQUIRED");
+    const auto face = TopoDS::Face(faces.front());
+    return {face, detail::geometry_features::named(source, face).ref};
+}
+
+// Determine the local material side where a descendant enters the cut.
+// Only actual points of contact count. No nearest projection is selected.
+std::string split_image_side(const TopoDS_Shape& shape, const TopoDS_Face& tool) {
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(tool, u0, u1, v0, v1);
+    const auto surface = BRep_Tool::Surface(tool);
+    int side = 0;
+    const auto record = [&](const gp_Pnt& p, const gp_Vec& inward) {
+        GeomAPI_ProjectPointOnSurf hit(p, surface, u0, u1, v0, v1);
+        for (int i = 1; i <= hit.NbPoints(); ++i) {
+            if (hit.Distance(i) > Precision::Confusion() * 4)
+                continue;
+            double u, v;
+            hit.Parameters(i, u, v);
+            gp_Pnt q;
+            gp_Vec du, dv;
+            surface->D1(u, v, q, du, dv);
+            auto n = du.Crossed(dv);
+            if (tool.Orientation() == TopAbs_REVERSED)
+                n.Reverse();
+            if (n.Magnitude() <= Precision::Confusion() ||
+                inward.Magnitude() <= Precision::Confusion())
+                continue;
+            const double dot = n.Normalized().Dot(inward.Normalized());
+            if (std::abs(dot) < 1e-8)
+                continue;
+            const int current = dot > 0 ? 1 : -1;
+            if (side && side != current)
+                throw std::invalid_argument("SPLIT_SURFACE_AMBIGUOUS");
+            side = current;
+        }
+    };
+    if (shape.ShapeType() == TopAbs_EDGE) {
+        BRepAdaptor_Curve c(TopoDS::Edge(shape));
+        gp_Pnt p;
+        gp_Vec tangent;
+        c.D1(c.FirstParameter(), p, tangent);
+        record(p, tangent);
+        c.D1(c.LastParameter(), p, tangent);
+        record(p, -tangent);
+    } else if (shape.ShapeType() == TopAbs_FACE) {
+        const auto face = TopoDS::Face(shape.Oriented(TopAbs_FORWARD));
+        BRepAdaptor_Surface original(face);
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const auto edge = TopoDS::Edge(it.Current());
+            if (BRep_Tool::Degenerated(edge))
+                continue;
+            double a, b;
+            auto pc = BRep_Tool::CurveOnSurface(edge, face, a, b);
+            if (pc.IsNull())
+                continue;
+            const auto uv = pc->Value((a + b) * .5);
+            gp_Pnt p;
+            gp_Vec du, dv, tangent;
+            original.D1(uv.X(), uv.Y(), p, du, dv);
+            BRepAdaptor_Curve c(edge, face);
+            gp_Pnt q;
+            c.D1((a + b) * .5, q, tangent);
+            if (edge.Orientation() == TopAbs_REVERSED)
+                tangent.Reverse();
+            record(p, du.Crossed(dv).Crossed(tangent));
+        }
+    }
+    if (!side)
+        throw std::invalid_argument("SPLIT_SURFACE_AMBIGUOUS");
+    return side > 0 ? "POSITIVE" : "NEGATIVE";
+}
+
 // Name section patches from the common boundaries of the classified cells.
 BodyOperationResult split_body_stage(const TopoDS_Shape& stock,
                                      const std::vector<NamedShape>& names,
@@ -4398,9 +4871,9 @@ BodyOperationResult split_body_stage(const TopoDS_Shape& stock,
         if (anchor.IsNull())
             throw std::invalid_argument("SPLIT_COMPONENT_FACE_REQUIRED");
     }
-    const auto cells =
-        detail::partition_solid(stock, gp_Pln(gp_Pnt(o.x, o.y, o.z), gp_Dir(n.x, n.y, n.z)), anchor,
-                                spec.generator == "SPLIT_BODY", spec.reversed);
+    const auto cutter=split_surface(spec);
+    const auto plane=spec.split_surface?gp_Pln():gp_Pln(gp_Pnt(o.x,o.y,o.z),gp_Dir(n.x,n.y,n.z));
+    const auto cells=detail::partition_solid(stock,plane,anchor,spec.generator=="SPLIT_BODY",spec.reversed,cutter.face);
     const auto& kept = spec.reversed ? cells.negative : cells.positive;
     const auto& other = spec.reversed ? cells.positive : cells.negative;
     auto mapped = map_named_history(names, cells.history, kept);
@@ -4423,6 +4896,7 @@ BodyOperationResult split_body_stage(const TopoDS_Shape& stock,
             wallSources[wall.shape.Oriented(TopAbs_FORWARD)].push_back(ref_key(wall.ref));
         }
     }
+    std::vector<TopologyLineage> cuts;
     std::set<std::string> slots;
     for (const auto& section : sections) {
         std::string slot = "SPLIT_SECTION";
@@ -4449,9 +4923,18 @@ BodyOperationResult split_body_stage(const TopoDS_Shape& stock,
         }
         if (!slots.insert(slot).second)
             throw std::invalid_argument("SPLIT_SECTION_AMBIGUOUS");
-        mapped.push_back({{spec.feature_id, slot, {}}, section});
+        if (spec.split_surface) {
+            slot += "/" + make_geometry_id(ref_key(cutter.ref)).substr(7) +
+                    (spec.reversed ? "/NEGATIVE" : "/POSITIVE");
+            SemanticTopologyRef ref{
+                spec.feature_id, slot, {cutter.ref.feature_id, cutter.ref.output_slot}};
+            mapped.push_back({ref, section});
+            cuts.push_back({{cutter.ref}, ref, TopologyLineageKind::generated, {}});
+        } else
+            mapped.push_back({{spec.feature_id, slot, {}}, section});
     }
     auto derived = complete_boolean_topology_naming(kept, mapped, spec.feature_id);
+    derived.insert(derived.end(),cuts.begin(),cuts.end());
     return {kept, std::move(mapped), std::move(derived), {}, {}, true};
 }
 
@@ -4718,6 +5201,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             throw std::invalid_argument("MERGE_FACES_SCOPE_INVALID");
         return unify_faces(input, named, spec.feature_id, facts, false, selected);
     }
+    const auto cutter=split_surface(spec);
     const auto finish = [&](auto& algorithm, const std::vector<NamedShape>* copied_sources =
                                                  nullptr) -> BodyOperationResult {
         if (!algorithm.IsDone())
@@ -4765,7 +5249,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             }
         }
         if (spec.generator == "SPLIT_FACE") {
-            const gp_Ax3 plane(gp_Pnt(spec.neutral_origin.x, spec.neutral_origin.y, spec.neutral_origin.z),
+            const auto plane=spec.split_surface?gp_Ax3():gp_Ax3(gp_Pnt(spec.neutral_origin.x, spec.neutral_origin.y, spec.neutral_origin.z),
                                gp_Dir(spec.neutral_normal.x, spec.neutral_normal.y, spec.neutral_normal.z));
             gp_Trsf local;
             local.SetTransformation(plane);
@@ -4784,6 +5268,22 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                 if (images.size() < 2) continue;
                 std::set<std::string> sides;
                 for (auto* item : images) {
+                    if (spec.split_surface) {
+                        const auto side = split_image_side(item->shape, cutter.face);
+                        if (!sides.insert(side).second)
+                            throw std::invalid_argument("SPLIT_SURFACE_AMBIGUOUS");
+                        item->ref = {
+                            spec.feature_id,
+                            "SURFACE_SPLIT/" +
+                                make_geometry_id(ref_key(source.ref) + "/" + ref_key(cutter.ref))
+                                    .substr(7) +
+                                "/" + side,
+                            {source.ref.feature_id, source.ref.output_slot, cutter.ref.feature_id,
+                             cutter.ref.output_slot}};
+                        derived.push_back(
+                            {{source.ref, cutter.ref}, item->ref, TopologyLineageKind::split, {}});
+                        continue;
+                    }
                     Bnd_Box box;
                     BRepBndLib::AddOptimal(item->shape.Moved(TopLoc_Location(local)), box, false, false);
                     const auto tolerance = Precision::Confusion() * 4;
@@ -5093,12 +5593,14 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         return finish(algorithm);
     }
     if (spec.generator == "SPLIT_FACE") {
-        const gp_Pln plane(gp_Pnt(spec.neutral_origin.x, spec.neutral_origin.y, spec.neutral_origin.z),
+        const auto plane=spec.split_surface?gp_Pln():gp_Pln(gp_Pnt(spec.neutral_origin.x, spec.neutral_origin.y, spec.neutral_origin.z),
                            gp_Dir(spec.neutral_normal.x, spec.neutral_normal.y, spec.neutral_normal.z));
         BRepFeat_SplitShape split(input);
         for (const auto& shape : selected) {
             const auto face = TopoDS::Face(shape);
-            BRepAlgoAPI_Section section(face, plane, false);
+            TopoDS_Shape tool=cutter.face;
+            if(!spec.split_surface)tool=BRepBuilderAPI_MakeFace(plane).Face();
+            BRepAlgoAPI_Section section(face, tool, false);
             section.ComputePCurveOn1(true);
             section.Build();
             if (!section.IsDone() || section.HasErrors())
@@ -5436,6 +5938,62 @@ std::vector<LoftSectionSpec> resolve_loft_correspondence(
     }
     return resolved;
 }
+// Use the exact boundary order used by loft_edges. No sampled vertex or
+// preview line number becomes a saved section reference.
+std::vector<std::vector<std::string>> loft_guide_anchors(
+    const std::vector<LoftSectionSpec>& sections, const std::vector<LoftGuide>& guides) {
+    return directed_loft_rails(sections, guides, false, nullptr).anchors;
+}
+SweepStartFrame sweep_start_frame(const SweepPathSpec& path) {
+    gp_Pnt origin;
+    gp_Vec normal;
+    if (path.exact_path) {
+        if (!path.curves.empty())
+            throw std::invalid_argument("SWEEP_EXACT_PATH_INVALID");
+        auto spine = exact_sweep_spine(path, nullptr);
+        origin = spine.first;
+        normal = spine.first_tangent;
+    } else {
+        if (path.curves.empty() || path.curves.size() > 256)
+            throw std::invalid_argument("SWEEP_PATH_BUDGET");
+        ProfilePadSpec spec;
+        spec.plane_origin = path.plane_origin;
+        spec.plane_normal = path.plane_normal;
+        spec.plane_u_direction = path.plane_u_direction;
+        const auto edge = make_profile_edge(path.curves.front(), profile_frame(spec));
+        BRepAdaptor_Curve curve(edge);
+        const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+        curve.D1(reversed ? curve.LastParameter() : curve.FirstParameter(), origin, normal);
+        if (normal.Magnitude() < 1e-10)
+            throw std::invalid_argument("SWEEP_PATH_SINGULAR");
+        if (reversed)
+            normal.Reverse();
+        normal.Normalize();
+    }
+    return {to_vec3(origin), {normal.X(), normal.Y(), normal.Z()}};
+}
+std::vector<LoftSeamChoice> loft_seam_choices(const LoftSectionSpec& section, std::size_t count) {
+    std::vector<LoftSeamChoice> result;
+    if (!section.point_id.empty())
+        return result;
+    const auto curves = loft_curves(section);
+    if (count == 0 || count > 64 || curves.empty())
+        throw std::invalid_argument("INVALID_LOFT_SECTION_COUNT");
+    if (loft_circle(section)) {
+        const auto& c = curves.front();
+        const double step = (c.reversed ? -2. : 2.) * M_PI / count;
+        for (std::size_t i = 0; i < count; ++i)
+            result.push_back(
+                {c.entity_id, std::remainder(section.seam_angle + i * step, 2 * M_PI)});
+    } else {
+        if (curves.size() != count)
+            throw std::invalid_argument("UNSUPPORTED_UNLIKE_LOFT_SECTIONS");
+        for (const auto& curve : curves)
+            result.push_back({curve.entity_id, 0});
+    }
+    return result;
+}
+
 std::vector<std::vector<Vec3>> loft_connection_points(
     const std::vector<LoftSectionSpec>& sections) {
     const auto count = loft_boundary_count(sections);
@@ -6345,7 +6903,7 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
                         tool.shape = combine.Shape();
                     }
                 }
-            } else if ((spec.generator == "SECTION_SOLID" || spec.generator == "CYLINDRICAL_WRAP" || spec.generator == "THICKEN" || spec.generator == "CLOSE_SURFACE" || spec.generator == "MOVE_PLANAR_FACE" || spec.generator == "RESIZE_BORE")) {
+            } else if ((spec.generator == "SECTION_SOLID" || spec.generator == "CYLINDRICAL_WRAP" || spec.generator == "THICKEN" || spec.generator == "CLOSE_SURFACE" || spec.generator == "MOVE_PLANAR_FACE" || spec.generator == "RESIZE_BORE" || spec.generator == "RESIZE_SHAFT" || spec.generator == "TRANSLATE_FACE" || spec.generator == "ROTATE_FACE")) {
                 if(!spec.geometry_generator || spec.geometry_generator->operation!=spec.generator || spec.geometry_generator->feature_id!=spec.feature_id)
                     throw std::invalid_argument("THICKEN_DEFINITION_REQUIRED");
                 tool = build_geometry_body_tool(spec, runtime, facts);
@@ -6912,7 +7470,7 @@ ProfileEvaluationResult OcctKernel::evaluateGeometryFeature(const GeometryFeatur
     const PartRuntimeOptions& runtime) {
     const auto began=std::chrono::steady_clock::now();
     auto built=detail::build_geometry_feature(spec,runtime.cancelled);
-    if(spec.operation=="SECTION_SOLID" || spec.operation=="CYLINDRICAL_WRAP" || spec.operation=="THICKEN"||spec.operation=="CLOSE_SURFACE"||spec.operation=="MOVE_PLANAR_FACE"||spec.operation=="RESIZE_BORE")throw std::invalid_argument("THICKEN_REQUIRES_BODY_FEATURE_PIPELINE");
+    if(spec.operation=="SECTION_SOLID" || spec.operation=="CYLINDRICAL_WRAP" || spec.operation=="THICKEN"||spec.operation=="CLOSE_SURFACE"||spec.operation=="MOVE_PLANAR_FACE"||spec.operation == "RESIZE_BORE" || spec.operation == "RESIZE_SHAFT" || spec.operation == "TRANSLATE_FACE" || spec.operation == "ROTATE_FACE")throw std::invalid_argument("THICKEN_REQUIRES_BODY_FEATURE_PIPELINE");
     ProfileEvaluationResult result;
     result.geometry_id=impl_->store(built.shape);
     FeatureResult f;f.feature_id=spec.feature_id;f.result_id=spec.result_id;
@@ -7007,6 +7565,14 @@ const TopologyInfo& OcctKernel::getTopologyProperties(const GeometryId& id, cons
         if(kind.empty()||kind=="FACE")for(const auto& face:full.faces)if(!local_id||face.local_id==local_id)selected.faces.push_back(face);
         if(kind.empty()||kind=="EDGE")for(const auto& edge:full.edges)if(!local_id||edge.local_id==local_id)selected.edges.push_back(edge);
         if(kind.empty()||kind=="VERTEX")for(const auto& vertex:full.vertices)if(!local_id||vertex.local_id==local_id)selected.vertices.push_back(vertex);
+        if (local_id && !selected.faces.empty() && full.solid_count && full.face_count <= 4096) {
+            const auto& shape = impl_->find(id);
+            TopTools_IndexedMapOfShape faces, solids;
+            TopExp::MapShapes(shape, TopAbs_FACE, faces);
+            TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+            append_recognition(TopoDS::Face(faces(static_cast<int>(local_id))), faces, solids,
+                               selected.faces.front());
+        }
         return projections.emplace(query,std::move(selected)).first->second;
     }
     const auto query = kind + "/" + std::to_string(local_id);
@@ -7045,6 +7611,7 @@ const TopologyInfo& OcctKernel::getTopologyProperties(const GeometryId& id, cons
         face_info.surface_type = classify_surface(face);
         face_info.bbox = to_bbox(box);
         append_surface_properties(face, face_info);
+        if(local_id) append_recognition(face,face_map,solid_map,face_info);
         info.faces.push_back(std::move(face_info));
     }
     for (int index = 1; index <= edge_map.Extent(); ++index) {

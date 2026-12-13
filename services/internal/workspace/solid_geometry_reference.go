@@ -17,6 +17,12 @@ func (s *Service) solidAxisFrame(ctx context.Context, requestID string, model Pa
 }
 
 func forSolidSpatialReference(f Feature, visit func(string, GeometricInput)) {
+	if f.SplitSurface != nil {
+		visit("SPLIT_SURFACE", *f.SplitSurface)
+	}
+	for _, guide := range f.LoftGuides {
+		visit("LOFT_GUIDE", guide.Curve)
+	}
 	if f.ExtrusionDirection != nil {
 		visit("EXTRUSION_DIRECTION", *f.ExtrusionDirection)
 	}

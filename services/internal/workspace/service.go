@@ -1900,7 +1900,7 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			continue
 		}
 		switch strings.ToUpper(feature.Type) {
-		case "CYLINDRICAL_WRAP", "SECTION_SOLID", "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE":
+		case "CYLINDRICAL_WRAP", "SECTION_SOLID", "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE", "RESIZE_SHAFT", "TRANSLATE_FACE", "ROTATE_FACE":
 			sourceModel := fullModel
 			for i, f := range fullModel.Features {
 				if f.ID == feature.ID {
@@ -1944,6 +1944,10 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
 			}
 			spec.Sections = sections
+			spec.LoftGuides, err = service.loftGuideInputs(ctx, reqID, fullModel, feature.LoftGuides)
+			if err != nil {
+				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+			}
 			var startTools, endTools []geometry.BodyToolInput
 			spec.LoftStart, startTools, err = service.loftBoundaryInput(ctx, reqID, fullModel, feature, feature.LoftStart)
 			if err != nil {
@@ -2484,6 +2488,7 @@ func (service *Service) loadTopologyElementPropertiesFromArtifact(
 			return result, ErrNotFound
 		}
 		item := response.GetFaces()[0]
+		result.RecognizedKind, result.CoaxialFaces, result.TangentFaces = item.GetRecognizedKind(), item.GetCoaxialFaces(), item.GetTangentFaces()
 		result.GeometryType = surfaceTypes[item.GetSurfaceType()]
 		if result.GeometryType == "" {
 			result.GeometryType = "OTHER_SURFACE"

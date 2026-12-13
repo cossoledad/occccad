@@ -19,6 +19,9 @@ type MeshEdge = visual.Edge
 type TopologyPoint = visual.Point
 
 type TopologyElementProperties struct {
+	RecognizedKind      string                         `json:"recognizedKind,omitempty"`
+	CoaxialFaces        []uint64                       `json:"coaxialFaces,omitempty"`
+	TangentFaces        []uint64                       `json:"tangentFaces,omitempty"`
 	Element             *ElementPresentation           `json:"element,omitempty"`
 	GeometryKey         string                         `json:"geometryKey"`
 	GeometryID          string                         `json:"geometryId"`
@@ -263,6 +266,8 @@ type SketchPlacement struct {
 	Rotation float64 `json:"rotation"` // degrees about the oriented support normal
 }
 type SketchSupport struct {
+	SweepPath           *CurveChainReference             `json:"sweepPath,omitempty"`
+	PathReferenceX      *[3]float64                      `json:"pathReferenceX,omitempty"`
 	Placement           *SketchPlacement                 `json:"placement,omitempty"`
 	SourceFeatureID     string                           `json:"sourceFeatureId,omitempty"`
 	Type                string                           `json:"type"`
@@ -517,6 +522,10 @@ type FeatureSelection struct {
 	SourceVersionID string                        `json:"sourceVersionId"`
 	SourceFeatureID string                        `json:"sourceFeatureId,omitempty"`
 }
+type LoftGuide struct {
+	Curve   GeometricInput `json:"curve"`
+	Anchors []string       `json:"anchors,omitempty"`
+}
 type LoftSection struct {
 	Bore                   *geometry.LoftLoopCorrespondence `json:"bore,omitempty"`
 	Point                  *PatternPointReference           `json:"point,omitempty"`
@@ -543,6 +552,8 @@ type MaterialScope struct {
 }
 
 type Feature struct {
+	SplitSurface       *GeometricInput             `json:"splitSurface,omitempty"`
+	LoftGuides         []LoftGuide                 `json:"loftGuides,omitempty"`
 	MaterialScope      *MaterialScope              `json:"materialScope,omitempty"`
 	ScopeOwnerID       string                      `json:"scopeOwnerId,omitempty"`
 	ScopeSkipped       bool                        `json:"scopeSkipped,omitempty"`
@@ -1307,6 +1318,7 @@ type DeleteNodeTarget struct {
 }
 
 type CommandRequest struct {
+	SweepPath                  *CurveChainReference         `json:"sweepPath,omitempty"`
 	PlaneReplacement           *PlaneReplacement            `json:"planeReplacement,omitempty"`
 	MaterialScope              *MaterialScope               `json:"materialScope,omitempty"`
 	SketchPlacement            *SketchPlacement             `json:"sketchPlacement,omitempty"`
@@ -1476,7 +1488,13 @@ type FeaturePreviewIssue struct {
 	Diagnostic string `json:"diagnostic"`
 }
 
+type LoftPreviewSeam struct {
+	EntityID string  `json:"entityId"`
+	Angle    float64 `json:"angle"` // degrees, as in LoftSection
+}
+
 type CommandPreview struct {
+	LoftSeams            [][]LoftPreviewSeam                  `json:"loftSeams,omitempty"`
 	ResolvedMembers      []string                             `json:"resolvedMembers,omitempty"`
 	MemberChanges        []SolidMemberChange                  `json:"memberChanges,omitempty"`
 	SuppressionIssues    []SuppressionIssue                   `json:"suppressionIssues,omitempty"`

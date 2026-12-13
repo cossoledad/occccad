@@ -23,6 +23,7 @@ export type FeatureSelectionSession = {
     // an unqualified candidate or require the user to click it again.
     pendingCandidate?: (selection:SelectionItem)=>boolean;
     resolvePick?: (selection:SelectionItem)=>void;
+    activeConnection?: number;
     connectionLines?: [number,number,number][][];
     localSketchId?: string;
     documentId: string;

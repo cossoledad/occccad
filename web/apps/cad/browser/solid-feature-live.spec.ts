@@ -330,14 +330,27 @@ test("rectangle to circle loft previews directly from viewport sections",async({
  });
  await page.goto(`/documents/${seed.id}`);await expect(page.locator("canvas")).toBeVisible();
  await openCommand(page,"放样");const dialog=page.getByRole("dialog",{name:"创建 放样",exact:true});
- await expect(dialog.getByRole("combobox")).toHaveCount(0);
+ await expect(dialog.getByRole("group",{name:"截面",exact:true}).getByRole("combobox")).toHaveCount(0);
  await expectViewport(viewportProbe(page,"viewport-feature-selection")).toHaveAttribute("data-role","profile");
  await clickWorld(page,[10,-5,0]);await expect(dialog.getByRole("group",{name:"截面",exact:true}).getByText("1 项",{exact:true})).toBeVisible();
  await clickWorld(page,[-10,0,30]);await expect(dialog.getByRole("group",{name:"截面",exact:true}).getByText("2 项",{exact:true})).toBeVisible();await ready(page,dialog);
  await dialog.getByRole("button",{name:"上移截面 2",exact:true}).click();await ready(page,dialog);
  const firstSection=dialog.getByRole('group',{name:'截面',exact:true}).getByRole('listitem').first();await expect(firstSection).toContainText('Sketch.2');
  await dialog.getByRole("button",{name:"下移截面 1",exact:true}).click();await ready(page,dialog);
+ await dialog.getByRole("switch",{name:"显示连接线"}).click();
+ const links=dialog.getByRole("group",{name:"截面对应"});
+ await expect(links).toContainText("1 / 4");
+ await links.getByRole("button",{name:"下一条连接线"}).click();
+ await expect(links).toContainText("2 / 4");
+ await expect.poll(()=>page.evaluate(()=>{
+  const links=(window as any).__cameraEngine.loftConnections?.children??[];
+  return links.filter((o:any)=>o.visible&&o.material.transparent&&o.renderOrder>31).map((o:any)=>o.type);
+ })).toEqual(["Line2","Line2","Points","Line2","Line2"]);
  await page.screenshot({path:testInfo.outputPath("loft-current-body.png")});
+ await links.getByRole("button",{name:"截面 2"}).click();await ready(page,dialog);
+ await expect(links).toContainText("1 / 4");
+ await links.getByRole("button",{name:"上一条连接线"}).click();
+ await links.getByRole("button",{name:"截面 2"}).click();await ready(page,dialog);
  expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
  await dialog.getByRole("button",{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
  const committed=await current(page,seed.id);const f=committed.part.features.at(-1);
@@ -2450,6 +2463,75 @@ for(const mode of ['LINEAR','CIRCULAR','MIRROR'] as const)test(`draft additive r
  await page.reload();await expect(page.locator('canvas')).toBeVisible();saved=await current(page,seed.id);expect(saved.part.features.at(-1).pattern).toEqual(pattern.pattern);expect(errors).toEqual([]);
 });
 
+for(const [target,shaft] of [[16,false],[24,false],[36,true],[44,true]] as const)test(`Resize ${shaft?"shaft":"bore"} reads diameter and derives direction for ${target} mm`,async({page})=>{
+ await login(page);
+ const title=shaft?'修改轴径':'修改孔径',point:[number,number,number]=shaft?[14,-14,8]:[0,0,15];
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Bore direction');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const sketchId=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId,operations:[20,10].map(radius=>({type:'ADD_ENTITY',entity:{id:'c'+radius,kind:'CIRCLE',role:'PROFILE',center:{x:0,y:0},radius}}))});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId,generator:'LINEAR_EXTRUDE',operation:'ADD',length:15});
+  return {id,head:v.document.versionId};
+ });
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();await openCommand(page,title);
+ const d=page.getByRole('dialog',{name:title,exact:true});
+ await expect(d).toBeVisible();await clickWorld(page,point);
+ await expect(d).toContainText(shaft?'⌀40 mm':'⌀20 mm');
+ await expect(d.getByRole('button',{name:confirmCommandName})).toBeDisabled();
+ const input=d.getByRole('combobox');
+ await input.fill(String(target));await input.blur();
+ await expect(d).toContainText(shaft?target===36?'缩小轴径':'扩大轴径':target===16?'缩小孔径':'扩大孔径');await ready(page,d);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id),f=v.part.features.at(-1);
+ expect(f).toMatchObject({type:shaft?'RESIZE_SHAFT':'RESIZE_BORE',operation:target===16||target===44?'ADD':'REMOVE'});
+ const a=v.artifacts[v.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey];
+ expect(await measuredArtifactVolume(page,a)).toBeCloseTo((shaft?(target/2)**2-100:400-(target/2)**2)*Math.PI*15,4);
+ await page.reload();await expect(page.locator('canvas')).toBeVisible();
+ await openCommand(page,title);await expect(d).toBeVisible();await clickWorld(page,point);
+ await expect(d).toContainText(`⌀${target} mm`);
+ await input.fill(shaft?'40':'20');await input.blur();await ready(page,d);
+ await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const restored=await current(page,seed.id),last=restored.part.features.at(-1);
+ expect(last.geometry.inputs[0].selection.sourceFeatureId).toBe(f.id);
+ const result=restored.artifacts[restored.part.bodies.find((b:any)=>b.id===last.bodyId).geometryKey];
+ expect(await measuredArtifactVolume(page,result)).toBeCloseTo(300*Math.PI*15,4);
+});
+
+test('Sweep aligns a displaced profile and fixes its attitude along an arc',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Fixed sweep');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_DATUM_PLANE',name:'Offset',origin:[0,0,12],normal:[0,0,1],uDirection:[1,0,0]});
+  v=await api.command(id,{type:'CREATE_SKETCH',datumPlaneId:v.part!.datumPlanes.at(-1)!.id});
+  const profile=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:profile,operations:[{type:'ADD_ENTITY',entity:{id:'disc',kind:'CIRCLE',role:'PROFILE',center:{x:0,y:0},radius:2}}]});
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});
+  const path=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:path,operations:[{type:'ADD_ENTITY',entity:{id:'arc',kind:'ARC',role:'PROFILE',center:{x:0,y:20},radius:20,startAngle:-Math.PI/2,endAngle:-Math.PI/6}}]});
+  return{id,profile,path,head:v.document.versionId};
+ });
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();await openCommand(page,'扫掠');
+ const d=page.getByRole('dialog',{name:'创建 扫掠',exact:true});
+ await d.getByText('对齐路径起点',{exact:true}).click();
+ await d.getByText('固定姿态',{exact:true}).click();
+ await clickWorld(page,[0,0,12]);
+ await d.getByRole('button',{name:'选择路径草图',exact:true}).click();
+ const mid:[number,number,number]=[10,20-10*Math.sqrt(3),0];
+ await clickWorld(page,mid);
+ await expect(d.getByRole('button',{name:'选择路径曲线',exact:true})).toHaveAttribute('aria-pressed','true');
+ await clickWorld(page,mid);await ready(page,d);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id),f=v.part.features.at(-1);
+ expect(f.sweep).toMatchObject({alignProfile:true,frameMode:'FIXED',path:{sketchId:seed.path,entityIds:['arc']}});
+ const a=v.artifacts[v.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey];
+ expect(await measuredArtifactVolume(page,a)).toBeCloseTo(4*Math.PI*20*Math.sin(Math.PI/3),4);
+});
+
 test('Sweep creates from profile and viewport path, cancels and restores history',async({page},info)=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await login(page);
  const seed=await page.evaluate(async()=>{
@@ -4059,4 +4141,87 @@ test("local chamfer distance stays attached to its edge through edit and reload"
  await d.getByRole("button",{name:confirmCommandName}).click();
  await expect(d).toHaveCount(0);
  expect((await current(page,seed.id)).part.features.at(-1).selections[0].localValue).toBeUndefined();
+});
+
+test('Sweep creates a linked section on a path and resumes the editor',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Linked section');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const path=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:path,operations:[{type:'ADD_ENTITY',entity:{id:'line',kind:'LINE',role:'PROFILE',start:{x:0,y:0},end:{x:40,y:0}}}]});
+  return {id,path};
+ });
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();await openCommand(page,'扫掠');
+ const d=page.getByRole('dialog',{name:'创建 扫掠',exact:true});
+ await d.getByRole('button',{name:'选择路径草图',exact:true}).click();await clickWorld(page,[20,0,0]);
+ await expect(d.getByRole('button',{name:'选择路径曲线',exact:true})).toHaveAttribute('aria-pressed','true');
+ await clickWorld(page,[20,0,0]);await d.getByText('在路径起点新建截面').click();
+ await expect(page.getByRole('button',{name:'退出草图',exact:true})).toBeVisible();
+ await settleLiveSketch(page);await page.getByRole('button',{name:'正对草图平面',exact:true}).click();
+ await openSketchCommand(page,'圆');await clickReadySketchWorld(page,[0,0,0]);const edge=await worldScreen(page,[0,15,0]);await page.mouse.move(edge.x,edge.y);await page.mouse.click(edge.x,edge.y);
+ await expect.poll(async()=>(await current(page,seed.id)).part.features.at(-1).sketch.entities.length).toBe(1);await settleLiveSketch(page);
+ await page.keyboard.press('Escape');await page.getByRole('button',{name:'退出草图',exact:true}).click();
+ await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id),f=v.part.features.at(-1);
+ expect(f.type).toBe('SWEEP');expect(v.part.features.find((q:any)=>q.id===f.profile).sketch.support).toMatchObject({type:'PATH_NORMAL',sweepPath:{sketchId:seed.path}});
+});
+
+test('Guided loft binds two arc rails from the viewport',async({page})=>{
+ await login(page);
+ const id=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Guided loft');const id=v.document.id;
+  for(const y of [30,50,-5,5]){
+   const station=y>10;
+   v=await api.command(id,{type:'CREATE_DATUM_PLANE',origin:station?[0,0,y]:[0,y,0],normal:station?[0,0,1]:[0,-1,0],uDirection:[1,0,0]});
+   v=await api.command(id,{type:'CREATE_SKETCH',datumPlaneId:v.part!.datumPlanes.at(-1)!.id});
+   v=await api.command(id,{type:'EDIT_SKETCH',sketchId:v.part!.features.at(-1)!.id,operations:[station?{type:'ADD_RECTANGLE',first:{x:-5,y:-5},second:{x:5,y:5}}:{type:'ADD_ENTITY',entity:{id:'rail',kind:'ARC',role:'PROFILE',center:{x:-5,y:40},radius:Math.sqrt(200),startAngle:-Math.PI/4,endAngle:Math.PI/4}}]});
+  }
+  return id;
+ });
+ await page.goto(`/documents/${id}`);await expect(page.locator('canvas')).toBeVisible();await openCommand(page,'放样');
+ const d=page.getByRole('dialog',{name:'创建 放样',exact:true});
+ for(const n of [1,2]){
+  const name='Sketch.'+n;await treeNavigator(page)(name);
+  await page.getByRole('treeitem').filter({has:page.getByText(name,{exact:true})}).last().click();
+  await expect(d.getByRole('group',{name:'截面',exact:true}).getByText(n+' 项',{exact:true})).toBeVisible();
+ }
+ await d.getByRole('button',{name:'选择导向线',exact:true}).click();
+ for(const [i,y] of [-5,5].entries()){
+  await clickWorld(page,[Math.sqrt(200)-5,y,40]);
+  await expect(d.getByRole('button',{name:new RegExp('移除导向线 '+(i+1))})).toBeVisible();
+ }
+ await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const f=(await current(page,id)).part.features.at(-1);
+ expect(f.loftGuides).toHaveLength(2);expect(f.loftGuides[0].anchors).toHaveLength(2);
+});
+
+test('Surface splitter keeps two editable sides after reload',async({page})=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import('/src/api.ts');let v=await api.createDocument('PART','Surface split');const id=v.document.id;
+  v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const base=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:base,operations:[{type:'ADD_RECTANGLE',first:{x:-10,y:-10},second:{x:10,y:10}}]});
+  v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId:base,generator:'LINEAR_EXTRUDE',operation:'ADD',length:20});
+  v=await api.command(id,{type:'CREATE_DATUM_PLANE',origin:[0,0,-5],normal:[0,0,1],uDirection:[1,0,0]});
+  v=await api.command(id,{type:'CREATE_SKETCH',datumPlaneId:v.part!.datumPlanes.at(-1)!.id});
+  const sketch=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:sketch,operations:[{type:'ADD_ENTITY',entity:{id:'rail',kind:'ARC',role:'PROFILE',center:{x:0,y:-18},radius:20,startAngle:Math.PI/4,endAngle:3*Math.PI/4}}]});
+  v=await api.command(id,{type:'CREATE_GEOMETRY_FEATURE',feature:{id:'',type:'GEOMETRY',name:'Curved cutter',geometry:{kind:'SURFACE_EXTRUDE',inputs:[{kind:'SKETCH',featureId:sketch,entityIds:['rail']}],parameters:{direction:[0,0,1],distance:30}}}});
+  return {id,cutter:v.part!.features.at(-1)!.name};
+ });
+ await page.goto('/documents/'+seed.id);await openCommand(page,'分割实体');
+ const d=page.getByRole('dialog',{name:'创建 分割实体',exact:true});
+ await d.getByText('曲面',{exact:true}).click();
+ await treeNavigator(page)(seed.cutter);await page.getByRole('treeitem').filter({hasText:seed.cutter}).first().click();
+ await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id),owner=v.part.features.find((f:any)=>f.type==='SPLIT_BODY');
+ const volume=(view:any)=>measuredArtifactVolume(page,view.artifacts[view.part.bodies.find((b:any)=>b.id===owner.bodyId).geometryKey]);
+ const first=await volume(v);expect(v.part.bodies).toHaveLength(2);
+ await page.reload();await treeNavigator(page)(owner.name);await page.getByRole('treeitem').filter({hasText:owner.name}).first().dblclick();
+ const edit=page.getByRole('dialog',{name:'编辑 分割实体',exact:true});await edit.getByText('负侧',{exact:true}).click();
+ await ready(page,edit);await edit.getByRole('button',{name:confirmCommandName}).click();await expect(edit).toHaveCount(0);
+ const second=await volume(await current(page,seed.id));expect(first+second).toBeCloseTo(8000,3);expect(Math.abs(first-second)).toBeGreaterThan(50);
 });

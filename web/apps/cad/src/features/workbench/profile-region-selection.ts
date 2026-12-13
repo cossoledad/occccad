@@ -9,7 +9,7 @@ export function profileRegionCandidates(view:DocumentView,upstream:Feature[],pro
   const analysis=view.sketchAnalyses?.[feature.id], support=feature.sketch?.support;
   if(!analysis?.geometryVerified||!analysis.regionViews?.length||!support||(support.status==="FAILED_SUPPORT"||support.status==="BLOCKED")||feature.suppressed)return [];
   const datum=(view.datumPlanes??view.part?.datumPlanes)?.find(d=>d.id===support.datumPlaneId);
-  const plane=(support.type==="PLANAR_FACE"||support.placement)&&support.origin&&support.normal&&support.xDirection
+  const plane=(support.type==="PLANAR_FACE" || support?.type==="PATH_NORMAL"||support.placement)&&support.origin&&support.normal&&support.xDirection
    ? {datumPlaneId:`face:${feature.id}`,plane:"CUSTOM" as const,origin:support.origin,normal:support.normal,uDirection:support.xDirection}
    : datum?{datumPlaneId:datum.id,plane:datum.plane,origin:datum.origin,normal:datum.normal,uDirection:datum.uDirection}:undefined;
   return plane?[{sketchId:feature.id,bodyId:feature.bodyId,plane,regions:analysis.regionViews}]:[];

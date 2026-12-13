@@ -98,7 +98,7 @@ func ensureFeatureParameters(model *PartModel) {
 		for _, p := range append(extrudeParameters(feature), thinWallParameters(feature)...) {
 			add(feature.ID, p.slot, p.label, "mm", p.value, modelcore.LengthDimension, false)
 		}
-		if feature.Type == "SPLIT_BODY" || feature.Type == "SPLIT_FACE" {
+		if feature.SplitSurface == nil && (feature.Type == "SPLIT_BODY" || feature.Type == "SPLIT_FACE") {
 			add(feature.ID, "splitOffset", "Split offset", "mm", feature.SplitOffset, modelcore.LengthDimension, false)
 		}
 		if feature.ExtrusionDraft != nil {
@@ -526,7 +526,7 @@ func validateAndResolvePartParameters(model *PartModel) error {
 				return err
 			}
 		}
-		if feature.Type == "SPLIT_BODY" || feature.Type == "SPLIT_FACE" {
+		if feature.SplitSurface == nil && (feature.Type == "SPLIT_BODY" || feature.Type == "SPLIT_FACE") {
 			feature.SplitOffset = values["parameter:"+feature.ID+":splitOffset"].SIValue * 1000
 		}
 		for _, p := range extrudeParameters(*feature) {
@@ -685,7 +685,17 @@ func validatePartStructure(model PartModel) error {
 				return err
 			}
 			support := feature.Sketch.Support
+			if (support.SweepPath != nil) != (support.Type == "PATH_NORMAL") {
+				return fmt.Errorf("%w: SWEEP_PATH_VARIANT_AMBIGUOUS", ErrValidation)
+			}
 			switch support.Type {
+			case "PATH_NORMAL":
+				if support.PathReferenceX == nil || support.PersistentSelection != nil || support.DatumPlaneID != "" || support.Placement != nil {
+					return fmt.Errorf("%w: SWEEP_PATH_FRAME_REQUIRED", ErrValidation)
+				}
+				if err := validateSweep(supportSweep(*support.SweepPath), features); err != nil {
+					return err
+				}
 			case "DATUM_PLANE":
 				if _, exists := datums[support.DatumPlaneID]; !exists {
 					return fmt.Errorf("%w: sketch %s references unknown datum plane %s", ErrValidation, feature.ID, support.DatumPlaneID)
@@ -1046,6 +1056,14 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTipFeatureID), Target: key, Kind: modelcore.ReadGeometry})
 			}
 		}
+		if feature.Sketch != nil && feature.Sketch.Support.SweepPath != nil {
+			path := feature.Sketch.Support.SweepPath
+			source := "profile:" + path.SketchID
+			if path.Geometry != nil {
+				source = "feature:" + geometryInputFeatureID(*path.Geometry)
+			}
+			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey(source), Target: key, Kind: modelcore.ReadGeometry})
+		}
 		if feature.Sweep != nil {
 			source := "profile:" + feature.Sweep.Path.SketchID
 			if feature.Sweep.Path.Geometry != nil {
@@ -1183,7 +1201,7 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 				source = tip
 			}
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + source), Target: key, Kind: modelcore.ReadTopology})
-		} else if feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY" {
+		} else if feature.SplitSurface == nil && (feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY") {
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("datum:" + feature.NeutralPlaneID), Target: key, Kind: modelcore.ReadGeometry})
 		}
 		if feature.Sketch != nil {

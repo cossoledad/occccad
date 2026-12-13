@@ -16,7 +16,7 @@ namespace occccad::kernel::detail {
 
 PlanePartition partition_solid(const TopoDS_Shape& input, const gp_Pln& plane,
                                const TopoDS_Shape& componentFace, bool keepOther,
-                               bool keepNegative) {
+                               bool keepNegative,const TopoDS_Shape& surface) {
     TopTools_IndexedMapOfShape solids;
     TopExp::MapShapes(input, TopAbs_SOLID, solids);
     TopoDS_Shape component;
@@ -34,15 +34,42 @@ PlanePartition partition_solid(const TopoDS_Shape& input, const gp_Pln& plane,
     BOPAlgo_Splitter splitter;
     splitter.SetNonDestructive(true);
     splitter.AddArgument(component);
-    splitter.AddTool(BRepBuilderAPI_MakeFace(plane).Face());
+    TopoDS_Shape tool=surface;
+    if(tool.IsNull())tool=BRepBuilderAPI_MakeFace(plane).Face();
+    splitter.AddTool(tool);
     splitter.Perform();
     if (splitter.HasErrors() || splitter.HasWarnings())
         throw std::runtime_error("SPLIT_PARTITION_FAILED");
     std::vector<TopoDS_Shape> positive, negative;
+    // Classify using the oriented image of the cutting face in each cell.
+    // A cell on the positive side has its exterior normal opposed to the tool.
+    TopTools_IndexedMapOfShape images;
+    if (!surface.IsNull()) {
+        images.Add(surface);
+        for (const auto& image : splitter.Modified(surface))
+            if (image.ShapeType() == TopAbs_FACE)
+                images.Add(image);
+    }
     for (TopExp_Explorer it(splitter.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
         auto solid = TopoDS::Solid(it.Current());
         if (!BRepCheck_Analyzer(solid).IsValid())
             throw std::runtime_error("SPLIT_INVALID_RESULT");
+        if (!surface.IsNull()) {
+            int side = 0;
+            for (TopExp_Explorer f(solid, TopAbs_FACE); f.More(); f.Next()) {
+                if (!images.Contains(f.Current()))
+                    continue;
+                const auto& cut = images.FindKey(images.FindIndex(f.Current()));
+                const int current = cut.Orientation() == f.Current().Orientation() ? -1 : 1;
+                if (side && side != current)
+                    throw std::invalid_argument("SPLIT_SURFACE_AMBIGUOUS");
+                side = current;
+            }
+            if (!side)
+                throw std::invalid_argument("SPLIT_SURFACE_INCOMPLETE");
+            (side > 0 ? positive : negative).push_back(solid);
+            continue;
+        }
         const bool classified = visit_solid_material(solid, [&](const gp_Pnt& witness) {
             const auto height =
                 gp_Vec(plane.Location(), witness).Dot(gp_Vec(plane.Axis().Direction()));

@@ -45,7 +45,7 @@ func preparePartExecution(ctx context.Context, before, model PartModel, prior *m
 	for _, f := range model.Features {
 		if f.Sketch != nil {
 			support := f.Sketch.Support
-			if support.OrientationRule != sketchSupportOrientationRule || support.Type == "PLANAR_FACE" && (support.DependencySnapshot == nil || support.DependencySnapshot.PolicyDigest != modelcore.TopologyNamingPolicyDigest) {
+			if !currentSupportOrientation(support) || support.Type == "PLANAR_FACE" && (support.DependencySnapshot == nil || support.DependencySnapshot.PolicyDigest != modelcore.TopologyNamingPolicyDigest) {
 				changed = append(changed, modelcore.DependencyKey("feature:"+f.ID))
 			}
 		}
@@ -135,7 +135,7 @@ func needsPartBody(ctx context.Context, id string) bool {
 // Reuse it only if its definition and every upstream DAG input are unchanged.
 func reusableSketchInputs(ctx context.Context, f Feature) bool {
 	p := executionPlan(ctx)
-	if p == nil || f.Sketch == nil || f.Sketch.Support.Status != "CONNECTED" || f.Sketch.Support.OrientationRule != sketchSupportOrientationRule {
+	if p == nil || f.Sketch == nil || f.Sketch.Support.Status != "CONNECTED" || !currentSupportOrientation(f.Sketch.Support) {
 		return false
 	}
 	old, ok := p.before[f.ID]

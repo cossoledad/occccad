@@ -17,7 +17,7 @@ import (
 
 var profileGenerators = []string{"PAD", "LINEAR_EXTRUDE", "REVOLVE", "SWEEP"}
 var localModifiers = []string{"FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "MERGE_FACES", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY"}
-var geometryBodyKinds = []string{"CYLINDRICAL_WRAP", "THICKEN", "SECTION_SOLID", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE"}
+var geometryBodyKinds = []string{"CYLINDRICAL_WRAP", "THICKEN", "SECTION_SOLID", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE", "RESIZE_SHAFT", "TRANSLATE_FACE", "ROTATE_FACE"}
 
 // EditableFeatureKinds supplies the discriminator vocabulary to command clients.
 // Imported stages and generated Body-result stages are created by their owners.
@@ -82,6 +82,30 @@ func validateModifierValues(f Feature) error {
 }
 
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
+	if f.SplitSurface != nil {
+		if (f.Type != "SPLIT_BODY" && f.Type != "SPLIT_FACE") || f.SplitOffset != 0 || f.NeutralPlane != nil || f.NeutralPlaneID != "" || (f.SplitSurface.Kind != "RESULT" && f.SplitSurface.Kind != "TOPOLOGY") {
+			return fmt.Errorf("%w: SPLIT_SURFACE_INVALID", ErrValidation)
+		}
+		if err := validateGeometryReference(*f.SplitSurface, earlier, PartModel{}); err != nil {
+			return err
+		}
+	}
+	if len(f.LoftGuides) > 0 {
+		if f.Type != "LOFT" || len(f.LoftGuides) > 16 || f.Ruled || f.LoftStart != nil || f.LoftEnd != nil {
+			return fmt.Errorf("%w: LOFT_GUIDE_END_CONFLICT", ErrValidation)
+		}
+		for _, guide := range f.LoftGuides {
+			if guide.Curve.Kind != "RESULT" && guide.Curve.Kind != "TOPOLOGY" && guide.Curve.Kind != "SKETCH" {
+				return fmt.Errorf("%w: LOFT_GUIDE_OPEN_REQUIRED", ErrValidation)
+			}
+			if len(guide.Anchors) > 0 && len(guide.Anchors) != len(f.Sections) {
+				return fmt.Errorf("%w: LOFT_GUIDE_ANCHOR_LOST", ErrValidation)
+			}
+			if err := validateGeometryReference(guide.Curve, earlier, PartModel{}); err != nil {
+				return err
+			}
+		}
+	}
 	if err := validateModifierValues(f); err != nil {
 		return err
 	}
@@ -191,7 +215,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 			return fmt.Errorf("%w: through all requires linear cut", ErrValidation)
 		}
 	}
-	if f.Type == "DRAFT" || f.Type == "REPLACE_FACE" || f.Type == "SPLIT_FACE" || f.Type == "SPLIT_BODY" {
+	if f.SplitSurface == nil && (f.Type == "DRAFT" || f.Type == "REPLACE_FACE" || f.Type == "SPLIT_FACE" || f.Type == "SPLIT_BODY") {
 		if (f.NeutralPlaneID == "") == (f.NeutralPlane == nil) {
 			return fmt.Errorf("%w: modifier requires one reference plane", ErrValidation)
 		}
@@ -795,7 +819,12 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 		}
 		spec.DraftPullDirection = axis.direction
 	}
-	if feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" {
+	if feature.Type == "SPLIT_FACE" && feature.SplitSurface != nil {
+		spec.SplitSurface, err = s.geometrySource(ctx, requestID+"/split-surface", prefix, *feature.SplitSurface)
+		if err != nil {
+			return spec, err
+		}
+	} else if feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" {
 		spec.NeutralOrigin, spec.NeutralNormal, err = s.resolveReferencedPlane(ctx, requestID, model, feature.ID, feature.NeutralPlaneID, feature.NeutralPlane)
 		if err != nil {
 			return spec, err
@@ -1023,13 +1052,28 @@ func (s *Service) prepareLoftDefinition(ctx context.Context, requestID string, m
 	if err != nil {
 		return err
 	}
-	resolved, err := preparedResult(ctx, &s.prepared, "loft-correspondence:"+feature.ID, sections, func() ([]geometry.LoftSection, error) {
-		return s.worker.ResolveLoftCorrespondence(ctx, requestID+"/loft-correspondence", sections)
+	guides, err := s.loftGuideInputs(ctx, requestID, model, feature.LoftGuides)
+	if err != nil {
+		return err
+	}
+	resolved, err := preparedResult(ctx, &s.prepared, "loft-correspondence:"+feature.ID, []any{sections, guides}, func() ([]geometry.LoftSection, error) {
+		return s.worker.ResolveLoftCorrespondence(ctx, requestID+"/loft-correspondence", sections, guides...)
 	})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	feature.Sections = append([]LoftSection(nil), feature.Sections...)
+	feature.LoftGuides = slices.Clone(feature.LoftGuides)
+	for j := range feature.LoftGuides {
+		anchors := make([]string, len(resolved))
+		for i, choice := range resolved {
+			if len(choice.GuideAnchors) != len(guides) {
+				return fmt.Errorf("%w: LOFT_GUIDE_ANCHOR_LOST", ErrValidation)
+			}
+			anchors[i] = choice.GuideAnchors[j]
+		}
+		feature.LoftGuides[j].Anchors = anchors
+	}
 	for i, choice := range resolved {
 		if choice.Bore != nil {
 			bore := *choice.Bore

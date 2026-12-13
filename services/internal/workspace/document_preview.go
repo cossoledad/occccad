@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -321,6 +322,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		finish()
 		artifact.RepresentationKind = "TRANSIENT_PREVIEW"
 		var loftSections []LoftSection
+		var loftSeams [][]LoftPreviewSeam
 		var loftConnections [][][3]float64
 		if request.Feature != nil && request.Feature.Type == "LOFT" {
 			target := request.TargetID
@@ -339,14 +341,25 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 					if e != nil {
 						return CommandPreview{}, e
 					}
-					if len(resolved) > 0 {
-						for j := range resolved[0].BoundaryPoints {
-							line := make([][3]float64, len(resolved))
-							for i := range resolved {
-								line[i] = resolved[i].BoundaryPoints[j]
-							}
-							loftConnections = append(loftConnections, line)
+					if len(resolved) != len(loftSections) || len(resolved) == 0 || len(resolved[0].BoundaryPoints) == 0 {
+						return CommandPreview{}, errors.New("LOFT_CONNECTION_PREVIEW_MISMATCH")
+					}
+					count := len(resolved[0].BoundaryPoints)
+					loftSeams = make([][]LoftPreviewSeam, len(resolved))
+					for i, s := range resolved {
+						if len(s.BoundaryPoints) != count || (loftSections[i].Point == nil && len(s.SeamChoices) != count) {
+							return CommandPreview{}, errors.New("LOFT_CONNECTION_PREVIEW_MISMATCH")
 						}
+						for _, choice := range s.SeamChoices {
+							loftSeams[i] = append(loftSeams[i], LoftPreviewSeam{EntityID: choice.EntityID, Angle: choice.Angle * 180 / math.Pi})
+						}
+					}
+					for j := range resolved[0].BoundaryPoints {
+						line := make([][3]float64, len(resolved))
+						for i := range resolved {
+							line[i] = resolved[i].BoundaryPoints[j]
+						}
+						loftConnections = append(loftConnections, line)
 					}
 					break
 				}
@@ -370,7 +383,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			}
 		}
 		return CommandPreview{
-			PreviewFeatureID: definition.ID, ResolvedMembers: resolvedMembers, MemberChanges: membership, RepairRequired: repairRequired, LoftSections: loftSections, LoftConnections: loftConnections,
+			PreviewFeatureID: definition.ID, ResolvedMembers: resolvedMembers, MemberChanges: membership, RepairRequired: repairRequired, LoftSections: loftSections, LoftConnections: loftConnections, LoftSeams: loftSeams,
 			ReferenceGeometry: datumPreviewReferences(prepared.command, model), ParameterCandidates: parameterPreviewCandidates(prepared.command, model),
 			PreviewID: previewID, BaseVersionID: prepared.headRevision,
 			BaseSequence: prepared.headSequence, ModelHash: modelHash, Artifact: &artifact,

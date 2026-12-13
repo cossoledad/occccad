@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 namespace occccad::kernel::detail::geometry_features {
+bool complete_cylindrical_land(const TopoDS_Face&, std::vector<TopoDS_Edge>& rims, TopoDS_Edge& seam);
 inline constexpr double tolerance = 1e-7;
 // Both curve construction and surface fitting use an absolute distance in mm.
 // A difficult fit may refine the candidate, never widen this acceptance budget.

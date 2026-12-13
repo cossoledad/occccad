@@ -73,7 +73,7 @@ func TestAuthoringContractIncludesSolidOperationFamilies(t *testing.T) {
 		schema, field string
 		operations    []string
 	}{
-		{"workspace.Feature", "type", []string{"LINEAR_EXTRUDE", "REVOLVE", "SWEEP", "LOFT", "HOLE", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "MERGE_FACES", "REPLACE_FACE", "SPLIT_BODY", "SPLIT_FACE", "SOLID_PATTERN", "BOOLEAN", "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE", "SECTION_SOLID", "CYLINDRICAL_WRAP"}},
+		{"workspace.Feature", "type", []string{"LINEAR_EXTRUDE", "REVOLVE", "SWEEP", "LOFT", "HOLE", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE", "MERGE_FACES", "REPLACE_FACE", "SPLIT_BODY", "SPLIT_FACE", "SOLID_PATTERN", "BOOLEAN", "THICKEN", "CLOSE_SURFACE", "MOVE_PLANAR_FACE", "RESIZE_BORE", "RESIZE_SHAFT", "TRANSLATE_FACE", "ROTATE_FACE", "SECTION_SOLID", "CYLINDRICAL_WRAP"}},
 		{"workspace.GeometricFeatureDefinition", "kind", []string{"HELIX", "SECTION_SOLID", "CYLINDRICAL_WRAP", "SURFACE_MUTUAL_TRIM"}},
 	} {
 		schema, err := DescribeType(tc.schema)

@@ -22,6 +22,7 @@ const (
 	GeometryWorker_Ping_FullMethodName                      = "/occccad.worker.v1.GeometryWorker/Ping"
 	GeometryWorker_EvaluatePart_FullMethodName              = "/occccad.worker.v1.GeometryWorker/EvaluatePart"
 	GeometryWorker_AnalyzeBooleanRegions_FullMethodName     = "/occccad.worker.v1.GeometryWorker/AnalyzeBooleanRegions"
+	GeometryWorker_ResolveSweepFrame_FullMethodName         = "/occccad.worker.v1.GeometryWorker/ResolveSweepFrame"
 	GeometryWorker_ResolveLoftCorrespondence_FullMethodName = "/occccad.worker.v1.GeometryWorker/ResolveLoftCorrespondence"
 	GeometryWorker_SolveSketch_FullMethodName               = "/occccad.worker.v1.GeometryWorker/SolveSketch"
 	GeometryWorker_ComputeSketchCurves_FullMethodName       = "/occccad.worker.v1.GeometryWorker/ComputeSketchCurves"
@@ -51,6 +52,7 @@ type GeometryWorkerClient interface {
 	EvaluatePart(ctx context.Context, in *EvaluatePartRequest, opts ...grpc.CallOption) (*EvaluatePartResponse, error)
 	AnalyzeBooleanRegions(ctx context.Context, in *AnalyzeBooleanRegionsRequest, opts ...grpc.CallOption) (*AnalyzeBooleanRegionsResponse, error)
 	// Pure correspondence resolution; accepted choices belong to the feature definition.
+	ResolveSweepFrame(ctx context.Context, in *ResolveSweepFrameRequest, opts ...grpc.CallOption) (*ResolveSweepFrameResponse, error)
 	ResolveLoftCorrespondence(ctx context.Context, in *ResolveLoftCorrespondenceRequest, opts ...grpc.CallOption) (*ResolveLoftCorrespondenceResponse, error)
 	// Solve one immutable, domain-owned 2D sketch. PlaneGCS remains an
 	// implementation detail of this coarse-grained boundary.
@@ -119,6 +121,16 @@ func (c *geometryWorkerClient) AnalyzeBooleanRegions(ctx context.Context, in *An
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AnalyzeBooleanRegionsResponse)
 	err := c.cc.Invoke(ctx, GeometryWorker_AnalyzeBooleanRegions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *geometryWorkerClient) ResolveSweepFrame(ctx context.Context, in *ResolveSweepFrameRequest, opts ...grpc.CallOption) (*ResolveSweepFrameResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveSweepFrameResponse)
+	err := c.cc.Invoke(ctx, GeometryWorker_ResolveSweepFrame_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +317,7 @@ type GeometryWorkerServer interface {
 	EvaluatePart(context.Context, *EvaluatePartRequest) (*EvaluatePartResponse, error)
 	AnalyzeBooleanRegions(context.Context, *AnalyzeBooleanRegionsRequest) (*AnalyzeBooleanRegionsResponse, error)
 	// Pure correspondence resolution; accepted choices belong to the feature definition.
+	ResolveSweepFrame(context.Context, *ResolveSweepFrameRequest) (*ResolveSweepFrameResponse, error)
 	ResolveLoftCorrespondence(context.Context, *ResolveLoftCorrespondenceRequest) (*ResolveLoftCorrespondenceResponse, error)
 	// Solve one immutable, domain-owned 2D sketch. PlaneGCS remains an
 	// implementation detail of this coarse-grained boundary.
@@ -357,6 +370,9 @@ func (UnimplementedGeometryWorkerServer) EvaluatePart(context.Context, *Evaluate
 }
 func (UnimplementedGeometryWorkerServer) AnalyzeBooleanRegions(context.Context, *AnalyzeBooleanRegionsRequest) (*AnalyzeBooleanRegionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AnalyzeBooleanRegions not implemented")
+}
+func (UnimplementedGeometryWorkerServer) ResolveSweepFrame(context.Context, *ResolveSweepFrameRequest) (*ResolveSweepFrameResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveSweepFrame not implemented")
 }
 func (UnimplementedGeometryWorkerServer) ResolveLoftCorrespondence(context.Context, *ResolveLoftCorrespondenceRequest) (*ResolveLoftCorrespondenceResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveLoftCorrespondence not implemented")
@@ -480,6 +496,24 @@ func _GeometryWorker_AnalyzeBooleanRegions_Handler(srv interface{}, ctx context.
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GeometryWorkerServer).AnalyzeBooleanRegions(ctx, req.(*AnalyzeBooleanRegionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GeometryWorker_ResolveSweepFrame_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveSweepFrameRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GeometryWorkerServer).ResolveSweepFrame(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GeometryWorker_ResolveSweepFrame_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GeometryWorkerServer).ResolveSweepFrame(ctx, req.(*ResolveSweepFrameRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -808,6 +842,10 @@ var GeometryWorker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AnalyzeBooleanRegions",
 			Handler:    _GeometryWorker_AnalyzeBooleanRegions_Handler,
+		},
+		{
+			MethodName: "ResolveSweepFrame",
+			Handler:    _GeometryWorker_ResolveSweepFrame_Handler,
 		},
 		{
 			MethodName: "ResolveLoftCorrespondence",

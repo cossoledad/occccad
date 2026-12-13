@@ -277,6 +277,9 @@ func partFeatureDependencyInputs(view DocumentView, f Feature) []PartDependencyI
 	}
 	if f.Sketch != nil {
 		addSelection("草图支撑", f.Sketch.Support.PersistentSelection)
+		if f.Sketch.Support.SweepPath != nil {
+			inputs = append(inputs, PartDependencyInput{Role: "路径起点支撑", Kind: "FEATURE", SourceID: f.Sketch.Support.SourceFeatureID, State: f.Sketch.Support.Status})
+		}
 		if f.Sketch.Support.Type == "DATUM_PLANE" {
 			inputs = append(inputs, PartDependencyInput{Role: "草图支撑", Kind: "DATUM", SourceID: f.Sketch.Support.DatumPlaneID, State: f.Sketch.Support.Status})
 		}

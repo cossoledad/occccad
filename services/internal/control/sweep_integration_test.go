@@ -105,3 +105,48 @@ func TestSweepFormalPathThroughRouter(t *testing.T) {
 		}
 	}
 }
+
+func TestFixedSweepThroughRouter(t *testing.T) {
+	x := newInsertionScene(t)
+	x.apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "YZ"})
+	profile := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+	x.apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: profile, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "disc", Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{}, Radius: 1}}}})
+	x.apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+	path := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+	x.apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: path, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "arc", Kind: "ARC", Role: "PROFILE", Center: &workspace.SketchPoint2{Y: 20}, Radius: 20, StartAngle: -math.Pi / 2, EndAngle: -math.Pi / 6}}}})
+	f := workspace.Feature{Type: "SWEEP", Profile: profile, Operation: "NEW_BODY", Sweep: &workspace.SweepDefinition{Path: workspace.CurveChainReference{SketchID: path, EntityIDs: []string{"arc"}}, FrameMode: "FIXED", CornerMode: "G1_ONLY"}}
+	for _, mode := range []string{"CORRECTED_FRENET", "FIXED"} {
+		f.Sweep.FrameMode = mode
+		preview, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, x.request(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &f}))
+		if err != nil || preview.Artifact == nil {
+			t.Fatalf("%s preview %v", mode, err)
+		}
+		// A rotating disc integrates arc length. A parallel disc integrates
+		// displacement projected on the initial normal.
+		want := math.Pi * 20 * (math.Pi / 3)
+		if mode == "FIXED" {
+			want = math.Pi * 20 * math.Sin(math.Pi/3)
+		}
+		if got := measuredArtifactVolume(t, preview.Artifact); math.Abs(got-want) > 1e-4 {
+			t.Fatalf("%s volume %g want %g", mode, got, want)
+		}
+	}
+	x.apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+	offset := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+	x.apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: offset, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "offset-disc", Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{}, Radius: 2}}}})
+	f.Profile = offset
+	if _, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, x.request(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &f})); err == nil {
+		t.Fatal("unplaced profile accepted")
+	}
+	f.Sweep.AlignProfile = true
+	x.apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &f})
+	if got := measuredArtifactVolume(t, activeBodyArtifact(t, x.v)); math.Abs(got-4*math.Pi*20*math.Sin(math.Pi/3)) > 1e-4 {
+		t.Fatalf("aligned volume %g", got)
+	}
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	x.apply(workspace.CommandRequest{Type: "REDO"})
+	saved := x.v.Part.Features[len(x.v.Part.Features)-1]
+	if saved.Sweep == nil || !saved.Sweep.AlignProfile || saved.Sweep.FrameMode != "FIXED" {
+		t.Fatal("sweep placement not replayed")
+	}
+}

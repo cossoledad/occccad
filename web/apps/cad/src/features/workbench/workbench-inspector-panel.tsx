@@ -37,6 +37,14 @@ export function WorkbenchInspectorPanel({ documentID, canRestore, onRestore, ...
       selection!.kind.toUpperCase() as "FACE" | "EDGE" | "VERTEX", selection!.topologyId, context.versionId,signal),
     enabled: tab === "properties" && Boolean(selection?.geometryKey), staleTime: 5 * 60_000,
   });
+  const recognition=tab==='properties'&&selection?.kind==='face'&&topology.data?.geometryKey===selection.geometryKey&&topology.data?.localId===selection.topologyId?topology.data:undefined;
+  const selectGroup=(ids:number[])=>{
+    if(!selection||!recognition)return;
+    const {bodyId,rootDocumentId,ownerDocumentId,contextVariantKey,documentId,versionId,occurrencePath,instancePath,geometryKey,instanceId,visualKey,occurrenceRef,snapshotScope,displayStageFeatureId}=selection;
+    useWorkbenchStore.getState().setSelections([selection,...ids.map(topologyId=>({
+      id:`${geometryKey}:face:${topologyId}`,kind:'face' as const,topologyId,bodyId,rootDocumentId,ownerDocumentId,contextVariantKey,documentId,versionId,occurrencePath,instancePath,geometryKey,instanceId,visualKey,occurrenceRef,snapshotScope,displayStageFeatureId,
+    }))]);
+  };
   const selected=props.selection;
   const bodyKey=selected&&['body','solid'].includes(selected.kind)?selected.geometryKey??props.view.part?.bodies.find(b=>b.id===selected.bodyId)?.geometryKey:undefined;
   const bodyContext=topologyPropertyContext(selected,documentID);
@@ -50,6 +58,11 @@ export function WorkbenchInspectorPanel({ documentID, canRestore, onRestore, ...
     <Segmented block aria-label="检查器内容" value={tab==="query"?"properties":tab} onChange={(value) => setTab(value as "properties" | "history")}
       options={[{ label: "属性", value: "properties" }, { label: "历史", value: "history" }]} />
     <div className="inspector-overlay-content">
+      {recognition && (recognition.recognizedKind || recognition.tangentFaces?.length) && <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',padding:8}}>
+        {recognition.recognizedKind && <strong>{{BORE:'圆柱孔段',SHAFT:'圆柱轴段',FILLET_CANDIDATE:'圆角候选'}[recognition.recognizedKind]}</strong>}
+        {recognition.coaxialFaces?.length && <Button size="small" onClick={()=>selectGroup(recognition.coaxialFaces!)}>选择同轴{recognition.recognizedKind==='BORE'?'孔段':'轴段'}（{recognition.coaxialFaces.length+1}）</Button>}
+        {recognition.tangentFaces?.length && <Button size="small" onClick={()=>selectGroup(recognition.tangentFaces!)}>选择相切面（{recognition.tangentFaces.length+1}）</Button>}
+      </div>}
       {error && <Alert type="error" showIcon title="无法读取信息" description={engineeringProblem(error)} action={<Button size="small" onClick={()=>void (tab==="history"?history.refetch():topology.error?topology.refetch():intrinsic.error?intrinsic.refetch():owner.refetch())}>重试</Button>}/>}
       {tab === "history" ? history.isPending ? <Spin size="small" />
         : <History entries={history.data ?? []} onRestore={onRestore} canRestore={canRestore} />

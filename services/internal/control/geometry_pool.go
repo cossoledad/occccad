@@ -528,6 +528,19 @@ func (pool *GeometryPool) AnalyzeBooleanRegions(ctx context.Context, request *wo
 	return response, err
 }
 
+func (pool *GeometryPool) ResolveSweepFrame(ctx context.Context, request *workerv1.ResolveSweepFrameRequest) (*workerv1.ResolveSweepFrameResponse, error) {
+	client, worker, err := pool.selectClient("")
+	if err != nil {
+		return nil, err
+	}
+	if worker != nil {
+		_ = grpc.SetHeader(ctx, metadata.Pairs("x-occccad-worker-id", worker.id))
+	}
+	response, err := client.ResolveSweepFrame(outgoing(ctx), request)
+	pool.release(worker, "", err == nil)
+	return response, err
+}
+
 func (pool *GeometryPool) ResolveLoftCorrespondence(ctx context.Context, request *workerv1.ResolveLoftCorrespondenceRequest) (*workerv1.ResolveLoftCorrespondenceResponse, error) {
 	client, worker, err := pool.selectClient("")
 	if err != nil {

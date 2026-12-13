@@ -341,7 +341,7 @@ void validate_result(const GeometryFeatureBuild& b, const std::string& op) {
             throw std::invalid_argument("GEOMETRY_RESULT_UNBOUNDED");
     const auto solids = members(b.shape, TopAbs_SOLID), faces = members(b.shape, TopAbs_FACE),
                edges = members(b.shape, TopAbs_EDGE), vertices = members(b.shape, TopAbs_VERTEX);
-    const bool solid_result = op == "SECTION_SOLID" || op == "CYLINDRICAL_WRAP" || op == "THICKEN" || op == "CLOSE_SURFACE" || op == "MOVE_PLANAR_FACE" || op == "RESIZE_BORE";
+    const bool solid_result = op == "SECTION_SOLID" || op == "CYLINDRICAL_WRAP" || op == "THICKEN" || op == "CLOSE_SURFACE" || op == "MOVE_PLANAR_FACE" || op == "RESIZE_BORE" || op == "RESIZE_SHAFT" || op == "TRANSLATE_FACE" || op == "ROTATE_FACE";
     if (solid_result) {
         BRepAlgoAPI_Check check(b.shape, Standard_True, Standard_True);
         if (!check.IsValid()) {
@@ -383,6 +383,30 @@ void validate_result(const GeometryFeatureBuild& b, const std::string& op) {
     }
     if (faces.size() + edges.size() + vertices.size() > 100000)
         throw std::invalid_argument("GEOMETRY_TOPOLOGY_BUDGET");
+}
+bool complete_cylindrical_land(const TopoDS_Face& face, std::vector<TopoDS_Edge>& rims,
+                               TopoDS_Edge& seam) {
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Cylinder)
+        return false;
+    for (const auto& member : members(face, TopAbs_EDGE)) {
+        const auto edge = TopoDS::Edge(member);
+        if (BRep_Tool::IsClosed(edge, face)) {
+            if (!seam.IsNull())
+                return false;
+            seam = edge;
+            continue;
+        }
+        BRepAdaptor_Curve rim(edge);
+        if (rim.GetType() != GeomAbs_Circle ||
+            !rim.Circle().Axis().IsParallel(surface.Cylinder().Axis(), Precision::Angular()) ||
+            !BRep_Tool::IsClosed(edge))
+            return false;
+        rims.push_back(edge);
+    }
+    if (seam.IsNull() || rims.size() != 2)
+        return false;
+    return BRepAdaptor_Curve(seam).GetType() == GeomAbs_Line;
 }
 }  // namespace geometry_features
 using namespace geometry_features;
@@ -482,6 +506,89 @@ public:
         return out;
     }
 };
+GeometryFeatureBuild diameter_tool(bool shaft, const GeometryFeatureBuild& source_geometry,
+                                   const TopoDS_Face& face, const BRepAdaptor_Surface& surface,
+                                   const std::string& body_operation, double diameter,
+                                   const std::string& feature_id) {
+    GeometryFeatureBuild out;
+    if (surface.GetType() != GeomAbs_Cylinder ||
+        (face.Orientation() == TopAbs_REVERSED) !=
+            (bool(surface.Cylinder().Position().Direct()) != shaft))
+        throw std::invalid_argument(shaft ? "DIRECT_EDIT_SHAFT_REQUIRED"
+                                          : "DIRECT_EDIT_BORE_WALL_REQUIRED");
+    // A full cylindrical land between two normal circular ends admits
+    // an exact annular tool. Slots and intersecting drillings
+    // require separate support.
+    std::vector<TopoDS_Edge> rims;
+    TopoDS_Edge seam;
+    if (!complete_cylindrical_land(face, rims, seam))
+        throw std::invalid_argument("DIRECT_EDIT_FULL_BORE_REQUIRED");
+    const double delta = surface.Cylinder().Radius() - 0.5 * diameter;
+    if (std::abs(delta) <= tolerance || (delta > 0) != ((body_operation == "ADD") != shaft))
+        throw std::invalid_argument("DIRECT_EDIT_BORE_DIRECTION");
+    // Extruding a planar annulus keeps both ends planar. A ruled
+    // offset cap on the periodic seam can leave an unmeshable wire
+    // after fusion. Use the real seam and rim vertices for history.
+    const auto center = [](const TopoDS_Edge& rim) {
+        return BRepAdaptor_Curve(rim).Circle().Location();
+    };
+    const auto origin = center(rims.front());
+    const gp_Vec span(origin, center(rims.back()));
+    const auto vertex = [](const TopoDS_Edge& e) { return TopExp::FirstVertex(e); };
+    const gp_Vec radial(origin, BRep_Tool::Pnt(vertex(rims.front())));
+    if (span.Magnitude() <= tolerance ||
+        !gp_Dir(span).IsParallel(surface.Cylinder().Axis().Direction(), Precision::Angular()) ||
+        BRepAdaptor_Curve(seam).GetType() != GeomAbs_Line)
+        throw std::invalid_argument("DIRECT_EDIT_FULL_BORE_REQUIRED");
+    const gp_Vec seam_span(BRep_Tool::Pnt(vertex(rims.front())),
+                           BRep_Tool::Pnt(vertex(rims.back())));
+    if ((seam_span - span).Magnitude() > tolerance || !contains(seam, vertex(rims.front())) ||
+        !contains(seam, vertex(rims.back())))
+        throw std::invalid_argument("DIRECT_EDIT_FULL_BORE_REQUIRED");
+    const gp_Ax2 axes(origin, gp_Dir(span), gp_Dir(radial));
+    const auto circle = [&](double radius) {
+        return BRepBuilderAPI_MakeEdge(gp_Circ(axes, radius)).Edge();
+    };
+    const auto original = circle(surface.Cylinder().Radius());
+    const auto target = circle(0.5 * diameter);
+    const auto outer = delta > 0 ? original : target;
+    const auto inner = delta > 0 ? target : original;
+    BRepBuilderAPI_MakeFace ring(gp_Pln(axes), BRepBuilderAPI_MakeWire(outer).Wire());
+    ring.Add(BRepBuilderAPI_MakeWire(TopoDS::Edge(inner.Reversed())).Wire());
+    if (!ring.IsDone())
+        throw std::invalid_argument("DIRECT_EDIT_TOOL_FAILED");
+    BRepPrimAPI_MakePrism prism(ring.Face(), span, Standard_True);
+    if (!prism.IsDone())
+        throw std::invalid_argument("DIRECT_EDIT_TOOL_FAILED");
+    out.shape = prism.Shape();
+    const auto generated = [&](const TopoDS_Shape& input) {
+        const auto& result = prism.Generated(input);
+        if (result.Extent() != 1)
+            throw std::invalid_argument("DIRECT_EDIT_TOOL_FAILED");
+        return result.First();
+    };
+    // Keep the existing source-wall and offset-wall roles. The two
+    // end caps are completed from their named circular boundaries.
+    for (const bool offset : {false, true}) {
+        const auto& edge = offset ? target : original;
+        const auto bind = [&](const TopoDS_Shape& source, const TopoDS_Shape& result) {
+            const auto& r = named(source_geometry, source).ref;
+            const std::string prefix = shaft ? "shaft-wall/" : "bore-wall/";
+            const auto role =
+                prefix + (offset ? "generated/" + std::to_string(result.ShapeType()) : "retained");
+            add(out, derived(feature_id, role, {r}), result, {r}, {},
+                offset ? TopologyLineageKind::generated : TopologyLineageKind::modified);
+        };
+        bind(face, generated(edge));
+        bind(seam, generated(vertex(edge)));
+        bind(rims.front(), prism.FirstShape(edge));
+        bind(rims.back(), prism.LastShape(edge));
+        bind(vertex(rims.front()), prism.FirstShape(vertex(edge)));
+        bind(vertex(rims.back()), prism.LastShape(vertex(edge)));
+    }
+    return out;
+}
+
 }  // namespace
 
 GeometryFeatureBuild read_geometry_input(const GeometryFeatureInput& input) {
@@ -944,15 +1051,16 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
             }
             out = std::move(sewn);
         }
-    } else if (s.operation == "MOVE_PLANAR_FACE" || s.operation == "RESIZE_BORE") {
+    } else if (s.operation == "MOVE_PLANAR_FACE" || s.operation == "RESIZE_BORE" || s.operation == "RESIZE_SHAFT" || s.operation == "TRANSLATE_FACE" || s.operation == "ROTATE_FACE") {
         require(1);
         const auto faces = members(inputs[0].shape, TopAbs_FACE);
         if (faces.size() != 1 || (body_operation != "ADD" && body_operation != "REMOVE") ||
-            !std::isfinite(p.distance) || p.distance <= tolerance)
+            (s.operation != "ROTATE_FACE" &&
+             (!std::isfinite(p.distance) || p.distance <= tolerance)))
             throw std::invalid_argument("DIRECT_EDIT_SINGLE_BODY_FACE_REQUIRED");
         const auto face = TopoDS::Face(faces.front());
         BRepAdaptor_Surface surface(face);
-        if (s.operation == "MOVE_PLANAR_FACE") {
+        if (s.operation != "RESIZE_BORE" && s.operation != "RESIZE_SHAFT") {
             if (surface.GetType() != GeomAbs_Plane)
                 throw std::invalid_argument("DIRECT_EDIT_PLANAR_FACE_REQUIRED");
             gp_Vec normal(surface.Plane().Axis().Direction());
@@ -960,51 +1068,49 @@ GeometryFeatureBuild build_geometry_feature(const GeometryFeatureSpec& s,
                 normal.Reverse();
             if (body_operation == "REMOVE")
                 normal.Reverse();
-            BRepPrimAPI_MakePrism prism(face, normal.Multiplied(p.distance), Standard_True);
-            if (!prism.IsDone())
-                throw std::invalid_argument("DIRECT_EDIT_TOOL_FAILED");
-            out.shape = prism.Shape();
-            history(out, inputs[0], prism, s.feature_id, "face-prism");
-            for (const auto& n : inputs[0].named) {
-                add(out, derived(s.feature_id, "face-prism/start", {n.ref}),
-                    prism.FirstShape(n.shape), {n.ref});
-                add(out, derived(s.feature_id, "face-prism/end", {n.ref}), prism.LastShape(n.shape),
-                    {n.ref});
+            const auto sweep = [&](auto& tool, const std::string& role) {
+                if (!tool.IsDone())
+                    throw std::invalid_argument("DIRECT_EDIT_TOOL_FAILED");
+                out.shape = tool.Shape();
+                history(out, inputs[0], tool, s.feature_id, role);
+                for (const auto& n : inputs[0].named) {
+                    add(out, derived(s.feature_id, role + "/start", {n.ref}),
+                        tool.FirstShape(n.shape), {n.ref});
+                    add(out, derived(s.feature_id, role + "/end", {n.ref}), tool.LastShape(n.shape),
+                        {n.ref});
+                }
+            };
+            if (s.operation == "ROTATE_FACE") {
+                const gp_Ax1 axis(point(p.origin), direction(p.direction));
+                if (!std::isfinite(p.angle) || p.angle <= 0 || p.angle >= M_PI / 2 ||
+                    !surface.Plane().Contains(axis, tolerance, Precision::Angular()))
+                    throw std::invalid_argument("DIRECT_EDIT_HINGE_INVALID");
+                // X is the signed velocity along the requested material normal.
+                // An interior hinge would add and remove material in one turn.
+                gp_Trsf local;
+                local.SetTransformation(gp_Ax3(axis.Location(), gp_Dir(normal),
+                                               gp_Dir(normal.Crossed(gp_Vec(axis.Direction())))));
+                Bnd_Box bounds;
+                BRepBndLib::AddOptimal(face.Moved(TopLoc_Location(local)), bounds, false, false);
+                if (bounds.CornerMin().X() < -tolerance && bounds.CornerMax().X() > tolerance)
+                    throw std::invalid_argument("DIRECT_EDIT_HINGE_INVALID");
+                BRepPrimAPI_MakeRevol revol(face, axis,
+                                            bounds.CornerMax().X() > tolerance ? p.angle : -p.angle,
+                                            Standard_True);
+                sweep(revol, "face-revol");
+            } else {
+                if (s.operation == "TRANSLATE_FACE") {
+                    gp_Vec travel(direction(p.direction));
+                    if (std::abs(normal.Dot(travel)) <= Precision::Angular())
+                        throw std::invalid_argument("DIRECT_EDIT_DIRECTION_TANGENT");
+                    normal = normal.Dot(travel) < 0 ? travel.Reversed() : travel;
+                }
+                BRepPrimAPI_MakePrism prism(face, normal.Multiplied(p.distance), Standard_True);
+                sweep(prism, "face-prism");
             }
         } else {
-            if (surface.GetType() != GeomAbs_Cylinder ||
-                (face.Orientation() == TopAbs_REVERSED) !=
-                    bool(surface.Cylinder().Position().Direct()))
-                throw std::invalid_argument("DIRECT_EDIT_BORE_WALL_REQUIRED");
-            // A full cylindrical land between two normal circular ends admits
-            // an exact annular tool. Slots and intersecting drillings
-            // require separate support.
-            unsigned rims = 0, seams = 0;
-            for (const auto& member : members(face, TopAbs_EDGE)) {
-                const auto edge = TopoDS::Edge(member);
-                if (BRep_Tool::IsClosed(edge, face)) {
-                    ++seams;
-                    continue;
-                }
-                BRepAdaptor_Curve rim(edge);
-                if (rim.GetType() != GeomAbs_Circle ||
-                    !rim.Circle().Axis().IsParallel(surface.Cylinder().Axis(),
-                                                    Precision::Angular()) ||
-                    !BRep_Tool::IsClosed(edge))
-                    throw std::invalid_argument("DIRECT_EDIT_FULL_BORE_REQUIRED");
-                ++rims;
-            }
-            if (seams != 1 || rims != 2)
-                throw std::invalid_argument("DIRECT_EDIT_FULL_BORE_REQUIRED");
-            const double delta = surface.Cylinder().Radius() - 0.5 * p.distance;
-            if (std::abs(delta) <= tolerance || (delta > 0) != (body_operation == "ADD"))
-                throw std::invalid_argument("DIRECT_EDIT_BORE_DIRECTION");
-            BRepOffsetAPI_MakeThickSolid thick;
-            thick.MakeThickSolidBySimple(face, delta);
-            if (!thick.IsDone())
-                throw std::invalid_argument("DIRECT_EDIT_TOOL_FAILED");
-            out.shape = thick.Shape();
-            history(out, inputs[0], thick, s.feature_id, "bore-wall");
+            out = diameter_tool(s.operation == "RESIZE_SHAFT", inputs[0], face, surface,
+                                body_operation, p.distance, s.feature_id);
         }
     } else if (s.operation == "THICKEN") {
         require(1);

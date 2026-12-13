@@ -78,6 +78,21 @@ func testLoftPointLifecycle(t *testing.T, wholeSketch bool) {
 			if preview.Artifact == nil || len(preview.LoftConnections) != 4 || len(preview.LoftSections) != len(request.Feature.Sections) {
 				t.Fatalf("missing loft preview: %+v", preview)
 			}
+			if len(preview.LoftSeams) != len(preview.LoftSections) {
+				t.Fatal("missing seam choices")
+			}
+			for i, section := range preview.LoftSections {
+				seams := preview.LoftSeams[i]
+				if section.Point != nil {
+					if len(seams) != 0 {
+						t.Fatal("point has seams")
+					}
+					continue
+				}
+				if len(seams) != 4 || seams[0].EntityID == "" || seams[0].EntityID == seams[1].EntityID {
+					t.Fatalf("invalid polygon seam choices %+v", seams)
+				}
+			}
 			reread, e := service.GetDocument(t.Context(), view.Document.ID, p6Actor)
 			if e != nil || reread.Document.VersionID != before {
 				t.Fatal("preview mutated Head", e)

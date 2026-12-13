@@ -15,9 +15,10 @@ type CurveChainReference struct {
 	Reversed  bool                 `json:"reversed,omitempty"`
 }
 type SweepDefinition struct {
-	Path       CurveChainReference `json:"path"`
-	FrameMode  string              `json:"frameMode"`
-	CornerMode string              `json:"cornerMode"`
+	AlignProfile bool                `json:"alignProfile,omitempty"`
+	Path         CurveChainReference `json:"path"`
+	FrameMode    string              `json:"frameMode"`
+	CornerMode   string              `json:"cornerMode"`
 }
 
 func sweepChain(model PartModel, f Feature) (Feature, sketchCurveChain, error) {
@@ -95,7 +96,7 @@ func validateSweep(f Feature, earlier map[string]Feature) error {
 		}
 		return nil
 	}
-	if f.Sweep == nil || (f.Sweep.FrameMode != "CORRECTED_FRENET" && f.Sweep.FrameMode != "FRENET") || (f.Sweep.CornerMode != "MITER" && f.Sweep.CornerMode != "G1_ONLY") {
+	if f.Sweep == nil || (f.Sweep.FrameMode != "CORRECTED_FRENET" && f.Sweep.FrameMode != "FRENET" && f.Sweep.FrameMode != "FIXED") || (f.Sweep.CornerMode != "MITER" && f.Sweep.CornerMode != "G1_ONLY") {
 		return fmt.Errorf("%w: SWEEP_DEFINITION_INVALID", ErrValidation)
 	}
 	if p := f.Sweep.Path; !validChainFollow(p.Follow, p.EntityIDs) || p.Follow != "" && (p.Direction == nil || p.Direction.EntityID != p.EntityIDs[0]) {
@@ -130,7 +131,7 @@ func (service *Service) sweepPath(ctx context.Context, model PartModel, f Featur
 		if err != nil {
 			return nil, err
 		}
-		return &geometry.SweepPath{ExactPath: source, FrameMode: f.Sweep.FrameMode, CornerMode: f.Sweep.CornerMode}, nil
+		return &geometry.SweepPath{ExactPath: source, FrameMode: f.Sweep.FrameMode, CornerMode: f.Sweep.CornerMode, AlignProfile: f.Sweep.AlignProfile}, nil
 	}
 	source, chain, err := sweepChain(model, f)
 	if err != nil {
@@ -140,5 +141,60 @@ func (service *Service) sweepPath(ctx context.Context, model PartModel, f Featur
 	if !ok {
 		return nil, fmt.Errorf("%w: SWEEP_PATH_SUPPORT_UNAVAILABLE", ErrValidation)
 	}
-	return &geometry.SweepPath{SketchID: source.ID, ChainID: chain.ID, Curves: chain.Curves, PlaneOrigin: origin, PlaneUDirection: u, PlaneNormal: normal, Closed: chain.Closed, FrameMode: f.Sweep.FrameMode, CornerMode: f.Sweep.CornerMode}, nil
+	return &geometry.SweepPath{SketchID: source.ID, ChainID: chain.ID, Curves: chain.Curves, PlaneOrigin: origin, PlaneUDirection: u, PlaneNormal: normal, Closed: chain.Closed, FrameMode: f.Sweep.FrameMode, CornerMode: f.Sweep.CornerMode, AlignProfile: f.Sweep.AlignProfile}, nil
+}
+
+func supportSweep(path CurveChainReference) Feature {
+	return Feature{Type: "SWEEP", Sweep: &SweepDefinition{Path: path, FrameMode: "CORRECTED_FRENET", CornerMode: "MITER"}}
+}
+
+func (s *Service) pathSupport(ctx context.Context, id string, model PartModel, path CurveChainReference, reference *[3]float64) (SketchSupport, error) {
+	f := supportSweep(path)
+	if err := resolveSweepDirection(model, &f); err != nil {
+		return SketchSupport{}, err
+	}
+	earlier := map[string]Feature{}
+	for _, src := range model.Features {
+		earlier[src.ID] = src
+	}
+	if err := validateSweep(f, earlier); err != nil {
+		return SketchSupport{}, err
+	}
+	input, err := s.sweepPath(ctx, model, f)
+	if err != nil {
+		return SketchSupport{}, err
+	}
+	origin, normal, err := s.worker.ResolveSweepFrame(ctx, id+"/sweep-frame", input)
+	if err != nil {
+		return SketchSupport{}, fmt.Errorf("%w: SWEEP_PATH_FRAME_FAILED: %v", ErrValidation, err)
+	}
+	if reference == nil {
+		axis, ok := stableSupportX(normal, [3]float64{})
+		if !ok {
+			return SketchSupport{}, fmt.Errorf("%w: SWEEP_PATH_SINGULAR", ErrValidation)
+		}
+		reference = &axis
+	} else if _, ok := normalize3(cross3(normal, *reference)); !ok {
+		// A new fallback axis would silently rotate an existing section.
+		return SketchSupport{}, fmt.Errorf("%w: SWEEP_PATH_SINGULAR", ErrValidation)
+	}
+	origin, x, normal, err := validatedSupportFrame(origin, *reference, normal)
+	if err != nil {
+		return SketchSupport{}, err
+	}
+	source := path.SketchID
+	if path.Geometry != nil {
+		source = geometryInputFeatureID(*path.Geometry)
+	}
+	return SketchSupport{Type: "PATH_NORMAL", Plane: "CUSTOM", SweepPath: &f.Sweep.Path, PathReferenceX: reference,
+		SourceFeatureID: source, Origin: origin, Normal: normal, XDirection: x, Status: "CONNECTED", OrientationRule: pathSupportOrientationRule}, nil
+}
+
+const pathSupportOrientationRule = "PATH_TANGENT_PROJECT_REFERENCE_X"
+
+func currentSupportOrientation(s SketchSupport) bool {
+	if s.Type == "PATH_NORMAL" {
+		return s.OrientationRule == pathSupportOrientationRule
+	}
+	return s.OrientationRule == sketchSupportOrientationRule
 }

@@ -71,6 +71,15 @@ func featureInputs(f Feature) []featureInput {
 			add("STAGE", p.SourceFeatureID, "", nil)
 		}
 	}
+	if f.Sketch != nil && f.Sketch.Support.SweepPath != nil {
+		p := f.Sketch.Support.SweepPath
+		if p.Geometry != nil {
+			add("PATH_NORMAL", geometryInputFeatureID(*p.Geometry), "", nil)
+		}
+		for _, id := range p.EntityIDs {
+			add("PATH_NORMAL", p.SketchID, id, nil)
+		}
+	}
 	if f.Sweep != nil {
 		if f.Sweep.Path.Geometry != nil {
 			add("SWEEP_PATH", geometryInputFeatureID(*f.Sweep.Path.Geometry), "", nil)

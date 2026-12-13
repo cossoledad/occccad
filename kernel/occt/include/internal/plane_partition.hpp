@@ -15,6 +15,6 @@ struct PlanePartition {
 
 PlanePartition partition_solid(const TopoDS_Shape& input, const gp_Pln& plane,
                                const TopoDS_Shape& componentFace = {}, bool keepOther = false,
-                               bool keepNegative = false);
+                               bool keepNegative = false,const TopoDS_Shape& surface = {});
 
 }  // namespace occccad::kernel::detail

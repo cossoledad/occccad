@@ -5,14 +5,14 @@ import {CommandInputError} from '../../cad/command/operation-failure';
 import {geometryFeatureNames} from '../../cad/presentation/engineering-text';
 export const geometryNames=geometryFeatureNames;
 export const geometryCommands=(Object.keys(geometryNames) as GeometryKind[]).filter(kind=>kind!=="IMPORTED").map(kind=>({kind,id:`geometry.${kind.toLowerCase().replaceAll('_','-')}`}));
-export const directFaceKind=(kind:GeometryKind)=>kind==='MOVE_PLANAR_FACE'||kind==='RESIZE_BORE';
+export const directFaceKind=(kind:GeometryKind)=>['MOVE_PLANAR_FACE','RESIZE_BORE','RESIZE_SHAFT','TRANSLATE_FACE','ROTATE_FACE'].includes(kind);
 export const geometryBodyKind=(kind:GeometryKind)=>directFaceKind(kind)||kind==='CYLINDRICAL_WRAP'||kind==='THICKEN'||kind==='SECTION_SOLID'||kind==='CLOSE_SURFACE';
 export const geometryMultipleKind=(kind:GeometryKind)=>['COMPOSITE','SECTION_SOLID','SURFACE_LOFT','SURFACE_FILL','SURFACE_JOIN','SURFACE_SEW'].includes(kind);
 export function defaultGeometricFeature(kind:GeometryKind):Feature{
- const geometry:GeometricFeatureDefinition={kind,inputs:[],parameters:{direction:[0,0,0],origin:[0,0,0],distance:kind==='HELIX'?5:kind==='CYLINDRICAL_WRAP'?1:kind==='MOVE_PLANAR_FACE'?1:kind==='RESIZE_BORE'?10:['THICKEN','SURFACE_OFFSET'].includes(kind)?2:20,angle:kind==='HELIX'||kind==='SURFACE_REVOLVE'?360:45,start:kind==='TRIM'?.2:.5,end:.8,side:'END',tension:1}};
+ const geometry:GeometricFeatureDefinition={kind,inputs:[],parameters:{direction:[0,0,0],origin:[0,0,0],distance:kind==='HELIX'?5:kind==='CYLINDRICAL_WRAP'?1:['MOVE_PLANAR_FACE','TRANSLATE_FACE'].includes(kind)?1:['RESIZE_BORE','RESIZE_SHAFT'].includes(kind)?10:['THICKEN','SURFACE_OFFSET'].includes(kind)?2:20,angle:kind==='HELIX'||kind==='SURFACE_REVOLVE'?360:45,start:kind==='TRIM'?.2:.5,end:.8,side:'END',tension:1}};
  if(['LINE','CIRCLE','ARC','SPLINE'].includes(kind))geometry.curve={points:Array.from({length:kind==='LINE'?2:kind==='SPLINE'?0:1},()=>({id:randomUUID(),position:[0,0,0]})),normal:[0,0,0],xDirection:[0,0,0],radius:10,startAngle:0,endAngle:90};
  if(kind.startsWith('SURFACE_')&&kind!=='SURFACE_EXTRUDE'||kind==='SECTION_SOLID'||kind==='CLOSE_SURFACE')geometry.surface={ruled:false,frameMode:kind==='SURFACE_SWEEP'?'CORRECTED_FRENET':undefined};
- return {id:'',type:geometryBodyKind(kind)?kind as 'CYLINDRICAL_WRAP'|'SECTION_SOLID'|'THICKEN'|'CLOSE_SURFACE'|'RESIZE_BORE'|'MOVE_PLANAR_FACE':'GEOMETRY',...(geometryBodyKind(kind)?{operation:directFaceKind(kind)?'REMOVE' as const:'NEW_BODY' as const}:{}),geometry};
+ return {id:'',type:geometryBodyKind(kind)?kind as 'CYLINDRICAL_WRAP'|'SECTION_SOLID'|'THICKEN'|'CLOSE_SURFACE'|'RESIZE_BORE'|'RESIZE_SHAFT'|'TRANSLATE_FACE'|'ROTATE_FACE'|'MOVE_PLANAR_FACE':'GEOMETRY',...(geometryBodyKind(kind)?{operation:directFaceKind(kind)?'REMOVE' as const:'NEW_BODY' as const}:{}),geometry};
 }
 export function geometryInputRoles(kind:GeometryKind):Array<{label:string;role:'curve'|'surface'|'geometry'|'plane';selection?:'RESULT'}>{
  if(['LINE','CIRCLE','ARC','SPLINE'].includes(kind))return [];
@@ -23,7 +23,7 @@ export function geometryInputRoles(kind:GeometryKind):Array<{label:string;role:'
  if(kind==='SURFACE_BOUNDARY')return ['第一边','第二边','第三边','第四边'].map(label=>({label,role:'curve' as const}));
  if(kind==='SURFACE_BLEND')return [{label:'第一边界',role:'curve'},{label:'第二边界',role:'curve'}];
  if(kind==='SURFACE_FILL')return [{label:'边界',role:'curve'}];
- if(directFaceKind(kind))return [{label:kind==='RESIZE_BORE'?'圆柱孔壁':'平面',role:'surface'}];
+ if(directFaceKind(kind))return [{label:kind==='RESIZE_BORE'?'圆柱孔壁':kind==='RESIZE_SHAFT'?'圆柱轴面':'平面',role:'surface'}];
  if(kind==='CLOSE_SURFACE')return [{label:'曲面',role:'surface',selection:'RESULT'}];
  if(['SURFACE_JOIN','SURFACE_SEW','SURFACE_OFFSET'].includes(kind))return [{label:'曲面',role:'surface'}];
  if(kind==='SURFACE_TRIM')return [{label:'曲面',role:'surface'},{label:'切割对象',role:'geometry'}];
@@ -99,8 +99,8 @@ export function geometryReady(d:GeometricFeatureDefinition):boolean{
  if(d.surface?.boundaries?.some(c=>c.continuity!=='G0'&&!c.support))return false;
  if(['LINE','SPLINE','CIRCLE','ARC'].includes(d.kind)&&!d.curve)return false;
  if(d.curve){if(d.curve.points.length<(d.kind==='LINE'||d.kind==='SPLINE'?2:1)||d.curve.points.some(p=>!pointInput(p)))return false;if(['CIRCLE','ARC'].includes(d.kind)&&!d.curve.support)return false}
- if(['SURFACE_EXTRUDE','TRANSLATE','PROJECT'].includes(d.kind)&&!d.direction)return false;
- if(['ROTATE','SURFACE_REVOLVE'].includes(d.kind)&&!d.axis||d.kind==='MIRROR'&&!d.mirrorPlane)return false;
+ if(['SURFACE_EXTRUDE','TRANSLATE','TRANSLATE_FACE','PROJECT'].includes(d.kind)&&!d.direction)return false;
+ if(['ROTATE','ROTATE_FACE','SURFACE_REVOLVE'].includes(d.kind)&&!d.axis||d.kind==='MIRROR'&&!d.mirrorPlane)return false;
  return true;
 }
 export type GeometryField={slot:string;label:string;unit:'mm'|'deg'|'';value:number;set:(n:number)=>void};
@@ -111,9 +111,9 @@ export function geometryFields(d:GeometricFeatureDefinition):GeometryField[]{
  if(d.kind==='SPLINE'&&d.curve?.knots?.length&&d.curve.weights?.length===d.curve.points.length)d.curve.points.forEach((p,i)=>add(`weight:${p.id}`,`权重 ${i+1}`,'',d.curve!.weights![i],n=>d.curve!.weights![i]=n));
  if(d.kind==='HELIX'){add('distance','螺距','mm',d.parameters.distance,n=>d.parameters.distance=n);add('angle','旋转角','deg',d.parameters.angle,n=>d.parameters.angle=n)}
  if(d.kind==='CYLINDRICAL_WRAP')add('distance','厚度','mm',d.parameters.distance,n=>d.parameters.distance=n);
- if(directFaceKind(d.kind))add('distance',d.kind==='RESIZE_BORE'?'目标直径':'移动距离','mm',d.parameters.distance,n=>d.parameters.distance=n);
+ if(directFaceKind(d.kind)&&d.kind!=='ROTATE_FACE')add('distance',['RESIZE_BORE','RESIZE_SHAFT'].includes(d.kind)?'目标直径':'移动距离','mm',d.parameters.distance,n=>d.parameters.distance=n);
  if(['SURFACE_EXTRUDE','THICKEN','TRANSLATE','OFFSET','EXTEND','SURFACE_EXTEND','SURFACE_OFFSET'].includes(d.kind))add('distance',d.kind==='THICKEN'?'厚度':['SURFACE_EXTRUDE','SURFACE_EXTEND'].includes(d.kind)?'长度':'距离','mm',d.parameters.distance,n=>d.parameters.distance=n);
- if(['ROTATE','SURFACE_REVOLVE'].includes(d.kind))add('angle','角度','deg',d.parameters.angle,n=>d.parameters.angle=n);
+ if(['ROTATE','ROTATE_FACE','SURFACE_REVOLVE'].includes(d.kind))add('angle','角度','deg',d.parameters.angle,n=>d.parameters.angle=n);
  if(['POINT_ON_CURVE','SPLIT','TRIM'].includes(d.kind))add('start',d.kind==='TRIM'?'起始比例':'弧长比例','',d.parameters.start,n=>d.parameters.start=n);
  if(d.kind==='TRIM')add('end','终止比例','',d.parameters.end,n=>d.parameters.end=n);
  if(d.surface){d.surface.boundaries?.forEach(c=>{if(c.continuity!=='G0')add(`tension:${c.id}`,'张力','',c.tension,n=>c.tension=n)})}

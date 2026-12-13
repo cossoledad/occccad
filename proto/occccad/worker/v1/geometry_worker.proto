@@ -21,6 +21,7 @@ service GeometryWorker {
     rpc AnalyzeBooleanRegions(AnalyzeBooleanRegionsRequest) returns (AnalyzeBooleanRegionsResponse);
 
     // Pure correspondence resolution; accepted choices belong to the feature definition.
+    rpc ResolveSweepFrame(ResolveSweepFrameRequest) returns (ResolveSweepFrameResponse);
     rpc ResolveLoftCorrespondence(ResolveLoftCorrespondenceRequest) returns (ResolveLoftCorrespondenceResponse);
 
     // Solve one immutable, domain-owned 2D sketch. PlaneGCS remains an
@@ -719,7 +720,20 @@ message BooleanRegionCell {
     EvaluatePartResponse geometry = 4;
 }
 message AnalyzeBooleanRegionsResponse { repeated BooleanRegionCell regions = 1; }
+message ResolveSweepFrameRequest {
+    string request_id = 1;
+    SweepPathSpec path = 2;
+}
+message ResolveSweepFrameResponse {
+    Vec3 origin = 1;
+    Vec3 normal = 2;
+}
+message LoftGuide {
+    GeometryFeatureInput curve = 1;
+    repeated string anchors = 2; // outgoing profile edge per section in directed order
+}
 message ResolveLoftCorrespondenceRequest {
+    repeated LoftGuide guides = 3;
     string request_id = 1;
     repeated LoftSectionSpec sections = 2;
 }
@@ -729,7 +743,13 @@ message LoftLoopCorrespondence {
     bool reversed = 3;
     double seam_angle = 4;
 }
+message LoftSeamChoice {
+    string entity_id = 1;
+    double angle = 2; // radians, along the accepted circular boundary
+}
 message LoftCorrespondence {
+    repeated string guide_anchors = 7;
+    repeated LoftSeamChoice seam_choices = 6; // transient, aligned with boundary_points
     LoftLoopCorrespondence bore = 5;
     repeated Vec3 boundary_points = 4;
     string seam_entity_id = 1;
@@ -845,6 +865,8 @@ message ProfilePadSpec {
       double radius = 2;
     }
     repeated FilletStation fillet_stations = 67;
+    GeometryFeatureInput split_surface = 68;
+    repeated LoftGuide loft_guides = 69;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
 
 
@@ -879,8 +901,9 @@ message SweepPathSpec {
     Vec3 plane_normal = 5;
     Vec3 plane_u_direction = 6;
     bool closed = 7;
-    string frame_mode = 8; // CORRECTED_FRENET | FRENET
+    string frame_mode = 8; // CORRECTED_FRENET | FRENET | FIXED
     string corner_mode = 9; // G1_ONLY | MITER (line corners)
+    bool align_profile = 11; // rigidly place sketch origin and normal at the start
     GeometryFeatureInput exact_path = 10; // finite 3D wire result, exclusive with curves
 }
 
@@ -1464,6 +1487,10 @@ message FaceInfo {
     int32 surface_type = 2;
     BoundingBox bbox = 3;
     repeated TopologyProperty properties = 4;
+    // Candidate local IDs are valid only in this artifact, never model inputs.
+    string recognized_kind = 5;
+    repeated uint64 coaxial_faces = 6;
+    repeated uint64 tangent_faces = 7;
 }
 
 message EdgeInfo {

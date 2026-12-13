@@ -3206,7 +3206,7 @@ export class CadViewportEngine {
     if (feature.evaluationStatus === "BLOCKED" || support?.status === "BLOCKED" || support?.status === "FAILED_SUPPORT") return;
     const datum = sourceView?.datumPlanes?.find((candidate) => candidate.id === support?.datumPlaneId)
       ?? sourceView?.artifact?.visualization.referenceGeometry.datumPlanes?.find((candidate) => candidate.id === support?.datumPlaneId);
-    const facePlane: SketchPlane | undefined = (support?.type === "PLANAR_FACE" || support?.placement) &&
+    const facePlane: SketchPlane | undefined = (support?.type === "PLANAR_FACE" || support?.type==="PATH_NORMAL" || support?.placement) &&
       support.origin && support.normal && support.xDirection
       ? { datumPlaneId: support.datumPlaneId??`face:${support.persistentSelection?.anchor.featureId ?? feature.id}`, plane: "CUSTOM",
           origin: support.origin, normal: support.normal, uDirection: support.xDirection }
@@ -3812,10 +3812,20 @@ export class CadViewportEngine {
         group.position.fromArray(this.editContext.translation??[0,0,0]);
         group.quaternion.fromArray(this.editContext.rotation??[0,0,0,1]);
       }
-      for(const line of session.connectionLines){
+      session.connectionLines.forEach((line,index)=>{
         const points=line.map(p=>new THREE.Vector3(...p));
-        group.add(makeSketchOverlayLine(points,0x418de8,1.5,true));
-      }
+        const active=index===session.activeConnection;
+        // Draw in the transparent overlay pass, after the solid preview.
+        const link=makeSketchOverlayLine(points,active?0xf2941a:0x418de8,active?3:1.5,!active);
+        link.renderOrder=active?113:112;
+        group.add(link);
+        if(active){
+          const vertices=new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
+            new THREE.PointsMaterial({color:0xf2941a,size:8,sizeAttenuation:false,depthTest:false,depthWrite:false,transparent:true,toneMapped:false}));
+          vertices.renderOrder=115;
+          group.add(vertices);
+        }
+      });
       this.helpers.add(group);this.loftConnections=group;
       updateHighlightLineResolution(group,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);
     }

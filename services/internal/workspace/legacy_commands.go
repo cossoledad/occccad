@@ -292,6 +292,18 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			return "", nil, err
 		}
 		normalizePartModel(&model)
+		if request.SweepPath != nil {
+			if request.TargetKind != "" || request.Plane != "" || request.DatumPlaneID != "" {
+				return "", nil, fmt.Errorf("%w: SWEEP_PATH_VARIANT_AMBIGUOUS", ErrValidation)
+			}
+			support, err := service.pathSupport(ctx, request.RequestID, model, *request.SweepPath, nil)
+			if err != nil {
+				return "", nil, err
+			}
+			sketch := &SketchFeature{SchemaVersion: SketchSchemaVersion, Support: support, Entities: []SketchEntity{}, Constraints: []SketchConstraint{}, Solve: SketchSolveState{Status: "EMPTY", DefinitionStatus: "EMPTY"}}
+			feature := Feature{BodyID: request.BodyID, GeometricalSetID: request.GeometricalSetID, ID: commandEntityID("sketch", request.RequestID), Type: "SKETCH", Name: numberedFeatureName(model.Features, "SKETCH", "Sketch"), Plane: "CUSTOM", Sketch: sketch}
+			return typeCreateSketch, createFeaturePayload{OwnerKind: request.SketchOwnerKind, Feature: feature, AfterFeatureID: request.AfterFeatureID, InsertionVersionID: request.VersionID, InsertionGeometryKey: request.GeometryKey}, nil
+		}
 		if strings.EqualFold(request.TargetKind, "FACE") {
 			sourceVersionID := strings.TrimSpace(request.VersionID)
 			if sourceVersionID == "" {
@@ -674,7 +686,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 				return "", nil, err
 			}
 			feature.ID = commandEntityID(strings.ToLower(feature.Type), request.RequestID)
-			feature.Name = numberedFeatureName(model.Features, feature.Type, map[string]string{"LOFT": "Loft", "HOLE": "Hole", "SWEEP": "Sweep", "CYLINDRICAL_WRAP": "Wrap", "SECTION_SOLID": "SectionSolid", "THICKEN": "Thicken", "CLOSE_SURFACE": "CloseSurface", "MOVE_PLANAR_FACE": "MoveFace", "RESIZE_BORE": "BoreDiameter"}[feature.Type])
+			feature.Name = numberedFeatureName(model.Features, feature.Type, map[string]string{"LOFT": "Loft", "HOLE": "Hole", "SWEEP": "Sweep", "CYLINDRICAL_WRAP": "Wrap", "SECTION_SOLID": "SectionSolid", "THICKEN": "Thicken", "CLOSE_SURFACE": "CloseSurface", "MOVE_PLANAR_FACE": "MoveFace", "RESIZE_BORE": "BoreDiameter", "RESIZE_SHAFT": "ShaftDiameter", "TRANSLATE_FACE": "TranslateFace", "ROTATE_FACE": "RotateFace"}[feature.Type])
 			if err := service.qualifyLoftBoundaries(ctx, documentID, &feature); err != nil {
 				return "", nil, err
 			}

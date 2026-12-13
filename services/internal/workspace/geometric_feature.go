@@ -111,7 +111,7 @@ type GeometricFeatureDefinition struct {
 var geometryKinds = map[string]int{
 	"IMPORTED": 0, "LINE": 0, "CIRCLE": 0, "ARC": 0, "SPLINE": 0,
 	"POINT_ON_CURVE": 1, "EXTRACT": 1, "BOUNDARY": 1, "COMPOSITE": -1,
-	"SURFACE_EXTRUDE": 1, "SURFACE_REVOLVE": 1, "THICKEN": 1, "MOVE_PLANAR_FACE": 1, "RESIZE_BORE": 1,
+	"SURFACE_EXTRUDE": 1, "SURFACE_REVOLVE": 1, "THICKEN": 1, "MOVE_PLANAR_FACE": 1, "RESIZE_BORE": 1, "RESIZE_SHAFT": 1, "TRANSLATE_FACE": 1, "ROTATE_FACE": 1,
 	"TRANSLATE": 1, "ROTATE": 1, "MIRROR": 1,
 	"SPLIT": 1, "TRIM": 1, "EXTEND": 1, "G1_CONNECT": 2,
 	"OFFSET": 2, "PROJECT": 2, "INTERSECTION": 2,
@@ -233,7 +233,7 @@ func validateGeometricFeature(f Feature, earlier map[string]Feature, model PartM
 	if d.Curve != nil && d.Curve.Support != nil && !slices.Contains([]string{"CIRCLE", "ARC"}, d.Kind) {
 		return fmt.Errorf("%w: GEOMETRY_REFERENCE_ROLE_INVALID", ErrValidation)
 	}
-	if d.Direction != nil && !slices.Contains([]string{"SURFACE_EXTRUDE", "TRANSLATE", "PROJECT"}, d.Kind) || d.Axis != nil && d.Kind != "ROTATE" && d.Kind != "SURFACE_REVOLVE" || d.MirrorPlane != nil && d.Kind != "MIRROR" {
+	if d.Direction != nil && !slices.Contains([]string{"SURFACE_EXTRUDE", "TRANSLATE", "TRANSLATE_FACE", "PROJECT"}, d.Kind) || d.Axis != nil && d.Kind != "ROTATE" && d.Kind != "ROTATE_FACE" && d.Kind != "SURFACE_REVOLVE" || d.MirrorPlane != nil && d.Kind != "MIRROR" {
 		return fmt.Errorf("%w: GEOMETRY_REFERENCE_ROLE_INVALID", ErrValidation)
 	}
 	for _, reference := range geometryReferences(d) {
@@ -257,9 +257,15 @@ func validateGeometricFeature(f Feature, earlier map[string]Feature, model PartM
 	if d.Kind == "CYLINDRICAL_WRAP" && (d.Inputs[0].Kind != "SKETCH" || !positiveFinite(d.Parameters.Distance)) {
 		return fmt.Errorf("%w: WRAP_SKETCH_AND_DEPTH_REQUIRED", ErrValidation)
 	}
-	if d.Kind == "MOVE_PLANAR_FACE" || d.Kind == "RESIZE_BORE" {
+	if slices.Contains([]string{"MOVE_PLANAR_FACE", "RESIZE_BORE", "RESIZE_SHAFT", "TRANSLATE_FACE", "ROTATE_FACE"}, d.Kind) {
+		if d.Kind == "ROTATE_FACE" && (d.Axis == nil || !positiveFinite(d.Parameters.Angle) || d.Parameters.Angle >= 90) {
+			return fmt.Errorf("%w: DIRECT_EDIT_HINGE_INVALID", ErrValidation)
+		}
+		if d.Kind == "TRANSLATE_FACE" && d.Direction == nil {
+			return fmt.Errorf("%w: DIRECT_EDIT_DIRECTION_REQUIRED", ErrValidation)
+		}
 		pick := d.Inputs[0].Selection
-		if (f.Operation != "ADD" && f.Operation != "REMOVE") || d.Inputs[0].Kind != "TOPOLOGY" || d.Inputs[0].Reversed || pick == nil || pick.Selection.ExpectedType != "FACE" || pick.Selection.SourceBodyID != f.BodyID || pick.Selection.SourceResult != nil || d.Parameters.Distance <= 0 {
+		if (f.Operation != "ADD" && f.Operation != "REMOVE") || d.Inputs[0].Kind != "TOPOLOGY" || d.Inputs[0].Reversed || pick == nil || pick.Selection.ExpectedType != "FACE" || pick.Selection.SourceBodyID != f.BodyID || pick.Selection.SourceResult != nil || d.Kind != "ROTATE_FACE" && !positiveFinite(d.Parameters.Distance) {
 			return fmt.Errorf("%w: DIRECT_EDIT_SINGLE_BODY_FACE_REQUIRED", ErrValidation)
 		}
 	}
@@ -437,9 +443,9 @@ func geometryParameters(d *GeometricFeatureDefinition) []geometricParameter {
 		add("angle", "Winding angle", "deg", &d.Parameters.Angle)
 	case "CYLINDRICAL_WRAP":
 		add("distance", "Depth", "mm", &d.Parameters.Distance)
-	case "MOVE_PLANAR_FACE":
+	case "MOVE_PLANAR_FACE", "TRANSLATE_FACE":
 		add("distance", "Offset", "mm", &d.Parameters.Distance)
-	case "RESIZE_BORE":
+	case "RESIZE_BORE", "RESIZE_SHAFT":
 		add("distance", "Diameter", "mm", &d.Parameters.Distance)
 	case "SURFACE_EXTRUDE", "THICKEN", "TRANSLATE", "OFFSET", "EXTEND", "SURFACE_EXTEND", "SURFACE_OFFSET":
 		add("distance", "Distance", "mm", &d.Parameters.Distance)
@@ -447,7 +453,7 @@ func geometryParameters(d *GeometricFeatureDefinition) []geometricParameter {
 	if (d.Kind == "ROTATE" || d.Kind == "MIRROR") && d.Axis == nil && d.MirrorPlane == nil {
 		vector("origin", &d.Parameters.Origin, "mm")
 	}
-	if d.Kind == "ROTATE" || d.Kind == "SURFACE_REVOLVE" {
+	if d.Kind == "ROTATE" || d.Kind == "ROTATE_FACE" || d.Kind == "SURFACE_REVOLVE" {
 		add("angle", "Angle", "deg", &d.Parameters.Angle)
 	}
 	if d.Kind == "POINT_ON_CURVE" || d.Kind == "SPLIT" || d.Kind == "TRIM" {
@@ -935,7 +941,7 @@ func qualifyGeometryInputs(documentID string, f Feature) error {
 	return nil
 }
 func geometryKindLabel(kind string) string {
-	labels := map[string]string{"LINE": "直线", "CIRCLE": "圆", "ARC": "圆弧", "SPLINE": "样条", "POINT_ON_CURVE": "曲线上点", "EXTRACT": "提取", "BOUNDARY": "边界", "COMPOSITE": "复合曲线", "SURFACE_EXTRUDE": "拉伸曲面", "THICKEN": "加厚", "MOVE_PLANAR_FACE": "移动平面", "RESIZE_BORE": "修改孔径", "TRANSLATE": "平移", "ROTATE": "旋转", "MIRROR": "镜像", "SPLIT": "分割", "TRIM": "裁剪", "EXTEND": "延伸", "G1_CONNECT": "连接曲线", "OFFSET": "偏移曲线", "PROJECT": "投影", "INTERSECTION": "交线", "SURFACE_SWEEP": "曲面扫掠", "HELIX": "螺旋线", "CYLINDRICAL_WRAP": "圆柱包覆", "SECTION_SOLID": "多截面实体", "SURFACE_LOFT": "曲面放样", "SURFACE_FILL": "填充曲面", "SURFACE_TRIM": "裁剪曲面", "SURFACE_EXTEND": "延长曲面", "SURFACE_JOIN": "连接曲面", "SURFACE_SEW": "缝合曲面", "SURFACE_OFFSET": "偏移曲面", "CLOSE_SURFACE": "封闭曲面", "SURFACE_BOUNDARY": "边界曲面", "SURFACE_BLEND": "桥接曲面"}
+	labels := map[string]string{"LINE": "直线", "CIRCLE": "圆", "ARC": "圆弧", "SPLINE": "样条", "POINT_ON_CURVE": "曲线上点", "EXTRACT": "提取", "BOUNDARY": "边界", "COMPOSITE": "复合曲线", "SURFACE_EXTRUDE": "拉伸曲面", "THICKEN": "加厚", "MOVE_PLANAR_FACE": "移动平面", "RESIZE_BORE": "修改孔径", "RESIZE_SHAFT": "修改轴径", "TRANSLATE_FACE": "平移面", "ROTATE_FACE": "旋转平面", "TRANSLATE": "平移", "ROTATE": "旋转", "MIRROR": "镜像", "SPLIT": "分割", "TRIM": "裁剪", "EXTEND": "延伸", "G1_CONNECT": "连接曲线", "OFFSET": "偏移曲线", "PROJECT": "投影", "INTERSECTION": "交线", "SURFACE_SWEEP": "曲面扫掠", "HELIX": "螺旋线", "CYLINDRICAL_WRAP": "圆柱包覆", "SECTION_SOLID": "多截面实体", "SURFACE_LOFT": "曲面放样", "SURFACE_FILL": "填充曲面", "SURFACE_TRIM": "裁剪曲面", "SURFACE_EXTEND": "延长曲面", "SURFACE_JOIN": "连接曲面", "SURFACE_SEW": "缝合曲面", "SURFACE_OFFSET": "偏移曲面", "CLOSE_SURFACE": "封闭曲面", "SURFACE_BOUNDARY": "边界曲面", "SURFACE_BLEND": "桥接曲面"}
 	if label := labels[kind]; label != "" {
 		return label
 	}
@@ -1063,4 +1069,16 @@ func (s *Service) geometryPointPosition(ctx context.Context, requestID string, m
 		return [3]float64{}, nil, fmt.Errorf("%w: CURVE_POINT_COORDINATES_UNAVAILABLE", ErrValidation)
 	}
 	return *properties.Point, []*workerv1.SemanticTopologyRef{point.SemanticRef}, nil
+}
+
+func (s *Service) loftGuideInputs(ctx context.Context, id string, model PartModel, guides []LoftGuide) ([]*workerv1.LoftGuide, error) {
+	var result []*workerv1.LoftGuide
+	for i, guide := range guides {
+		source, err := s.geometrySource(ctx, fmt.Sprintf("%s/guide/%d", id, i), model, guide.Curve)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, &workerv1.LoftGuide{Curve: source, Anchors: guide.Anchors})
+	}
+	return result, nil
 }

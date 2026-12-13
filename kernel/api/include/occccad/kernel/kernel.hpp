@@ -174,6 +174,13 @@ struct SweepPathSpec {
     bool closed{};
     std::string frame_mode{"CORRECTED_FRENET"}, corner_mode{"MITER"};
     std::shared_ptr<GeometryFeatureInput> exact_path;
+    bool align_profile{};
+};
+struct SweepStartFrame { Vec3 origin, normal; };
+SweepStartFrame sweep_start_frame(const SweepPathSpec&);
+struct LoftGuide {
+    std::shared_ptr<GeometryFeatureInput> curve;
+    std::vector<std::string> anchors;
 };
 struct BodyToolTopology {
     std::string feature_id, output_slot;
@@ -217,7 +224,11 @@ struct LoftSectionSpec {
     Vec3 point;
     std::optional<LoftLoopCorrespondence> bore;
 };
+std::vector<std::vector<std::string>> loft_guide_anchors(
+    const std::vector<LoftSectionSpec>&, const std::vector<LoftGuide>&);
 std::vector<LoftSectionSpec> resolve_loft_correspondence(const std::vector<LoftSectionSpec>& sections);
+struct LoftSeamChoice { std::string entity_id; double angle{}; };
+std::vector<LoftSeamChoice> loft_seam_choices(const LoftSectionSpec& section, std::size_t count);
 std::vector<std::vector<Vec3>> loft_connection_points(const std::vector<LoftSectionSpec>& resolved_sections);
 struct PatternPlacement {
     std::uint32_t slot{};
@@ -265,6 +276,8 @@ struct ProfilePadSpec {
     FeatureTopologyRef termination_surface, opposite_surface, profile_face;
     std::vector<ProfileOrigin> profile_origins;
     SweepPathSpec sweep_path;
+    std::shared_ptr<GeometryFeatureInput> split_surface;
+    std::vector<LoftGuide> loft_guides;
     LoftBoundarySpec loft_start,loft_end;
     std::vector<HolePositionSpec> hole_positions;
     double drill_tip_angle{0};
@@ -359,6 +372,8 @@ struct FaceInfo {
     int surface_type;  // 0=plane, 1=cylinder, 2=cone, 3=sphere, 4=torus, 5=bspline, -1=other
     BoundingBox bbox;
     std::vector<TopologyProperty> properties;
+    std::string recognized_kind;
+    std::vector<uint64_t> coaxial_faces, tangent_faces;
 };
 
 struct EdgeInfo {
