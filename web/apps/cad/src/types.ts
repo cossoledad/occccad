@@ -190,7 +190,9 @@ export type GeometryBoundaryControl={id:string;boundary:GeometricInput;support?:
 export type GeometrySurfaceDefinition={ruled:boolean;frameMode?:"FRENET"|"CORRECTED_FRENET"|"GUIDE_FRAME"|"GUIDE_BORDER";tolerance?:number;spine?:GeometricInput;guide?:GeometricInput;sections?:GeometrySectionControl[];boundaries?:GeometryBoundaryControl[]};
 export type GeometricFeatureDefinition={toleranceMode?:"AUTO"|"MANUAL";constructionTolerance?:number;secondKeepPoint?:GeometricInput;surface?:GeometrySurfaceDefinition;keepPoint?:GeometricInput;kind:GeometryKind;direction?:GeometricInput;axis?:GeometricInput;mirrorPlane?:GeometricInput;inputs?:GeometricInput[];curve?:{support?:GeometricInput;framePlaneId?:string;points:GeometryControlPoint[];normal:Vec3;xDirection:Vec3;radius?:number;startAngle?:number;endAngle?:number;degree?:number;knots?:number[];multiplicities?:number[];weights?:number[];closed?:boolean};parameters:{direction:Vec3;origin:Vec3;distance:number;angle:number;start:number;end:number;side?:"START"|"END"|"BOTH";tension:number}};
 export type SolidPointReference = (NonNullable<PatternDefinition["centerReference"]> & {geometry?:never}) | {geometry:GeometricInput;sketchId?:never;axisEntityId?:never;reference?:never};
+export type MaterialScope={mode:"SELECTED"|"INTERSECTING";bodyIds?:string[]};
 export type Feature = {
+ materialScope?:MaterialScope;scopeOwnerId?:string;scopeSkipped?:boolean;
  importedAppearance?:SurfaceAppearance;appearance?:SurfaceAppearance;
  geometricalSetId?:string;geometry?:GeometricFeatureDefinition;result?:{id:string;domain:"POINT_SET"|"WIRE_SET"|"SHEET_SET"|"SOLID_SET"|"MIXED_SET";geometryKey:string};
  loftStart?:LoftBoundaryDefinition;loftEnd?:LoftBoundaryDefinition;

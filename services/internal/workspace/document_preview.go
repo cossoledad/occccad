@@ -182,7 +182,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			}
 		} else {
 			geometryKey, err = service.evaluateBodyPrefix(ctx, "preview/"+prepared.requestID, model, bodyID, true)
-			if err != nil && prepared.command.TypeURI == typeEditFeature && (errors.Is(err, ErrValidation) || status.Code(err) == codes.InvalidArgument) {
+			if err != nil && definition.MaterialScope == nil && prepared.command.TypeURI == typeEditFeature && (errors.Is(err, ErrValidation) || status.Code(err) == codes.InvalidArgument) {
 				// A valid solid feature edit can remove a downstream role. Preview the exact target
 				// stage and report the real blocker; commit still evaluates the full model.
 				var payload editFeaturePayload
@@ -237,6 +237,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		var splitResultArtifact *Artifact
 		var outputArtifacts []*Artifact
 		outputBodies := scope.otherBodies
+		outputBodies, membership = scopePreview(beforeModel, model, definition, bodyID, outputBodies, membership)
 		previousOutputs := map[string]bool{}
 		for _, f := range beforeModel.Features {
 			if definition.ID != "" && f.PatternParentID == definition.ID && !f.Suppressed {
@@ -266,7 +267,12 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			outputArtifacts = append(outputArtifacts, &output)
 			splitVisuals[output.Representations["VISUAL"].ObjectID] = true
 		}
+		seenBodies := map[string]bool{bodyID: true}
 		for _, outputBody := range outputBodies {
+			if seenBodies[outputBody] {
+				continue
+			}
+			seenBodies[outputBody] = true
 			index := bodyIndex(model, outputBody)
 			if index < 0 {
 				return CommandPreview{}, fmt.Errorf("%w: missing preview output Body", ErrValidation)

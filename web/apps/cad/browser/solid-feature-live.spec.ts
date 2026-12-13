@@ -1206,9 +1206,8 @@ test("fillet keeps untouched opposite edge owned by extrusion during real pickin
  const v=await current(page,seed.id),chamfer=v.part.features.at(-1);expect(chamfer.selections[0].selection.anchor.featureId).toBe(seed.base.id);expect(chamfer.selections[0].selection.anchor.outputSlot).toMatch(/^VERTICAL_FROM_PROFILE_ENDPOINTS\//);expect(chamfer.evaluationStatus).toBeFalsy();await page.reload();await expect(page.locator("canvas")).toBeVisible();expect(errors).toEqual([]);
 });
 
-test("insert fillet after an exact base stage before existing chamfer in one history step",async({page},testInfo)=>{
- page.setDefaultTimeout(15_000);const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));await login(page);
- const seed=await page.evaluate(async()=>{
+async function seedInsertionStage(page:Page){
+ return await page.evaluate(async()=>{
   // @ts-ignore production Vite module
   const {restApi:api}=await import("/src/api.ts");let v=await api.createDocument("PART","Insert after solid stage acceptance");const id=v.document.id;
   v=await api.command(id,{type:"CREATE_SKETCH",plane:"XY"});const sketch=v.part!.features.at(-1)!.id;
@@ -1217,10 +1216,132 @@ test("insert fillet after an exact base stage before existing chamfer in one his
   const key=v.part!.bodies[0].geometryKey!;let selection;
   for(let i=1;i<=Number(v.artifacts[key].topology.edges);i++){const p=await api.getTopologyProperties(id,key,"EDGE",i,v.document.versionId);if((p.properties.centroid as number[] | undefined)?.every((x:number,j:number)=>Math.abs(x-[10,10,10][j])<1e-7)){selection=p.persistentSelection;break;}}
   if(!selection)throw Error("chamfer seed edge missing");v=await api.command(id,{type:"CREATE_MODIFY_FEATURE",feature:{type:"CHAMFER",bodyId:base.bodyId,length:1,selections:[{selection,sourceVersionId:v.document.versionId}]}});
-  return {id,base,chamfer:v.part!.features.at(-1)!,version:v.document.versionId,features:v.part!.features,parameters:v.part!.parameters};
+  const find=(n:any):string|undefined=>n.entityId===base.id&&n.capabilities?.includes("INSERT_AFTER")?n.id:n.children?.map(find).find(Boolean);
+  const baseKey=find(v.structureTree);
+  if(!baseKey)throw Error("base feature has no insertion command");
+  return {id,base,baseKey,chamfer:v.part!.features.at(-1)!,version:v.document.versionId,features:v.part!.features,parameters:v.part!.parameters};
  });
+}
+
+async function pinInsertionStage(page:Page,seed:Awaited<ReturnType<typeof seedInsertionStage>>){
+   const revealTree=treeNavigator(page);
+   await revealTree(seed.base.name!,seed.baseKey);
+   await page.locator(`[role=treeitem][data-tree-key=${JSON.stringify(seed.baseKey)}]`).click({button:"right"});
+   await page.getByRole("menuitem",{name:"对象",exact:true}).hover();
+   await page.getByRole("menuitem",{name:"定义为工作对象",exact:true}).click();
+   await expect(page.getByText("工作位置 · Body.1 / "+seed.base.name,{exact:true})).toBeVisible();
+   await expect(page.getByRole("button",{name:"在此位置创建"})).toBeEnabled();
+}
+
+test("Part work position hands the accepted sketch to the editor and continues with a pocket",async({page})=>{
+ await login(page);
+ const seed=await seedInsertionStage(page);
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator("canvas")).toBeVisible();
+ await pinInsertionStage(page,seed);
+ const create=async(name:string)=>{
+   await page.getByRole("button",{name:"在此位置创建"}).click();
+   await page.getByRole("menuitem",{name,exact:true}).click();
+ };
+ await create("草图");
+ const support=page.getByRole("dialog",{name:"创建草图",exact:true});
+ await expect(support).toBeVisible();
+ await page.getByText("XY Plane",{exact:true}).first().click();
+ await support.getByRole("button",{name:confirmCommandName}).click();
+ const finish=page.getByRole("button",{name:"退出草图",exact:true});
+ await expect(finish).toBeVisible();
+ await page.getByRole("button",{name:"正对草图平面",exact:true}).click();
+ await worldScreen(page,[0,0,0]);
+ await openSketchCommand(page,"矩形");
+ await clickReadySketchWorld(page,[-3,-3,0]);
+ await clickWorld(page,[3,3,0]);
+ await expect.poll(async()=>(await current(page,seed.id)).part.features[2].sketch.entities.length).toBe(4);
+ await page.keyboard.press("Escape");
+ await finish.click();
+ const sketch=(await current(page,seed.id)).part.features[2];
+ await expect(page.getByText("工作位置 · Body.1 / "+sketch.name,{exact:true})).toBeVisible();
+ await create("拉伸切除");
+ const pocket=page.getByRole("dialog").filter({has:page.getByRole("group",{name:"插入位置"})});
+ await expect(pocket.getByRole("group",{name:"插入位置"})).toHaveText("Body.1 / "+sketch.name+" 之后");
+ const reverse=pocket.getByRole("switch",{name:"反向",exact:true});
+ if(await reverse.isChecked())await reverse.click();
+ await ready(page,pocket);
+ await pocket.getByRole("button",{name:confirmCommandName}).click();
+ await expect(pocket).toHaveCount(0);
+ const result=await current(page,seed.id);
+ expect(result.part.features[3]).toMatchObject({operation:"REMOVE",profile:sketch.id});
+ expect(result.part.features.at(-1).id).toBe(seed.chamfer.id);
+ // Use the accepted rectangle since a pointer click is quantized to screen pixels.
+ const points=sketch.sketch.entities.flatMap((line:any)=>[line.start,line.end]);
+ const span=(axis:string)=>Math.max(...points.map((p:any)=>p[axis]))-Math.min(...points.map((p:any)=>p[axis]));
+ const area=span("x")*span("y");
+ expect(area).toBeGreaterThan(32);
+ expect(area).toBeLessThan(40);
+ expect(await measuredArtifactVolume(page,result.artifacts[result.part.bodies[0].geometryKey])).toBeCloseTo(7990-area*10,4);
+});
+
+test("Part work position advances across two insertions and returns to the final result",async({page},testInfo)=>{
+ page.setDefaultTimeout(15000);
+ const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));
+ await login(page);
+ const seed=await seedInsertionStage(page);
+ await page.goto(`/documents/${seed.id}`);await expect(page.locator("canvas")).toBeVisible();
+ const pin=()=>pinInsertionStage(page,seed);
+ await pin();
+ const dialog=page.getByRole("dialog",{name:"创建 圆角",exact:true});
+ await openCommand(page,"圆角");
+ await expect(dialog.getByRole("group",{name:"插入位置"})).toHaveText("Body.1 / "+seed.base.name+" 之后");
+ await dialog.getByRole("button",{name:/取\s*消/}).click();
+ await expect(page.getByRole("button",{name:"返回最终结果"})).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
+ let previous=seed.base;
+ for(const x of [10,-10]){
+   if(x===10)await openCommand(page,"圆角");
+   else{
+     await page.getByRole("button",{name:"在此位置创建"}).click();
+     await page.getByRole("menuitem",{name:"圆角",exact:true}).click();
+   }
+   await expect(dialog.getByRole("group",{name:"插入位置"})).toHaveText("Body.1 / "+previous.name+" 之后");
+   await expect(dialog.locator("fieldset.feature-input-fields")).toHaveAttribute("aria-busy","false");
+   await expect.poll(async()=>{
+    const point=await worldScreen(page,[x,-10,10]);
+    return page.evaluate(({x,y})=>{
+     const e=(window as any).__cameraEngine,r=e.renderer.domElement.getBoundingClientRect();
+     return !e.pendingVisualSnapshot&&e.hitTest(x-r.left,y-r.top)?.kind;
+    },point);
+   }).toBe("edge");
+   await clickWorld(page,[x,-10,10]);
+   await expect(dialog.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("1 项",{exact:true})).toBeVisible();
+   await dialog.getByRole("combobox").fill("1");await ready(page,dialog);
+   await dialog.getByRole("button",{name:confirmCommandName}).click();
+   await expect(dialog).toHaveCount(0);
+   const result=await current(page,seed.id);
+   const created=result.part.features.at(-2);
+   expect(created.type).toBe("FILLET");
+   expect(created.selections[0].sourceFeatureId).toBe(previous.id);
+   expect(result.part.features.at(-1).id).toBe(seed.chamfer.id);
+   await expect(page.getByText("工作位置 · Body.1 / "+created.name,{exact:true})).toBeVisible();
+   await expect(page.getByRole("button",{name:"在此位置创建"})).toBeEnabled();
+   previous=created;
+ }
+ const end=await current(page,seed.id);
+ expect(await measuredArtifactVolume(page,end.artifacts[end.part.bodies[0].geometryKey])).toBeCloseTo(7990-40*(1-Math.PI/4),5);
+ await expect(page.locator(".specification-tree-label").filter({hasText:previous.name+" · 工作位置"})).toHaveCount(1);
+ await expect(page.locator(".specification-tree-label").filter({hasText:seed.chamfer.name+" · 后续"})).toHaveCount(1);
+ await page.screenshot({path:testInfo.outputPath("work-position.png")});
+ await page.getByRole("button",{name:"返回最终结果"}).click();
+ expect((await current(page,seed.id)).document.versionId).toBe(end.document.versionId);
+ await pin();
+ await page.getByRole("button",{name:"撤销",exact:true}).click();
+ await expect(page.getByRole("button",{name:"返回最终结果"})).toHaveCount(0);
+ await expect.poll(async()=>(await current(page,seed.id)).part.features.map((f:any)=>f.type)).toEqual(["SKETCH",seed.base.type,"FILLET","CHAMFER"]);
+ expect(errors).toEqual([]);
+});
+
+test("insert fillet after an exact base stage before existing chamfer in one history step",async({page},testInfo)=>{
+ page.setDefaultTimeout(15_000);const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));await login(page);
+ const seed=await seedInsertionStage(page);
  await page.goto(`/documents/${seed.id}`);await expect(page.locator("canvas")).toBeVisible();const revealTree=treeNavigator(page);
- const open=async(kind="圆角")=>{await revealTree(seed.base.name!);await page.getByRole("treeitem",{name:new RegExp(`insert-row-above ${seed.base.name}$`)}).click({button:"right"});await page.getByRole("menuitem",{name:"对象",exact:true}).hover();await page.getByRole("menuitem",{name:/^在此步骤后插入/}).hover();await page.getByRole("menuitem",{name:kind,exact:true}).click();const d=page.getByRole("dialog",{name:`创建 ${kind}`,exact:true});await expect(d).toBeVisible();await expect(d.getByText(`插入位置：Body.1 / ${seed.base.name} 之后`,{exact:true})).toBeVisible();return d;};
+ const open=async(kind="圆角")=>{await revealTree(seed.base.name!);await page.locator(`[role=treeitem][data-tree-key=${JSON.stringify(seed.baseKey)}]`).click({button:"right"});await page.getByRole("menuitem",{name:"对象",exact:true}).hover();await page.getByRole("menuitem",{name:/^在此步骤后插入/}).hover();await page.getByRole("menuitem",{name:kind,exact:true}).click();const d=page.getByRole("dialog",{name:`创建 ${kind}`,exact:true});await expect(d).toBeVisible();await expect(d.getByRole("group",{name:"插入位置"})).toHaveText(`Body.1 / ${seed.base.name} 之后`);return d;};
  let d=await open();await clickWorld(page,[10,-10,10]);await expect(d.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("1 项",{exact:true})).toBeVisible();await d.getByRole("combobox").fill("1");await ready(page,d);expect((await current(page,seed.id)).document.versionId).toBe(seed.version);await page.screenshot({path:testInfo.outputPath("insertion-stage-preview.png")});await d.getByRole("button",{name:/取\s*消/}).click();expect((await current(page,seed.id)).document.versionId).toBe(seed.version);await expect(page.locator("[data-feature-preview]")).toHaveCount(0);
  // A Revision change disposes the temporary insertion context and its picks.
  d=await open("倒角");const peer=await page.context().newPage();await peer.goto("/");const changed=await peer.evaluate(async seed=>{
@@ -3829,4 +3950,62 @@ test("solid quick inputs reuse a parameter and commit a linked dimension",async(
  expect(pad.id).not.toBe(source.id);expect(pad.length).toBe(10);
  const linked=saved.part.parameters.find((p:any)=>p.ownerFeatureId===pad.id&&p.propertySlot==="length");
  expect(linked.source.expression.sourceText).toContain(dimension.key);
+});
+
+test("material scope previews multiple targets and batch replacement preserves unchecked inputs",async({page},testInfo)=>{
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore Vite module
+  const {restApi:api}=await import("/src/api.ts");
+  let v=await api.createDocument("PART","Multiple stock scope");const id=v.document.id;
+  const rectangle=async(x:number,width:number,y:number)=>{
+   v=await api.command(id,{type:"CREATE_SKETCH",plane:"XY"});
+   const sketchId=v.part!.features.at(-1)!.id;
+   v=await api.command(id,{type:"EDIT_SKETCH",sketchId,operations:[{type:"ADD_RECTANGLE",first:{x,y:-y},second:{x:x+width,y}}]});
+   return sketchId;
+  };
+  for(const x of [-10,10]){
+   const sketchId=await rectangle(x,8,5);
+   v=await api.command(id,{type:"CREATE_SOLID_FEATURE",sketchId,generator:"LINEAR_EXTRUDE",operation:x<0?"ADD":"NEW_BODY",length:20});
+  }
+  v=await api.command(id,{type:"CREATE_DATUM_PLANE",name:"Offset4",origin:[0,0,4],normal:[0,0,1],uDirection:[1,0,0]});
+  const plane=v.part!.datumPlanes.at(-1)!;
+  const tool=await rectangle(-12,32,1);
+  return {id,tool,plane,head:v.document.versionId};
+ });
+ await page.goto("/documents/"+seed.id);
+ await expect(page.locator("canvas")).toBeVisible();
+ await treeNavigator(page)("Sketch.3");
+ await page.locator(".specification-tree-label").filter({hasText:/^Sketch\.3$/}).click();
+ await openCommand(page,"切除");
+ const cut=page.getByRole("dialog",{name:"创建 拉伸",exact:true});
+ const option=async(label:string,value:string)=>{
+  await page.getByRole("combobox",{name:label,exact:true}).click();
+  await page.locator(".ant-select-item-option-content:visible").filter({hasText:value}).first().click();
+ };
+ await option("加工范围","所有相交实体");
+ await cut.getByLabel(quantityLabel("长度","mm"),{exact:true}).fill("5");
+ const reversed=cut.getByRole("switch",{name:"反向",exact:true});if(await reversed.isChecked())await reversed.click();
+ await expect(cut.getByText(/加工 2 个实体/)).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
+ await page.screenshot({path:testInfo.outputPath("material-scope.png")});
+ await cut.getByRole("button",{name:confirmCommandName}).click();
+ await expect(cut).toHaveCount(0);
+ const result=await current(page,seed.id);
+ for(const b of result.part.bodies)expect(await measuredArtifactVolume(page,result.artifacts[b.geometryKey])).toBeCloseTo(1520,5);
+ await openCommand(page,"零件依赖");
+ await page.getByRole("button",{name:"批量替换基准面"}).click();
+ const batch=page.getByRole("dialog",{name:"批量替换基准面"});
+ await option("原基准面","XY Plane");
+ await option("替换为",seed.plane.name);
+ await batch.getByRole("checkbox",{name:/Sketch.1/}).check();
+ await batch.getByRole("checkbox",{name:/Sketch.2/}).check();
+ await expect(batch.getByText(/已验证 2 个使用者/)).toBeVisible();
+ await batch.getByRole("button",{name:confirmCommandName}).click();
+ await expect(batch).toHaveCount(0);
+ const updated=await current(page,seed.id);
+ const ids=updated.part.features.filter((f:any)=>f.sketch?.support.datumPlaneId===seed.plane.id).map((f:any)=>f.id);
+ expect(ids).toHaveLength(2);expect(ids).not.toContain(seed.tool);
+ await page.getByRole("button",{name:"撤销",exact:true}).click();
+ await expect.poll(async()=>(await current(page,seed.id)).part.features.filter((f:any)=>f.sketch?.support.datumPlaneId===seed.plane.id).length).toBe(0);
 });

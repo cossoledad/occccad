@@ -378,6 +378,11 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			}
 		}
 		return typeCreateSketch, createFeaturePayload{OwnerKind: request.SketchOwnerKind, Feature: Feature{BodyID: request.BodyID, GeometricalSetID: request.GeometricalSetID, ID: commandEntityID("sketch", request.RequestID), Type: "SKETCH", Name: numberedFeatureName(model.Features, "SKETCH", "Sketch"), Plane: plane, Sketch: &SketchFeature{SchemaVersion: SketchSchemaVersion, Support: SketchSupport{Type: "DATUM_PLANE", DatumPlaneID: datumID, Plane: plane, Status: "CONNECTED"}, Entities: []SketchEntity{}, Constraints: []SketchConstraint{}, Solve: SketchSolveState{Status: "EMPTY", DefinitionStatus: "EMPTY", DegreesOfFreedom: 0}}}, AfterFeatureID: request.AfterFeatureID, InsertionVersionID: request.VersionID, InsertionGeometryKey: request.GeometryKey}, nil
+	case "REPLACE_PLANE_REFERENCES":
+		if documentType != "PART" || request.PlaneReplacement == nil || request.VersionID == "" {
+			return "", nil, fmt.Errorf("%w: 请选择同一零件内的基准面和使用者", ErrValidation)
+		}
+		return typeReplacePlaneReferences, request.PlaneReplacement, nil
 	case "REASSIGN_SKETCH_SUPPORT":
 		if documentType != "PART" {
 			break
@@ -624,7 +629,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		if err := json.Unmarshal(modelJSON, &model); err != nil {
 			return "", nil, err
 		}
-		feature := Feature{ID: commandEntityID("boolean", request.RequestID), BodyID: request.BodyID, Type: "BOOLEAN", Name: numberedFeatureName(model.Features, "BOOLEAN", "Boolean"), Operation: request.Operation, Tools: request.Tools, KeepTools: request.KeepTools, BooleanResult: request.BooleanResult}
+		feature := Feature{MaterialScope: request.MaterialScope, ID: commandEntityID("boolean", request.RequestID), BodyID: request.BodyID, Type: "BOOLEAN", Name: numberedFeatureName(model.Features, "BOOLEAN", "Boolean"), Operation: request.Operation, Tools: request.Tools, KeepTools: request.KeepTools, BooleanResult: request.BooleanResult}
 		return typeCreateBooleanFeature, createFeaturePayload{Feature: feature}, nil
 	case "CREATE_GEOMETRY_FEATURE":
 		if documentType != "PART" || request.Feature == nil || request.Feature.Type != "GEOMETRY" || request.Feature.Geometry == nil || request.Feature.Geometry.Kind == "IMPORTED" {
@@ -735,7 +740,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		if generator == "REVOLVE" {
 			prefix, label = "revolve", "Revolve"
 		}
-		feature := Feature{BodyID: request.BodyID, ID: commandEntityID(prefix, request.RequestID), Type: generator,
+		feature := Feature{MaterialScope: request.MaterialScope, BodyID: request.BodyID, ID: commandEntityID(prefix, request.RequestID), Type: generator,
 			Name: numberedFeatureName(model.Features, generator, label), Profile: request.SketchID, ProfileMemberSlot: request.ProfileMemberSlot, ProfileSelection: request.ProfileSelection,
 			ProfileFace: request.ProfileFace, AdditionalProfiles: request.AdditionalProfiles,
 			OppositePlaneID: request.OppositePlaneID, OppositePlane: request.OppositePlane, OppositeSurface: request.OppositeSurface,
@@ -826,7 +831,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			normalizePartModel(&model)
 			order = featureOrderDigest(model)
 		}
-		return typeMoveFeature, moveFeaturePayload{FeatureIDs: ids, ExpectedFeatureDigests: digests, ExpectedFeatureOrderDigest: order, AnchorFeatureID: request.AnchorFeatureID, Placement: request.Placement}, nil
+		return typeMoveFeature, moveFeaturePayload{TargetBodyID: request.BodyID, FeatureIDs: ids, ExpectedFeatureDigests: digests, ExpectedFeatureOrderDigest: order, AnchorFeatureID: request.AnchorFeatureID, Placement: request.Placement}, nil
 	case "EDIT_FEATURE":
 		if documentType != "PART" {
 			break

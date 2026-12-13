@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -57,6 +58,19 @@ func resolvePreviewScope(ctx context.Context, before, m PartModel, cmd modelcore
 		scope.geometryID = definition.ID
 		scope.bodyID = ""
 	}
+	if cmd.TypeURI == typeMoveFeature {
+		var move moveFeaturePayload
+		if err := json.Unmarshal(cmd.Payload, &move); err != nil {
+			return scope, err
+		}
+		if len(move.FeatureIDs) > 0 {
+			for _, f := range before.Features {
+				if f.ID == move.FeatureIDs[0] && f.BodyID != bodyID {
+					scope.otherBodies = []string{f.BodyID}
+				}
+			}
+		}
+	}
 	if requiresOrderedEvaluation(cmd) {
 		return scope, nil
 	}
@@ -71,7 +85,7 @@ func resolvePreviewScope(ctx context.Context, before, m PartModel, cmd modelcore
 	}
 	inputs := false
 	switch cmd.TypeURI {
-	case typeEditSketch:
+	case typeEditSketch, typeReplacePlaneReferences:
 		inputs = true
 	case typeCreateSketch, typeCreateDatumPlane, typeCreateDatumAxis, typeEditDatum, typeReferencePoint, typeEditParameter, typeSetParameterLiteral, typeSetParameterExpression:
 		inputs = partHasFailedFeature(before) || len(broken) > 0
@@ -100,6 +114,9 @@ func resolvePreviewScope(ctx context.Context, before, m PartModel, cmd modelcore
 			}
 			if affected[key] && blocked[key] {
 				if diagnostic := sketchInputFailure(f); diagnostic != "" {
+					if cmd.TypeURI == typeReplacePlaneReferences {
+						return scope, fmt.Errorf("%w: %s · %s", ErrValidation, f.Name, diagnostic)
+					}
 					scope.issues = append(scope.issues, FeaturePreviewIssue{FeatureID: f.ID, Name: f.Name, Diagnostic: diagnostic})
 				}
 			}

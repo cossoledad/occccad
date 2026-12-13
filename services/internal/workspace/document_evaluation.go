@@ -188,6 +188,10 @@ func evaluatePartDocument(ctx context.Context, service *Service, input documentE
 				}
 			} else {
 				err = service.evaluatePartBodies(ctx, prepared.requestID, &model)
+				if err != nil && scopedFailure(model, prepared.command) {
+					finishGeometry()
+					return err
+				}
 			}
 			finishGeometry()
 			if err != nil {

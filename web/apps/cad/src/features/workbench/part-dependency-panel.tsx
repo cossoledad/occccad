@@ -11,7 +11,9 @@ import {CommandStatus} from '../../cad/overlay/command-form';
 import {GraphView} from '../../components/graph-view';
 import {dependencyStateLabel,dependencyTypeLabel,dependencyWarning,partDependencySlice,partDependencySnapshotMatches,type DependencyDirection,type PartDependencyNode} from '../../cad/part/part-dependency-graph';
 
-export function PartDependencyPanel({view,selection,canEdit,comparisonAllowed,onCompare,onClose,onLocate,onEdit}:{view:DocumentView;selection?:SelectionItem|null;canEdit:boolean;comparisonAllowed:boolean;onCompare:(node:PartDependencyNode,revision:string)=>void;onClose:()=>void;onLocate:(node:PartDependencyNode,revision:string)=>void;onEdit:(node:PartDependencyNode,revision:string)=>void}){
+import {PlaneReplacementDialog,type ReplacementActions} from "./plane-replacement";
+export function PartDependencyPanel({replacement,view,selection,canEdit,comparisonAllowed,onCompare,onClose,onLocate,onEdit}:{replacement?:ReplacementActions;view:DocumentView;selection?:SelectionItem|null;canEdit:boolean;comparisonAllowed:boolean;onCompare:(node:PartDependencyNode,revision:string)=>void;onClose:()=>void;onLocate:(node:PartDependencyNode,revision:string)=>void;onEdit:(node:PartDependencyNode,revision:string)=>void}){
+ const [replacing,setReplacing]=useState(false);
  const request=commandForView(view,{versionId:view.document.versionId}),scope=viewContextKey(view);
  const query=useQuery({queryKey:['part-dependencies',scope],queryFn:({signal})=>api.getPartDependencies(view.document.id,request,signal),staleTime:Infinity});
  useFeatureDialogFeedback(query.error,'零件依赖',undefined,undefined,()=>{void query.refetch()});
@@ -24,11 +26,13 @@ export function PartDependencyPanel({view,selection,canEdit,comparisonAllowed,on
  const nodes=useMemo(()=>slice?.nodes.map(n=>({id:n.key,label:n.label,caption:dependencyTypeLabel(n.type),kind:n.type,status:dependencyStateLabel(n.state),icon:n.type==='PARAMETER'?'parameters':n.type==='PROFILE'?'sketch':n.type==='BODY'?'body':'reference',muted:n.state==='SUPPRESSED',warning:dependencyWarning(n.state),position:n.position}))??[],[slice]);
  const edges=useMemo(()=>slice?.edges.map(e=>({id:JSON.stringify([e.source,e.kind,e.target]),source:e.source,target:e.target,directed:true,color:e.kind==='READ_VALUE'?'#89729f':e.kind==='READ_TOPOLOGY'?'#bb823d':'#37816b'}))??[],[slice]);
  const select=(key:string)=>setSelected(key);
+ if(replacing&&replacement)return <PlaneReplacementDialog view={view} actions={replacement} source={current?.entityId} onClose={onClose}/>;
  return <CommandDialog id="part-dependencies" title={`零件依赖 · ${view.document.name}`} open size="L" footer={false} onClose={onClose} onConfirm={onClose} bodyClassName="assembly-dependency-body" scrollBody={false} commandStatus={<CommandStatus pending={query.isFetching}/>}>
   <Space wrap className="assembly-dependency-toolbar">
    <Select aria-label="依赖分析对象" showSearch optionFilterProp="label" style={{width:250}} value={root||undefined} options={graph?.nodes.filter(n=>!['APPEARANCE','METADATA'].includes(n.type)).map(n=>({value:n.key,label:n.label}))} onChange={key=>{setChosen(key);setSelected(key)}}/>
    <Select aria-label="依赖方向" value={direction} options={[{value:'both',label:'上游与下游'},{value:'upstream',label:'读取来源'},{value:'downstream',label:'影响范围'}]} onChange={setDirection}/>
    <Button size="small" onClick={()=>setLayout(n=>n+1)}>整理布局</Button>
+   {replacement&&<Button disabled={!canEdit} onClick={()=>setReplacing(true)}>批量替换基准面</Button>}
    <Checkbox checked={display} onChange={e=>setDisplay(e.target.checked)}>包含显示属性</Checkbox>
   </Space>
   {slice?.omitted? <Alert type="info" title={`已显示 ${slice.nodes.length} / ${slice.total} 个相关对象`} description="切换分析对象可缩小范围。" action={limit<1000?<Button size="small" onClick={()=>setLimit(Math.min(1000,limit*2))}>增加显示数量</Button>:undefined}/>:null}

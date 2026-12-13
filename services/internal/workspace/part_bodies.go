@@ -63,7 +63,11 @@ func nextBodyName(m PartModel) string {
 	}
 }
 func bodyModel(m PartModel, id string) PartModel {
+	m = projectScopeResults(m, id)
 	out := m
+	// Prefix normalization filters and sorts parameters, and projected stages
+	// can introduce slots. Never mutate the complete Part's backing array.
+	out.Parameters = slices.Clone(m.Parameters)
 	out.Features = nil
 	out.Bodies = make([]PartBody, 0, 1)
 	out.ActiveBodyID = id

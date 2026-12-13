@@ -536,7 +536,15 @@ type ProfileRegionSelection struct {
 	RegionIDs []string `json:"regionIds,omitempty"`
 }
 
+type MaterialScope struct {
+	Mode    string   `json:"mode"`
+	BodyIDs []string `json:"bodyIds,omitempty"`
+}
+
 type Feature struct {
+	MaterialScope      *MaterialScope              `json:"materialScope,omitempty"`
+	ScopeOwnerID       string                      `json:"scopeOwnerId,omitempty"`
+	ScopeSkipped       bool                        `json:"scopeSkipped,omitempty"`
 	Appearance         *SurfaceAppearance          `json:"appearance,omitempty"`
 	ImportedAppearance *SurfaceAppearance          `json:"importedAppearance,omitempty"`
 	GeometricalSetID   string                      `json:"geometricalSetId,omitempty"`
@@ -1294,6 +1302,8 @@ type DeleteNodeTarget struct {
 }
 
 type CommandRequest struct {
+	PlaneReplacement           *PlaneReplacement            `json:"planeReplacement,omitempty"`
+	MaterialScope              *MaterialScope               `json:"materialScope,omitempty"`
 	SketchPlacement            *SketchPlacement             `json:"sketchPlacement,omitempty"`
 	AnalyzeSketchPreview       bool                         `json:"analyzeSketchPreview,omitempty"`
 	SketchOwnerKind            string                       `json:"sketchOwnerKind,omitempty"`

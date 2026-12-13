@@ -666,3 +666,159 @@ func TestDynamicEdgeIntentThroughRouter(t *testing.T) {
 	x.apply(workspace.CommandRequest{Type: "REDO"})
 	check(8, 8000-720-30+40)
 }
+
+func TestMaterialScopeThroughRouter(t *testing.T) {
+	x := newInsertionScene(t)
+	rectangle := func(left, right, low, high float64) string {
+		x.apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+		id := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+		x.apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: id, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: left, Y: low}, Second: &workspace.SketchPoint2{X: right, Y: high}}}})
+		return id
+	}
+	second := ""
+	for _, left := range []float64{20, 40} {
+		id := rectangle(left, left+10, -5, 5)
+		x.apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: id, Generator: "LINEAR_EXTRUDE", Operation: "NEW_BODY", Length: 10})
+		if left == 20 {
+			second = x.v.Part.Features[len(x.v.Part.Features)-1].BodyID
+		}
+	}
+	x.apply(workspace.CommandRequest{Type: "CREATE_DATUM_PLANE", Name: "Unaffected", Origin: [3]float64{0, 0, 4}, Normal: [3]float64{0, 0, 1}, UDirection: [3]float64{1, 0, 0}})
+	tool := rectangle(-2, 40, -1, 1)
+	req := workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", BodyID: x.base.BodyID, SketchID: tool, Generator: "LINEAR_EXTRUDE", Operation: "REMOVE", Length: 5}
+	head := x.v.Document.VersionID
+	req.MaterialScope = &workspace.MaterialScope{Mode: "SELECTED", BodyIDs: []string{x.base.BodyID, x.v.Part.Bodies[len(x.v.Part.Bodies)-1].ID}}
+	if _, err := x.s.ApplyCommand(t.Context(), x.v.Document.ID, x.request(req)); err == nil {
+		t.Fatal("non-intersecting explicit target accepted")
+	}
+	req.MaterialScope = &workspace.MaterialScope{Mode: "INTERSECTING"}
+	req = x.request(req)
+	preview, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.MemberChanges) != 1 || len(preview.MemberChanges[0].Added) != 2 {
+		t.Fatalf("membership %+v", preview.MemberChanges)
+	}
+	req.PreviewID = preview.PreviewID
+	x.apply(req)
+	check := func(first, next, third float64) {
+		t.Helper()
+		for _, b := range x.v.Part.Bodies {
+			want := third
+			if b.ID == x.base.BodyID {
+				want = first
+			} else if b.ID == second {
+				want = next
+			}
+			a := x.v.Artifacts[b.GeometryKey]
+			if got := measuredArtifactVolume(t, &a); math.Abs(got-want) > 1e-6 {
+				t.Fatalf("%s: %f != %f", b.Name, got, want)
+			}
+		}
+	}
+	check(7870, 900, 1000)
+	if x.v.Document.VersionID == head {
+		t.Fatal("unchanged revision")
+	}
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	check(7990, 1000, 1000)
+	x.apply(workspace.CommandRequest{Type: "REDO"})
+	check(7870, 900, 1000)
+	// A disconnected addition to the tool sketch reaches the third stock.
+	edit := x.request(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: tool, AnalyzeSketchPreview: true, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: 42, Y: -1}, Second: &workspace.SketchPoint2{X: 44, Y: 1}}}})
+	delta, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, edit)
+	if err != nil || len(delta.MemberChanges) != 1 || len(delta.MemberChanges[0].Added) != 1 {
+		t.Fatalf("edit %v %+v", err, delta.MemberChanges)
+	}
+	edit.PreviewID = delta.PreviewID
+	x.apply(edit)
+	check(7870, 900, 980)
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	check(7870, 900, 1000)
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	req.MaterialScope = &workspace.MaterialScope{Mode: "SELECTED", BodyIDs: []string{x.base.BodyID, second}}
+	req.RequestID = ""
+	req.PreviewID = ""
+	x.apply(req)
+	check(7870, 900, 1000)
+}
+
+func TestBatchPlaneThroughRouter(t *testing.T) {
+	x := newInsertionScene(t)
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	x.apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+	second := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+	x.apply(workspace.CommandRequest{Type: "CREATE_DATUM_PLANE", Name: "Offset 4", Origin: [3]float64{0, 0, 4}, Normal: [3]float64{0, 0, 1}, UDirection: [3]float64{1, 0, 0}})
+	plane := x.v.Part.DatumPlanes[len(x.v.Part.DatumPlanes)-1].ID
+	source := x.v.Part.Features[0].Sketch.Support.DatumPlaneID
+	request := x.request(workspace.CommandRequest{Type: "REPLACE_PLANE_REFERENCES", VersionID: x.v.Document.VersionID, PlaneReplacement: &workspace.PlaneReplacement{From: source, To: plane, FeatureIDs: []string{x.base.Profile, second}}})
+	preview, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, request)
+	if err != nil || preview.Artifact == nil {
+		t.Fatalf("preview %v", err)
+	}
+	request.PreviewID = preview.PreviewID
+	x.apply(request)
+	check := func(want string) {
+		t.Helper()
+		count := 0
+		for _, f := range x.v.Part.Features {
+			if f.Sketch != nil {
+				count++
+				if f.Sketch.Support.DatumPlaneID != want {
+					t.Fatalf("wrong support %+v", f.Sketch.Support)
+				}
+			}
+		}
+		if count != 2 {
+			t.Fatal(count)
+		}
+	}
+	check(plane)
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	check(source)
+	x.apply(workspace.CommandRequest{Type: "REDO"})
+	check(plane)
+	request.PlaneReplacement.From = plane
+	request.PlaneReplacement.To = "datum-yz"
+	request.VersionID = x.v.Document.VersionID
+	request.PreviewID = ""
+	request.RequestID = ""
+	if _, err = x.s.ApplyCommand(t.Context(), x.v.Document.ID, x.request(request)); err == nil {
+		t.Fatal("cross-direction replacement accepted")
+	}
+}
+
+func TestTransferSolidThroughRouter(t *testing.T) {
+	x := newInsertionScene(t)
+	x.apply(workspace.CommandRequest{Type: "CREATE_SKETCH", Plane: "XY"})
+	id := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+	x.apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: id, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: -1, Y: -1}, Second: &workspace.SketchPoint2{X: 1, Y: 1}}}})
+	x.apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", BodyID: x.base.BodyID, SketchID: id, Generator: "LINEAR_EXTRUDE", Operation: "REMOVE", Length: 5})
+	cut := x.v.Part.Features[len(x.v.Part.Features)-1]
+	x.apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: x.base.Profile, Generator: "LINEAR_EXTRUDE", Operation: "NEW_BODY", Length: 10})
+	stock := x.v.Part.Features[len(x.v.Part.Features)-1]
+	move := x.request(workspace.CommandRequest{Type: "MOVE_FEATURE", BodyID: stock.BodyID, VersionID: x.v.Document.VersionID, FeatureIDs: []string{cut.ID}, ExpectedFeatureDigests: map[string]string{cut.ID: findP6FeatureDigest(t, x.v.StructureTree, cut.ID)}, ExpectedFeatureOrderDigest: x.v.FeatureOrderDigest, AnchorFeatureID: stock.ID, Placement: "AFTER"})
+	result, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, move)
+	if err != nil || len(result.OutputArtifacts) != 1 {
+		t.Fatalf("transfer preview %v %d", err, len(result.OutputArtifacts))
+	}
+	move.PreviewID = result.PreviewID
+	x.apply(move)
+	check := func(left, right float64) {
+		t.Helper()
+		for _, b := range x.v.Part.Bodies {
+			want := left
+			if b.ID == stock.BodyID {
+				want = right
+			}
+			a := x.v.Artifacts[b.GeometryKey]
+			if math.Abs(measuredArtifactVolume(t, &a)-want) > 1e-6 {
+				t.Fatal("unexpected volume", b.Name)
+			}
+		}
+	}
+	check(7990, 3980)
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	check(7970, 4000)
+}

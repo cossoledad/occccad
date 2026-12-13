@@ -109,6 +109,7 @@ func mustWorkspaceRegistry() *modelcore.Registry {
 		commandHandler{typeCreateDatumPlane, "PART", applyCreateDatumPlane},
 		commandHandler{typeCreateDatumAxis, "PART", applyCreateDatumAxis},
 		commandHandler{typeEditDatum, "PART", applyEditDatum},
+		commandHandler{typeReplacePlaneReferences, "PART", applyPlaneReplacement},
 		commandHandler{typeImportExchange, "PART", applyImportFeatures},
 		commandHandler{typeSetBodyColor, "PART", applyBodyColor},
 		commandHandler{typeSetProperties, "PART", applyPartProperties},
@@ -1335,7 +1336,7 @@ func applyCreateFeature(modelJSON, payloadJSON json.RawMessage) (json.RawMessage
 	if !geometricOwner && bodyIndex(model, payload.Feature.BodyID) < 0 {
 		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: target Body does not exist", ErrValidation)
 	}
-	if payload.Feature.Type == "SPLIT_RESULT" || payload.Feature.Type == "PATTERN_RESULT" {
+	if payload.Feature.Type == "SCOPE_RESULT" || payload.Feature.ScopeOwnerID != "" || payload.Feature.ScopeSkipped || payload.Feature.Type == "SPLIT_RESULT" || payload.Feature.Type == "PATTERN_RESULT" {
 		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: split result is owned by its parent", ErrValidation)
 	}
 	if payload.Feature.Type == "SPLIT_BODY" {

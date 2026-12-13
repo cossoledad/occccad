@@ -150,7 +150,7 @@ func deletionPlan(m PartModel, p deleteNodesPayload) (PartDeletePlan, map[string
 		if !ok || !managedPartObject(t.TargetKind) {
 			return plan, nil, fmt.Errorf("%w: delete target does not exist", ErrValidation)
 		}
-		if o.Feature != nil && (o.Feature.Type == "SPLIT_RESULT" || o.Feature.Type == "PATTERN_RESULT") {
+		if o.Feature != nil && (o.Feature.Type == "SCOPE_RESULT" || o.Feature.Type == "SPLIT_RESULT" || o.Feature.Type == "PATTERN_RESULT") {
 			return plan, nil, fmt.Errorf("%w: select the owning split feature or output Body", ErrValidation)
 		}
 		if o.Plane != nil && isStandardDatumPlane(o.ID) {
@@ -184,11 +184,14 @@ func deletionPlan(m PartModel, p deleteNodesPayload) (PartDeletePlan, map[string
 	for changed := true; changed; {
 		changed = false
 		for _, f := range m.Features {
-			if f.Type != "SPLIT_RESULT" && f.Type != "PATTERN_RESULT" {
+			if f.Type != "SCOPE_RESULT" && f.Type != "SPLIT_RESULT" && f.Type != "PATTERN_RESULT" {
 				continue
 			}
 			child := all[objectKey("FEATURE", f.ID)]
 			owner := f.SplitParentID
+			if f.ScopeOwnerID != "" {
+				owner = f.ScopeOwnerID
+			}
 			if f.PatternParentID != "" {
 				owner = f.PatternParentID
 			}

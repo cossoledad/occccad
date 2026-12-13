@@ -140,7 +140,7 @@ try {
  const toPlaneHole={...throughHole,id:"toPlane",extent:"TO_PLANE"};
  assert.deepEqual(patternSourceCandidates({...face,sourceFeatureIds:["toPlane"]},[toPlaneHole],"AUTO",holeCaps),[],"associative termination cannot fall back to a whole Body");
  assert.deepEqual(patternSourceCandidates({...face,sourceFeatureIds:["through"]},[throughHole],"BODY_STAGE",holeCaps),[throughHole],"explicit stage preserves whole-Body semantics");
- const {createdSketchFeature,historicalPartDisplay,historicalCreationTypes}=await server.ssrLoadModule("/src/features/workbench/historical-creation.ts");
+ const {advanceWorkPosition,historicalCommand,createdSketchFeature,historicalPartDisplay,historicalCreationTypes}=await server.ssrLoadModule("/src/features/workbench/historical-creation.ts");
  const earlier={id:"base",type:"LINEAR_EXTRUDE",bodyId:"body"},insertedSketch={id:"inserted-sketch",type:"SKETCH",bodyId:"body",sketch:{}},late={id:"later-sketch",type:"SKETCH",bodyId:"body",sketch:{}};
  const original={document:{id:"part",versionId:"v"},part:{features:[earlier,{id:"later-solid",type:"CHAMFER",bodyId:"body"},late],bodies:[{id:"body",geometryKey:"final"},{id:"future-body",geometryKey:"future-final"}],datumPlanes:[{id:"xy",plane:"XY"},{id:"late-plane",definition:{source:{kind:"TOPOLOGY",featureId:"later-solid",selection:{anchor:{featureId:"base"}}}}},{id:"recursive-late",definition:{source:{kind:"PLANE",entityId:"late-plane"}}}],datumAxes:[],axisSystems:[{id:"absolute"}]},artifacts:{final:{geometryKey:"final"},fallback:{geometryKey:"fallback"}},sketchAnalyses:{"inserted-sketch":{status:"CLOSED"},"later-sketch":{status:"CLOSED"}}};
  const axes=[{id:"upstream-axis",definition:{source:{kind:"TOPOLOGY",featureId:"base"}}},{id:"downstream-axis",definition:{source:{kind:"TOPOLOGY",featureId:"later-solid"}}}];
@@ -148,6 +148,22 @@ try {
  const returned={...original,part:{...original.part,features:[earlier,insertedSketch,...original.part.features.slice(1)]}};
  assert.equal(createdSketchFeature(original,returned),insertedSketch,"new sketch comes from this response's stable ID, never the last sketch");
  assert.equal(createdSketchFeature(original,original),undefined,"no new sketch cannot silently select an existing one");
+ const position={documentId:"part",versionId:"v",afterFeatureId:"base",bodyId:"body"};
+ const inserted={...returned,document:{id:"part",versionId:"v2"}};
+ const advanced={...position,versionId:"v2",afterFeatureId:insertedSketch.id};
+ assert.deepEqual(advanceWorkPosition(position,original,inserted,position),advanced);
+ assert.deepEqual(advanceWorkPosition(advanced,inserted,{...inserted,document:{id:"part",versionId:"v3"}},undefined,insertedSketch.id),{...advanced,versionId:"v3"});
+ assert.equal(advanceWorkPosition(position,original,inserted),undefined,"unrelated revision must not advance position");
+ assert.equal(advanceWorkPosition(position,original,inserted,{...position,versionId:"stale"}),undefined);
+ assert.equal(advanceWorkPosition(position,original,{...inserted,part:{features:[...original.part.features,insertedSketch]}},position),undefined,"appended instead of inserted");
+ for(const change of [{bodyId:"other"},{evaluationStatus:"FAILED"},{suppressed:true}]){
+   assert.equal(advanceWorkPosition(position,original,{...inserted,part:{features:[earlier,{...insertedSketch,...change},late]}},position),undefined);
+ }
+ assert.equal(historicalCommand("part.pad",true),"EXTRUDE_ADD");
+ assert.equal(historicalCommand("part.fillet",true),false);
+ assert.equal(historicalCommand("part.fillet",false),"FILLET");
+ assert.equal(historicalCommand("part.boolean",false),false);
+ assert.equal(historicalCommand("view.fit",false),undefined);
  const prefix=historicalPartDisplay(returned,"inserted-sketch",[{bodyId:"body",geometryKey:"base-stage"}]);
  assert.deepEqual(prefix.part.features.map(f=>f.id),["base","inserted-sketch"]);
  assert.equal(prefix.part.bodies[0].geometryKey,"base-stage");assert.equal(prefix.part.bodies[1].geometryKey,undefined);

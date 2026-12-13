@@ -1,7 +1,6 @@
 import {organizationalNode} from './object-operations';
 import {treeRevealState,treeRevealPath,revealExpansion,type TreeRevealIntent} from "./tree-reveal";
-import {solidFeatureNames} from "./solid-feature-model";
-import {historicalCreationTypes,type HistoricalCreationType} from "./historical-creation";
+import {historicalCreationName,historicalCreationTypes,type HistoricalCreationType} from "./historical-creation";
 import {useOperationFeedback} from "../../cad/command/operation-feedback";
 import {structureMenu} from "./tree-context-menu";
 import {defaultTreeCommand} from "./tree-node-interaction";
@@ -82,7 +81,9 @@ export function SpecificationTree(props: {
   onSelect: (nodes: SpecificationTreeNode[]) => void; onHover?: (node?: SpecificationTreeNode) => void;
   onActivate?: (node: SpecificationTreeNode) => void;
   onOpenDocumentTab?: (node: SpecificationTreeNode) => void;
-  onViewResult?: (node:SpecificationTreeNode)=>void;
+  onViewResult?: (node:SpecificationTreeNode,work?:boolean)=>void;
+  allowWorkPosition?:boolean;
+  workPosition?:{afterFeatureId:string;later:ReadonlySet<string>};
   onEdit?: (node: SpecificationTreeNode) => void;
   onReplace?: (node:SpecificationTreeNode)=>void;
   onMove?: (node:SpecificationTreeNode,nodes?:SpecificationTreeNode[])=>void;
@@ -275,7 +276,11 @@ export function SpecificationTree(props: {
               </svg>
             </button> : <span className="specification-tree-junction leaf" />}
           <span className="specification-tree-icon">{node.icon}</span>
-          <span className="specification-tree-label">{node.title}</span>
+          <span className="specification-tree-label">{node.title}
+            {props.workPosition&&node.entityId&&node.presentationRole!=="INPUT_REFERENCE"&&["PAD","REVOLVE","FEATURE","IMPORT","SKETCH"].includes(node.kind??"")&&(
+              node.entityId===props.workPosition.afterFeatureId?<strong style={{color:"var(--color-primary)"}}> · 工作位置</strong>:
+              props.workPosition.later.has(node.entityId)?<span style={{opacity:0.65}}> · 后续</span>:null)}
+          </span>
           {visibility&&onToggleVisibility&&<button type="button" className="specification-tree-visibility" aria-label={`${visibility.label==='show'?'显示':'隐藏'} ${titleText(node.title)}`} tabIndex={-1}
             disabled={!!registry&&!registry.state('tree.visibility',{payload:{node}}).enabled} onDoubleClick={event=>event.stopPropagation()}
             onClick={event=>{event.stopPropagation();onToggleVisibility(node,visibility.scope,visibility.mode)}}>{visibility.label==='show'?<EyeInvisibleOutlined/>:<EyeOutlined/>}</button>}
@@ -301,9 +306,11 @@ export function SpecificationTree(props: {
               label: menuLabel('tree.construction',node.role==='CONSTRUCTION'?'profile':'construction'),
               disabled: !node.capabilities?.includes("DELETE"),
               onClick: () => { setContextMenu(undefined); onToggleConstruction?.(node); } } : null,
+            props.allowWorkPosition&&node.capabilities?.includes("INSERT_AFTER")&&node.presentationRole!=="INPUT_REFERENCE"&&!node.evaluationStatus&&onViewResult?
+              {key:"work-position",icon:menuIcon("tree.insert-after"),label:"定义为工作对象",onClick:()=>{setContextMenu(undefined);onViewResult(node,true);}}:null,
             ["PAD","REVOLVE","FEATURE","IMPORT"].includes(node.kind??"") && node.presentationRole!=="INPUT_REFERENCE" && onViewResult ? {key:"view-result",icon:menuIcon('tree.view-result'),label:menuLabel('tree.view-result'),onClick:()=>{setContextMenu(undefined);onViewResult(node);}}:null,
             onReplace&&node.kind==="INSTANCE"&&node.ownerDocumentId===hostDocumentId&&node.instancePath?.segments?.length===1 ? {key:"replace",icon:menuIcon("product.replace"),label:"替换组件",onClick:()=>{setContextMenu(undefined);onReplace(node)}}:null,
-            node.capabilities?.includes("INSERT_AFTER") && onInsertAfter && historicalCreationTypes(node.kind==="SKETCH",!!allowHistoricalCreation&&node.documentId===activeDocumentId&&(node.selection?.occurrencePath??node.instancePath?.canonical??"")===(activeInstancePath??"")).length ? {key:"insert-after",icon:menuIcon("tree.insert-after"),label:menuLabel("tree.insert-after"),children:historicalCreationTypes(node.kind==="SKETCH",!!allowHistoricalCreation&&node.documentId===activeDocumentId&&(node.selection?.occurrencePath??node.instancePath?.canonical??"")===(activeInstancePath??"")).map(type=>({key:`insert-${type}`,label:({SKETCH:"草图",MIRROR:"镜像",SOLID_PATTERN:"阵列",EXTRUDE_ADD:"拉伸添加",EXTRUDE_REMOVE:"拉伸切除"} as Record<string,string>)[type]??solidFeatureNames[type],onClick:()=>{setContextMenu(undefined);onInsertAfter(node,type);}}))}:null,
+            node.capabilities?.includes("INSERT_AFTER") && onInsertAfter && historicalCreationTypes(node.kind==="SKETCH",!!allowHistoricalCreation&&node.documentId===activeDocumentId&&(node.selection?.occurrencePath??node.instancePath?.canonical??"")===(activeInstancePath??"")).length ? {key:"insert-after",icon:menuIcon("tree.insert-after"),label:menuLabel("tree.insert-after"),children:historicalCreationTypes(node.kind==="SKETCH",!!allowHistoricalCreation&&node.documentId===activeDocumentId&&(node.selection?.occurrencePath??node.instancePath?.canonical??"")===(activeInstancePath??"")).map(type=>({key:`insert-${type}`,label:historicalCreationName(type),onClick:()=>{setContextMenu(undefined);onInsertAfter(node,type);}}))}:null,
             selectedNodes.every(n=>n.capabilities?.includes("MOVE")&&n.presentationRole!=="INPUT_REFERENCE") && onMove ? {key:"move",icon:menuIcon("tree.move"),label:organizationalNode(node)?"移入集合…":menuLabel("tree.move"),onClick:()=>{setContextMenu(undefined);onMove(node,selectedNodes);}}:null,
             node.capabilities?.includes("EDIT") ? { key: "edit", icon: menuIcon('tree.edit'), label: node.evaluationStatus==='FAILED' ? node.kind==='SKETCH'?'修复草图…':'修复定义…' : menuLabel('tree.edit',['PAD','REVOLVE','FEATURE'].includes(node.kind??'')?'definition':'default'),
               disabled:Boolean(registry&&!registry.state("tree.edit",{payload:{node}}).enabled),

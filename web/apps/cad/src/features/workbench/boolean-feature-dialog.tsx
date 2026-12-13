@@ -18,6 +18,7 @@ import { FeaturePickField } from "./feature-pick-field";
 import { useFeaturePreview } from "./use-feature-preview";
 import { randomUUID } from "../../utils/random-uuid";
 function roleName(name:string,role:keyof typeof booleanRoleColors){return <span className="boolean-role-name" title={name}><i aria-hidden style={{background:booleanRoleColors[role]}}/><span>{name}</span></span>}
+import {MaterialScopeField} from "./material-scope";
 export function BooleanFeatureDialog({ view, initial, digest, suggestion, bodyId, occurrencePath, occurrenceContext, onClose, onApply, onPreview, onSelectionSession, onInputArtifacts }: {
     view: DocumentView;
     initial?: Feature;
@@ -28,11 +29,12 @@ export function BooleanFeatureDialog({ view, initial, digest, suggestion, bodyId
     occurrenceContext?: Pick<SelectionItem, "instancePath" | "contextVariantKey" | "rootDocumentId">;
     onClose: () => void;
     onApply: (input: Record<string, unknown>) => Promise<unknown>;
-    onPreview: (artifact?: Artifact, operation?: Feature["operation"]) => void;
+    onPreview: (artifact?: Artifact, operation?: Feature["operation"],siblings?:Artifact[]) => void;
     onSelectionSession: (session?: FeatureSelectionSession) => void;
     onInputArtifacts: (artifacts?: Artifact[]) => void;
 }) {
     const stages = booleanInputStages(view.part!.features, initial?.id);
+    const [scope,setScope]=useState(initial?.materialScope);
     const [target, setTarget] = useState(initial?.bodyId ?? suggestion?.target ?? bodyId), [operation, setOperation] = useState<Feature["operation"]>(initial?.operation ?? "REMOVE");
     const [tools, setTools] = useState(initial?.tools ?? (suggestion?[suggestion.tool]:[])), [keep, setKeep] = useState(initial?.keepTools ?? false);
     const [role, setRole] = useState<"target" | "tools" | "regions" | undefined>(initial?.booleanResult?.mode==='EXPLICIT'?'regions':'tools'), [error, setError] = useState<unknown>(), [committing, setCommitting] = useState(false);
@@ -121,11 +123,11 @@ export function BooleanFeatureDialog({ view, initial, digest, suggestion, bodyId
             onPick:s=>pickRef.current(s)});
     },[token,resultMode]);
     const valid = !loading && version.current === view.document.versionId && booleanDefinitionReady(target, operation, tools, stages);
-    const definition: Feature = { ...initial, id: initial?.id ?? "", type: "BOOLEAN", bodyId: target, operation, tools, keepTools: keep };
+    const definition: Feature = { ...initial, id: initial?.id ?? "", type: "BOOLEAN", materialScope:operation!=="INTERSECT"&&resultMode==="ALL"?scope:undefined,bodyId: target, operation, tools, keepTools: keep };
     const resultReady=resultMode==='ALL'||!!analysis&&!analysisPending&&!failedRegions.length&&retained.length>0;
     definition.booleanResult=resultMode==='EXPLICIT'?{mode:'EXPLICIT',regions:[...new Map(resolved.flatMap(r=>r.cell?[r.cell.reference]:[]).map(ref=>[ref.cellDigest,ref])).values()]}:undefined;
-    const input: Record<string, unknown> | undefined = valid && resultReady ? initial ? { type: "EDIT_FEATURE", targetId: initial.id, expectedFeatureDigest: digest, feature: definition, requestId: intent.current } : { type: "CREATE_BOOLEAN_FEATURE", bodyId: target, operation, tools, keepTools: keep, booleanResult:definition.booleanResult, requestId: intent.current } : undefined;
-    const preview = useFeaturePreview(view.document.id, view.document.versionId, input, operation, (artifact,op)=>{if(resultMode==='ALL')onPreview(artifact,op);else onPreview();});
+    const input: Record<string, unknown> | undefined = valid && resultReady ? initial ? { type: "EDIT_FEATURE", targetId: initial.id, expectedFeatureDigest: digest, feature: definition, requestId: intent.current } : { type: "CREATE_BOOLEAN_FEATURE", materialScope:definition.materialScope, bodyId: target, operation, tools, keepTools: keep, booleanResult:definition.booleanResult, requestId: intent.current } : undefined;
+    const preview = useFeaturePreview(view.document.id, view.document.versionId, input, operation, (artifact,op,siblings)=>{if(resultMode==='ALL')onPreview(artifact,op,siblings);else onPreview();});
     const feedback=useFeatureDialogFeedback(error??analysisError??preview.notificationFailure,"布尔运算",undefined,preview.repairRequired,analysisError?()=>setAnalysisRetry(n=>n+1):preview.notificationFailure?preview.retry:undefined);
     const apply = async () => { if (!input || !preview.ready || committing)
         return; setCommitting(true); try {
@@ -157,6 +159,7 @@ export function BooleanFeatureDialog({ view, initial, digest, suggestion, bodyId
       setError(undefined);setReplacing(undefined);setRole("tools");
     }}>交换目标与工具</Button>}
    </small>}
+   {operation!=="INTERSECT"&&resultMode==="ALL"&&<MaterialScopeField view={view} feature={definition} upstream={stages} result={preview.result} onChange={setScope}/>}
    <FeaturePickField label="目标实体" value={target?roleName(view.part?.bodies.find(b => b.id === target)?.name??"实体已丢失",'target'):undefined} selected={!!target} active={role === "target"} onActivate={() => {setReplacingRegion(undefined);setReplacing(undefined);setRole("target")}} onClear={target?()=>setTarget(undefined):undefined}/>
    <CommandField  label={<>运算</>} width="content"><Segmented value={operation} options={[{ value: "ADD", label: "并集" }, { value: "REMOVE", label: "差集" }, { value: "INTERSECT", label: "交集" }]} onChange={value => { setOperation(value as Feature["operation"]); if (value === "INTERSECT")
         setTools(previous => previous.slice(0, 1)); }}/></CommandField>

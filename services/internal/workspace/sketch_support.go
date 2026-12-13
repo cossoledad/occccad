@@ -333,6 +333,11 @@ func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID,
 			continue
 		}
 		feature := &model.Features[index]
+		if feature.MaterialScope != nil && !feature.Suppressed {
+			if err := service.resolveMaterialScope(ctx, requestID, model, index); err != nil {
+				return err
+			}
+		}
 		if feature.Sketch == nil {
 			continue
 		}

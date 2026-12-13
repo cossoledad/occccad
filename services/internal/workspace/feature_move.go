@@ -14,6 +14,7 @@ import (
 const typeMoveFeature = "occccad://part/feature/move"
 
 type moveFeaturePayload struct {
+	TargetBodyID               string            `json:"targetBodyId,omitempty"`
 	FeatureIDs                 []string          `json:"featureIds"`
 	ExpectedFeatureDigests     map[string]string `json:"expectedFeatureDigests"`
 	ExpectedFeatureOrderDigest string            `json:"expectedFeatureOrderDigest"`
@@ -54,7 +55,7 @@ func movableFeatures(model PartModel) map[string]bool {
 		}
 		base := !first[f.BodyID]
 		first[f.BodyID] = true
-		if !base && !creators[f.ID] && (isSolidGenerator(f.Type) || f.Type == "HOLE" || f.Type == "LOFT" || isLocalModifier(f.Type)) {
+		if !base && f.MaterialScope == nil && !creators[f.ID] && (isSolidGenerator(f.Type) || f.Type == "HOLE" || f.Type == "LOFT" || isLocalModifier(f.Type)) {
 			result[f.ID] = true
 		}
 	}
@@ -197,8 +198,23 @@ func applyMoveFeature(raw, payloadJSON json.RawMessage) (json.RawMessage, modelc
 		return nil, modelcore.ChangeSet{}, moveBlocked(source, "anchor must be outside the selected features")
 	}
 	anchor := m.Features[anchorIndex]
-	if anchor.BodyID != source.BodyID {
-		return nil, modelcore.ChangeSet{}, moveBlocked(anchor, "anchor must belong to the same Body")
+	cross := anchor.BodyID != source.BodyID
+	if p.TargetBodyID != "" && p.TargetBodyID != anchor.BodyID || cross && (p.TargetBodyID == "" || bodyConsumed(m, anchor.BodyID) || bodyConsumed(m, source.BodyID) || anchor.Suppressed || anchor.ScopeOwnerID != "") {
+		return nil, modelcore.ChangeSet{}, moveBlocked(anchor, "anchor must belong to the same Body or an explicit editable target")
+	}
+	if cross {
+		stock := false
+		for i, f := range m.Features {
+			if selected[f.ID] && (!isSolidGenerator(f.Type) && f.Type != "LOFT" && f.Type != "HOLE" || f.MaterialScope != nil || f.Suppressed || f.ProfileFace != nil || f.ThinWall != nil && f.ThinWall.Rib) {
+				return nil, modelcore.ChangeSet{}, moveBlocked(f, "只能跨实体移动独立轮廓生成器或孔")
+			}
+			if f.BodyID == anchor.BodyID && isBodyFeature(f.Type) && !f.Suppressed && !f.ScopeSkipped && (i < anchorIndex || i == anchorIndex && p.Placement == "AFTER") {
+				stock = true
+			}
+		}
+		if !stock {
+			return nil, modelcore.ChangeSet{}, moveBlocked(anchor, "目标步骤之前必须已有材料")
+		}
 	}
 	if !isBodyFeature(anchor.Type) {
 		return nil, modelcore.ChangeSet{}, moveBlocked(anchor, "anchor must be a solid step")
@@ -208,6 +224,7 @@ func applyMoveFeature(raw, payloadJSON json.RawMessage) (json.RawMessage, modelc
 	remaining := make([]Feature, 0, len(before)-len(selected))
 	for _, f := range before {
 		if selected[f.ID] {
+			f.BodyID = anchor.BodyID
 			members = append(members, f)
 		} else {
 			remaining = append(remaining, f)
@@ -218,7 +235,7 @@ func applyMoveFeature(raw, payloadJSON json.RawMessage) (json.RawMessage, modelc
 		a++
 	}
 	m.Features = slices.Insert(remaining, a, members...)
-	if slices.EqualFunc(before, m.Features, func(a, b Feature) bool { return a.ID == b.ID }) {
+	if !cross && slices.EqualFunc(before, m.Features, func(a, b Feature) bool { return a.ID == b.ID }) {
 		return nil, modelcore.ChangeSet{}, moveBlocked(source, "position is unchanged")
 	}
 	oldIndex, newIndex := map[string]int{}, map[string]int{}
@@ -251,7 +268,7 @@ func applyMoveFeature(raw, payloadJSON json.RawMessage) (json.RawMessage, modelc
 	set := modelcore.ChangeSet{}
 	for j, f := range m.Features {
 		original := before[oldIndex[f.ID]]
-		if original.Order == f.Order {
+		if original.Order == f.Order && original.BodyID == f.BodyID {
 			continue
 		}
 		c, err := modelcore.NewChange(modelcore.ChangeUpdate, modelcore.PropertyAddress{EntityID: f.ID, SlotID: "entity"}, featureHistoryDefinition(original), featureHistoryDefinition(m.Features[j]))

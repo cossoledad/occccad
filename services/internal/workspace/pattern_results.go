@@ -21,7 +21,7 @@ func patternResultStageID(owner, target string, slot int) string {
 }
 
 func reconcilePatternCommand(raw json.RawMessage, set modelcore.ChangeSet) (json.RawMessage, modelcore.ChangeSet, error) {
-	if !bytes.Contains(raw, []byte(`"INDEPENDENT"`)) && !bytes.Contains(raw, []byte(`"targetBodyIds"`)) && !bytes.Contains(raw, []byte(`"patternParentId"`)) {
+	if !bytes.Contains(raw, []byte(`"materialScope"`)) && !bytes.Contains(raw, []byte(`"scopeOwnerId"`)) && !bytes.Contains(raw, []byte(`"INDEPENDENT"`)) && !bytes.Contains(raw, []byte(`"targetBodyIds"`)) && !bytes.Contains(raw, []byte(`"patternParentId"`)) {
 		return raw, set, nil
 	}
 	var m PartModel
@@ -32,16 +32,29 @@ func reconcilePatternCommand(raw json.RawMessage, set modelcore.ChangeSet) (json
 	previous := map[string]Feature{}
 	for _, f := range m.Features {
 		previous[f.ID] = f
+		if f.ScopeOwnerID != "" {
+			groups[f.ScopeOwnerID] = append(groups[f.ScopeOwnerID], f)
+		}
 		if f.PatternParentID != "" {
 			groups[f.PatternParentID] = append(groups[f.PatternParentID], f)
 		}
 	}
 	var ordered []Feature
 	for _, p := range m.Features {
-		if p.PatternParentID != "" {
+		if p.ScopeOwnerID != "" || p.PatternParentID != "" {
 			continue
 		}
+		prefix := m
+		prefix.Features = ordered
 		ordered = append(ordered, p)
+		if p.MaterialScope != nil || len(groups[p.ID]) > 0 && groups[p.ID][0].ScopeOwnerID != "" {
+			children, err := scopeChildren(prefix, p, groups[p.ID], previous)
+			if err != nil {
+				return nil, set, err
+			}
+			ordered = append(ordered, children...)
+			continue
+		}
 		if p.Type != "SOLID_PATTERN" || p.Pattern == nil {
 			continue
 		}

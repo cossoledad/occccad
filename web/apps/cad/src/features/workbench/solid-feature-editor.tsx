@@ -28,6 +28,7 @@ import { FeaturePickField } from "./feature-pick-field";
 import { useFeaturePreview } from "./use-feature-preview";
 import {useFeatureDialogFeedback} from "./use-feature-dialog-feedback";
 import {profileRegionCandidates,profileRegionPick} from "./profile-region-selection";
+import {MaterialScopeField} from "./material-scope";
 import { randomUUID } from "../../utils/random-uuid";
 import type { FeatureInsertionContext } from "./historical-creation";
 export type { FeatureInsertionContext } from "./historical-creation";
@@ -167,7 +168,11 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
     const index = feature.id ? view.part!.features.findIndex(f => f.id === feature.id) : insertion ? view.part!.features.findIndex(f=>f.id===insertion.afterFeatureId)+1 : view.part!.features.length;
     const upstream = view.part!.features.slice(0, Math.max(0, index));
     const profileUpstream=upstream;
-    const edit = (patch: Partial<Feature>) => { setError(undefined); setDraft(current => ({ ...current, ...patch })); };
+    const edit = (patch: Partial<Feature>) => { setError(undefined); setDraft(current => {
+ const next={...current,...patch};
+ if(next.operation==="INTERSECT"||next.operation==="NEW_BODY"||next.thinWall?.rib||next.bodyId!==current.bodyId)delete next.materialScope;
+ return next;
+ }); };
     const editBoundary=(end:'loftStart'|'loftEnd',patch:Partial<NonNullable<Feature['loftStart']>>)=>{if(draft[end])edit({[end]:{...draft[end],...patch}})};
     const editThin=(patch:Partial<NonNullable<Feature["thinWall"]>>)=>{if(draft.thinWall)edit({thinWall:{...draft.thinWall,...patch,...(patch.entityIds?{directions:draft.thinWall.directions?.filter(d=>patch.entityIds!.includes(d.entityId))}:{})}})};
     const validRevision = scopeKey.current===viewContextKey(view) && version.current === view.document.versionId && (!insertion || insertion.versionId===view.document.versionId);
@@ -660,7 +665,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
         if(value.thinWall){read("thin:thickness",thinThickness);if(value.thinWall.mode==="TWO_SIDED")read("thin:thickness2",thinSecond);else delete value.thinWall.thickness2;}
         const common = { ...frozen.current,requestId: intent.current, parameterExpressions: expressions };
         if (ready && (!insertion || !!inputContext))
-            input = feature.id ? { ...common, type: "EDIT_FEATURE", targetId: feature.id, expectedFeatureDigest: digest, feature: value } : modifier ? { ...common, type: "CREATE_MODIFY_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : loft||hole||sweep ? { ...common, type: "CREATE_SOLID_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : { ...common, type: "CREATE_SOLID_FEATURE", afterFeatureId:insertion?.afterFeatureId, versionId:insertion?.versionId, geometryKey:insertion?inputContext?.artifact.geometryKey:undefined, profileFace:value.profileFace,additionalProfiles:value.additionalProfiles,oppositePlaneId:value.oppositePlaneId,oppositePlane:value.oppositePlane,oppositeSurface:value.oppositeSurface,extrusionDirection:value.extrusionDirection,extrusionVector:value.extrusionVector,extrusionDraft:value.extrusionDraft,oppositeExtent:value.oppositeExtent,oppositeOffset:value.oppositeOffset,terminationPlaneId:value.terminationPlaneId,terminationPlane:value.terminationPlane,terminationSurface:value.terminationSurface,startOffset:value.startOffset,endOffset:value.endOffset,thinWall:value.thinWall,sketchId: value.profile, profileSelection:value.profileSelection, profileMemberSlot:value.profileMemberSlot, generator: value.type, bodyId: value.bodyId, operation: value.operation, length: linear?value.length??1:undefined, length2: linear&&(value.extent==="TWO_SIDED"||value.oppositeExtent==="FINITE")?value.length2:undefined, angle: angular?value.angle??360:undefined, angle2:value.angle2, extent: value.extent, axisEntityId: value.axisEntityId,axisReference:value.axisReference, reversed: value.reversed };
+            input = feature.id ? { ...common, type: "EDIT_FEATURE", targetId: feature.id, expectedFeatureDigest: digest, feature: value } : modifier ? { ...common, type: "CREATE_MODIFY_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : loft||hole||sweep ? { ...common, type: "CREATE_SOLID_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : { ...common, type: "CREATE_SOLID_FEATURE", afterFeatureId:insertion?.afterFeatureId, versionId:insertion?.versionId, geometryKey:insertion?inputContext?.artifact.geometryKey:undefined, profileFace:value.profileFace,additionalProfiles:value.additionalProfiles,oppositePlaneId:value.oppositePlaneId,oppositePlane:value.oppositePlane,oppositeSurface:value.oppositeSurface,extrusionDirection:value.extrusionDirection,extrusionVector:value.extrusionVector,extrusionDraft:value.extrusionDraft,oppositeExtent:value.oppositeExtent,oppositeOffset:value.oppositeOffset,terminationPlaneId:value.terminationPlaneId,terminationPlane:value.terminationPlane,terminationSurface:value.terminationSurface,startOffset:value.startOffset,endOffset:value.endOffset,thinWall:value.thinWall,sketchId: value.profile, profileSelection:value.profileSelection, profileMemberSlot:value.profileMemberSlot, generator: value.type, materialScope:value.materialScope,bodyId: value.bodyId, operation: value.operation, length: linear?value.length??1:undefined, length2: linear&&(value.extent==="TWO_SIDED"||value.oppositeExtent==="FINITE")?value.length2:undefined, angle: angular?value.angle??360:undefined, angle2:value.angle2, extent: value.extent, axisEntityId: value.axisEntityId,axisReference:value.axisReference, reversed: value.reversed };
     }
     catch (cause) {
         parameterError = fieldErrorText(cause);
@@ -734,9 +739,10 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
         }
     }
     return <DimensionSources.Provider value={upstream}><CommandDialog setPreviewField={preview.setPreviewField} id="solid-feature-editor" open title={`${feature.id ? "编辑" : "创建"} ${rib?"加强筋":solidFeatureNames[feature.type] ?? feature.type}`} size="S" confirmText={feature.id?"保存":"创建"} onClose={onClose} onCancelPick={cancelPick} commandStatus={<CommandStatus pending={!!binding||loadingInput||preview.pending}/>} onConfirm={apply} confirmLoading={committing} confirmDisabled={!input || !preview.ready || committing}>
-  <fieldset disabled={committing} onBlurCapture={feedback.onBlurCapture} className="instance-pattern-fields feature-input-fields">
+  <fieldset disabled={committing} aria-busy={loadingInput} onBlurCapture={feedback.onBlurCapture} className="instance-pattern-fields feature-input-fields">
    {onCreated&&<label style={{display:"flex",alignItems:"center",gap:6}}><input type="checkbox" checked={keepCreating} onChange={event=>setKeepCreating(event.target.checked)}/>连续创建{inherited&&<small>已沿用尺寸，请指定新输入</small>}</label>}
    {modifier&&input&&!!preview.failure&&validRevision&&!boundSlot(angular?"angle":"length")&&<ModifierRecovery view={view} command={input} failure={preview.failure} text={angular?angle:length} unit={unit} adopt={angular?setAngle:setLength}/>}
+   {!modifier&&!rib&&(draft.operation==="REMOVE"||draft.operation==="ADD")&&<MaterialScopeField view={view} feature={draft} upstream={upstream} result={preview.result} onChange={materialScope=>edit({materialScope})}/>}
    {preview.result?.memberChanges?.filter(c=>c.role==="实体边").map(c=><small role="status" key={c.featureId}>{c.name} · 动态边集新增 {c.added?.length??0} 条，移除 {c.removed?.length??0} 条</small>)}
    {preview.result?.artifact&&<div className="solid-preview-summary" role="status">
     <span>{preview.repairRequired?.length?"当前步骤":({NEW_BODY:"新实体",ADD:"加料",REMOVE:"切除",INTERSECT:"交集"} as Record<string,string>)[draft.operation??""]??"预览"}</span>

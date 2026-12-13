@@ -2551,10 +2551,10 @@ func featureStructureNode(feature Feature, path, documentID, versionID, definiti
 	if kind == "PAD" && feature.Operation == "REMOVE" && (feature.Name == "" || strings.HasPrefix(feature.Name, "Pad")) {
 		node.Name = strings.Replace(node.Name, "Pad", "Pocket", 1)
 	}
-	if deletable && feature.Type != "SPLIT_RESULT" && feature.Type != "PATTERN_RESULT" {
+	if deletable && feature.Type != "SCOPE_RESULT" && feature.Type != "SPLIT_RESULT" && feature.Type != "PATTERN_RESULT" {
 		node.Capabilities = []string{"DELETE"}
 	}
-	if childrenEditable && ((isBodyFeature(feature.Type) || feature.Type == "SKETCH_PATTERN" || feature.Type == "GEOMETRY") && feature.Type != "IMPORT_BODY" && feature.Type != "SPLIT_RESULT" && feature.Type != "PATTERN_RESULT" && !(feature.Geometry != nil && feature.Geometry.Kind == "IMPORTED")) {
+	if childrenEditable && ((isBodyFeature(feature.Type) || feature.Type == "SKETCH_PATTERN" || feature.Type == "GEOMETRY") && feature.Type != "IMPORT_BODY" && feature.Type != "SCOPE_RESULT" && feature.Type != "SPLIT_RESULT" && feature.Type != "PATTERN_RESULT" && !(feature.Geometry != nil && feature.Geometry.Kind == "IMPORTED")) {
 		node.Capabilities = append(node.Capabilities, "EDIT", "SUPPRESS")
 	}
 	node.Suppressed = feature.Suppressed
@@ -2765,7 +2765,7 @@ func normalizedPartStructureChildren(model PartModel, path, documentID, versionI
 			if editable && feature.Sketch != nil {
 				node.Capabilities = append(node.Capabilities, "MOVE")
 			}
-			if editable && (isBodyFeature(feature.Type) || feature.Sketch != nil) && !feature.Suppressed && feature.EvaluationStatus == "" {
+			if editable && !feature.ScopeSkipped && feature.Type != "SCOPE_RESULT" && (isBodyFeature(feature.Type) || feature.Sketch != nil) && !feature.Suppressed && feature.EvaluationStatus == "" {
 				node.Capabilities = append(node.Capabilities, "INSERT_AFTER")
 			}
 			if editable && canMove[feature.ID] {

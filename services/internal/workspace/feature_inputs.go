@@ -19,6 +19,7 @@ func featureInputs(f Feature) []featureInput {
 			out = append(out, featureInput{Role: role, EntityKind: "FEATURE", FeatureID: id, EntityID: entity, MemberSlot: slot})
 		}
 	}
+	add("SCOPE_PARENT", f.ScopeOwnerID, "", nil)
 	add("PATTERN_PARENT", f.PatternParentID, "", nil)
 	add("SPLIT_PARENT", f.SplitParentID, "", nil)
 	axis := func(id string) {

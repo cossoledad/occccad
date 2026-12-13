@@ -34,10 +34,18 @@ func isSolidGenerator(kind string) bool {
 	return slices.Contains(profileGenerators, strings.ToUpper(kind))
 }
 func isBodyFeature(kind string) bool {
-	return kind == "PATTERN_RESULT" || kind == "SPLIT_RESULT" || isGeometryBodyFeature(kind) || kind == "HOLE" || kind == "SOLID_PATTERN" || kind == "LOFT" || isLocalModifier(kind) || isSolidGenerator(kind) || kind == "IMPORT_BODY" || kind == "BOOLEAN"
+	return kind == "SCOPE_RESULT" || kind == "PATTERN_RESULT" || kind == "SPLIT_RESULT" || isGeometryBodyFeature(kind) || kind == "HOLE" || kind == "SOLID_PATTERN" || kind == "LOFT" || isLocalModifier(kind) || isSolidGenerator(kind) || kind == "IMPORT_BODY" || kind == "BOOLEAN"
 }
 
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
+	if f.Type == "SCOPE_RESULT" {
+		parent, ok := earlier[f.ScopeOwnerID]
+		if !ok || f.BodyID == parent.BodyID || f.ID != scopeResultID(parent.ID, f.BodyID) {
+			return fmt.Errorf("%w: INVALID_SCOPE_RESULT", ErrValidation)
+		}
+	} else if f.ScopeOwnerID != "" {
+		return fmt.Errorf("%w: INVALID_SCOPE_OWNER", ErrValidation)
+	}
 	if err := validateEdgeIntent(f); err != nil {
 		return err
 	}
@@ -319,7 +327,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 }
 
 func editSolidDefinition(model PartModel, current *Feature, replacement Feature, sources map[string]modelcore.ValueSource) (json.RawMessage, modelcore.ChangeSet, error) {
-	if current == nil || (!isBodyFeature(current.Type) && current.Type != "SKETCH_PATTERN" && current.Type != "GEOMETRY") || current.Type == "IMPORT_BODY" || current.Type == "SPLIT_RESULT" || current.Type == "PATTERN_RESULT" || current.Geometry != nil && current.Geometry.Kind == "IMPORTED" || replacement.Type != current.Type {
+	if current == nil || (!isBodyFeature(current.Type) && current.Type != "SKETCH_PATTERN" && current.Type != "GEOMETRY") || current.Type == "IMPORT_BODY" || current.Type == "SPLIT_RESULT" || current.Type == "SCOPE_RESULT" || current.Type == "PATTERN_RESULT" || current.Geometry != nil && current.Geometry.Kind == "IMPORTED" || replacement.Type != current.Type {
 		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: unsupported Feature definition edit", ErrValidation)
 	}
 	if old, next := current.Pattern, replacement.Pattern; old != nil && next != nil && old.Kind == "REFERENCE" && next.Kind == "REFERENCE" {
@@ -338,6 +346,10 @@ func editSolidDefinition(model PartModel, current *Feature, replacement Feature,
 	}
 	setGeometryTolerancePolicy(replacement.Geometry)
 	replacement.ID = current.ID
+	replacement.ScopeSkipped = false
+	if replacement.ScopeOwnerID != "" {
+		return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: INVALID_SCOPE_OWNER", ErrValidation)
+	}
 	if current.Type == "SPLIT_BODY" {
 		if replacement.SplitBodyID != "" && replacement.SplitBodyID != current.SplitBodyID {
 			return nil, modelcore.ChangeSet{}, fmt.Errorf("%w: split output identity is immutable", ErrValidation)
@@ -765,6 +777,7 @@ func markSolidFailure(model *PartModel, featureID, diagnostic string) {
 }
 
 func featureHistoryDefinition(feature Feature) Feature {
+	feature.ScopeSkipped = false
 	feature.Result = nil
 	feature.EvaluationStatus = ""
 	feature.Diagnostic = ""

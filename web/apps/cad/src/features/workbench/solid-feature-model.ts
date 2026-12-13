@@ -1,7 +1,7 @@
 import {CommandInputError} from "../../cad/command/operation-failure";
 import type { Feature, SketchEntity, SketchGeometryRef } from "../../types";
 import { linearExtrudeLengthInput, parseParameterSource } from "./parameter-editor";
-const bodyFeatureTypes = new Set(["CYLINDRICAL_WRAP","SECTION_SOLID","MOVE_PLANAR_FACE","RESIZE_BORE","THICKEN","CLOSE_SURFACE","SWEEP", "HOLE", "SOLID_PATTERN", "PAD", "LINEAR_EXTRUDE", "REVOLVE", "IMPORT_BODY", "BOOLEAN", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE","MERGE_FACES", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY", "PATTERN_RESULT", "SPLIT_RESULT", "LOFT"]);
+const bodyFeatureTypes = new Set(["SCOPE_RESULT","CYLINDRICAL_WRAP","SECTION_SOLID","MOVE_PLANAR_FACE","RESIZE_BORE","THICKEN","CLOSE_SURFACE","SWEEP", "HOLE", "SOLID_PATTERN", "PAD", "LINEAR_EXTRUDE", "REVOLVE", "IMPORT_BODY", "BOOLEAN", "FILLET", "CHAMFER", "DRAFT", "SHELL", "DELETE_FACE","MERGE_FACES", "REPLACE_FACE", "SPLIT_FACE", "SPLIT_BODY", "PATTERN_RESULT", "SPLIT_RESULT", "LOFT"]);
 export function isSolidStage(feature:Feature):boolean {return bodyFeatureTypes.has(feature.type.toUpperCase());}
 export function consecutiveSolidFeatures(features:Feature[],ids:string[]):Feature[]|undefined {
     if(!ids.length||new Set(ids).size!==ids.length)return;

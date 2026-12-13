@@ -212,6 +212,7 @@ func ensureFeatureParameters(model *PartModel) {
 }
 
 func geometryFeatureDefinition(feature Feature) Feature {
+	feature.ScopeSkipped = false
 	feature.Appearance = nil
 	feature.GeometricalSetID = ""
 	feature.ImportedAppearance = nil
@@ -982,13 +983,24 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTipFeatureID), Target: key, Kind: modelcore.ReadGeometry})
 			}
 		}
+		if feature.ScopeOwnerID != "" {
+			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + feature.ScopeOwnerID), Target: key, Kind: modelcore.ReadGeometry})
+		}
+		if feature.MaterialScope != nil {
+			for _, body := range model.Bodies {
+				if body.ID == feature.BodyID || bodyTips[body.ID] == "" || !scopeCandidate(feature, body.ID) {
+					continue
+				}
+				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTips[body.ID]), Target: key, Kind: modelcore.ReadGeometry})
+			}
+		}
 		if feature.PatternParentID != "" {
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + feature.PatternParentID), Target: key, Kind: modelcore.ReadGeometry})
 		}
 		if feature.Type == "SPLIT_RESULT" {
 			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + feature.SplitParentID), Target: key, Kind: modelcore.ReadGeometry})
 		}
-		if feature.Type == "HOLE" || feature.Type == "BOOLEAN" || feature.Type == "SOLID_PATTERN" || feature.Type == "PATTERN_RESULT" || isLocalModifier(feature.Type) || feature.Type == "LOFT" {
+		if feature.Type == "HOLE" || feature.Type == "BOOLEAN" || feature.Type == "SOLID_PATTERN" || feature.Type == "SCOPE_RESULT" || feature.Type == "PATTERN_RESULT" || isLocalModifier(feature.Type) || feature.Type == "LOFT" {
 			if bodyTipFeatureID != "" {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTipFeatureID), Target: key, Kind: modelcore.ReadGeometry})
 			}

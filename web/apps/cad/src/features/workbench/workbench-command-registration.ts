@@ -20,6 +20,7 @@ import {selectionSummaryCommand} from "./commands/selection-summary";
 import {treeNodesForSelections} from "./tree-projection-index";
 
 export type WorkbenchCommandBindings={
+ routeCreation?:(id:string)=>false|undefined|(()=>void);
  beginInputSelection?:(selections:readonly SelectionItem[],operation:CommandOperation,id:string,payload?:unknown)=>void;
  openShapeQuality?:()=>void;shapeQualityOpen?:boolean;
  openGeometryFeature?:(kind:import("../../types").GeometryKind)=>void;
@@ -177,10 +178,13 @@ export function useWorkbenchCommandRegistration(registry:CommandRegistry,binding
      const clear=(nextCommand?:string)=>{const binding=bindingsRef.current;if(binding.closePanels)binding.closePanels(nextCommand);else {binding.viewport.current?.clearCommandPreview();binding.setSolidEditor(undefined);binding.setBooleanDialog(undefined);binding.setDatumEditor(undefined);}};
      if(!invocation?.continuing){clear(command.id);operation.own(()=>clear());operation.own(()=>bindingsRef.current.store.setActiveTool("select","once"));}
     }
+    const route=bindingsRef.current.routeCreation?.(command.id);
+    if(route===false)return;
+    if(route)return route();
     const result=current(command.id).execute(invocation);
     if(operation?.current&&!invocation?.continuing&&registry.declaration(command.id)?.implementation==='form')bindingsRef.current.beginInputSelection?.(selections,operation,command.id,invocation?.payload);
     return result;
-   },isEnabled:invocation=>current(command.id).isEnabled?.(invocation)??true,
+   },isEnabled:invocation=>bindingsRef.current.routeCreation?.(command.id)!==false&&(current(command.id).isEnabled?.(invocation)??true),
    isVisible:()=>current(command.id).isVisible?.()??true,isActive:command.isActive?()=>current(command.id).isActive?.()??false:undefined})));
   return ()=>{registry.cancel();remove();};
  },[registry]);
