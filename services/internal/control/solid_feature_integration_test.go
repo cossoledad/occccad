@@ -75,6 +75,9 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 			if e != nil || candidate.Artifact == nil || measuredArtifactVolume(t, candidate.Artifact) <= 0 {
 				t.Fatalf("%s preview: %v %+v", request.Type, e, candidate.Artifact)
 			}
+			if candidate.PreviewFeatureID == "" {
+				t.Fatalf("%s preview has no feature contribution identity", request.Type)
+			}
 			unchanged, e := service.GetDocument(t.Context(), doc, p6Actor)
 			if e != nil || unchanged.Document.VersionID != head {
 				t.Fatal("feature preview changed Head")
@@ -95,7 +98,44 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 		return view.Part.Features[len(view.Part.Features)-1]
 	}
 	base := rectangle(0, 0, 20, 20, 10)
+	// The snapshot used for naming must be exactly the one used for expansion.
+	edgeRequest := workspace.FeatureInputRequest{VersionID: view.Document.VersionID, BodyID: base.BodyID, Kind: "EDGE", LocalID: 1, EdgeScope: "SIMILAR"}
+	for _, body := range view.Part.Bodies {
+		if body.ID == base.BodyID {
+			edgeRequest.GeometryKey = body.GeometryKey
+		}
+	}
+	for _, tc := range []struct {
+		scope, kind string
+		count       int
+		problem     string
+	}{
+		{"SIMILAR", "EDGE", 4, ""}, {"TANGENT", "EDGE", 1, ""}, {"CONTINUOUS", "EDGE", 0, "EDGE_SCOPE_BRANCH"},
+		{"LOOP", "EDGE", 0, "EDGE_SCOPE_BRANCH"}, {"OUTER", "FACE", 4, ""}, {"INNER", "FACE", 0, "EDGE_SCOPE_NO_BOUNDARY"},
+		{"OUTER", "EDGE", 0, "EDGE_SCOPE_INVALID"},
+	} {
+		request := edgeRequest
+		request.Kind, request.EdgeScope = tc.kind, tc.scope
+		got, err := service.GetFeatureInput(t.Context(), doc, request)
+		if tc.problem != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Fatalf("%s: expected %s, got %v", tc.scope, tc.problem, err)
+			}
+			continue
+		}
+		if err != nil || len(got.Edges) != tc.count {
+			t.Fatalf("%s: got %d edges: %v", tc.scope, len(got.Edges), err)
+		}
+		for _, m := range got.Edges {
+			if m.LocalID == 0 || m.Definition.Selection.SourceBodyID != base.BodyID || m.Definition.Selection.ExpectedType != modelcore.PersistentTopologyEdge || m.Definition.Selection.Validate() != nil {
+				t.Fatal("unbound member")
+			}
+		}
+	}
 	tool := rectangle(5, 5, 5, 5, 20)
+	if _, err := service.GetFeatureInput(t.Context(), doc, edgeRequest); err == nil {
+		t.Fatal("accepted stale edge query")
+	}
 	before := view.Document.VersionID
 	input := workspace.CommandRequest{Type: "CREATE_BOOLEAN_FEATURE", BodyID: base.BodyID, Operation: "REMOVE", Tools: []workspace.FeatureStageRef{{BodyID: tool.BodyID, FeatureID: tool.ID}}, RequestID: doc + "-preview", ActorID: p6Actor}
 	preview, err := service.PreviewCommand(t.Context(), doc, input)
@@ -193,6 +233,10 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 	}
 	if len(editingInput.Picks) != 1 || editingInput.SourceFeatureID != chamfer.ID {
 		t.Fatal("editing did not restore exact upstream selection")
+	}
+	expanded, inputErr := service.GetFeatureInput(t.Context(), doc, workspace.FeatureInputRequest{VersionID: view.Document.VersionID, FeatureID: editedFillet.ID, GeometryKey: editingInput.Artifact.GeometryKey, Kind: "EDGE", LocalID: editingInput.Picks[0].LocalID, EdgeScope: "SIMILAR"})
+	if inputErr != nil || len(expanded.Edges) == 0 || expanded.Edges[0].Definition.SourceFeatureID != chamfer.ID {
+		t.Fatalf("editor edge scope: %v", inputErr)
 	}
 	rebound, inputErr := service.GetFeatureInput(t.Context(), doc, workspace.FeatureInputRequest{VersionID: view.Document.VersionID, FeatureID: editedFillet.ID, GeometryKey: editingInput.Artifact.GeometryKey, Kind: editingInput.Picks[0].Kind, LocalID: editingInput.Picks[0].LocalID})
 	if inputErr != nil || rebound.Selection == nil {
@@ -563,4 +607,62 @@ func TestSolidBooleanLifecycleThroughRouter(t *testing.T) {
 		t.Fatalf("cold BREP/Naming restore: %v", e)
 	}
 
+}
+
+func TestDynamicEdgeIntentThroughRouter(t *testing.T) {
+	x := newInsertionScene(t)
+	x.apply(workspace.CommandRequest{Type: "UNDO"}) // start on the undressed stock
+	doc := x.v.Document.ID
+	pick := findP7TopologyPick(t, x.s, x.v, "EDGE", func(_ workspace.TopologyElementProperties, p modelcore.PersistentSelection) bool {
+		return strings.HasPrefix(p.Anchor.OutputSlot, "VERTICAL_FROM_PROFILE_ENDPOINTS/")
+	})
+	initial, err := x.s.GetFeatureInput(t.Context(), doc, workspace.FeatureInputRequest{VersionID: x.v.Document.VersionID, BodyID: x.base.BodyID, Kind: "EDGE", GeometryKey: pick.GeometryKey, LocalID: pick.LocalID, EdgeScope: "SIMILAR"})
+	if err != nil || len(initial.Edges) != 4 {
+		t.Fatalf("initial scope %d: %v", len(initial.Edges), err)
+	}
+	seed, exclude := initial.Edges[0].Definition, initial.Edges[1].Definition
+	exclude.EdgeExcluded = true
+	f := workspace.Feature{Type: "CHAMFER", BodyID: x.base.BodyID, Length: 1, EdgeScope: "SIMILAR", Selections: []workspace.FeatureSelection{exclude, seed}}
+	for _, tc := range []struct {
+		picks []workspace.FeatureSelection
+		code  string
+	}{
+		{[]workspace.FeatureSelection{seed, seed}, "EDGE_SCOPE_INVALID"},
+		{[]workspace.FeatureSelection{exclude, seed, exclude}, "EDGE_SCOPE_EXCLUSIONS_MERGED"},
+	} {
+		invalid := f
+		invalid.Selections = tc.picks
+		if _, e := x.s.PreviewCommand(t.Context(), doc, x.request(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &invalid})); e == nil || !strings.Contains(e.Error(), tc.code) {
+			t.Fatalf("expected %s, got %v", tc.code, e)
+		}
+	}
+	x.apply(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &f})
+	featureID := x.v.Part.Features[len(x.v.Part.Features)-1].ID
+	check := func(count int, volume float64) {
+		t.Helper()
+		saved := x.v.Part.Features[len(x.v.Part.Features)-1]
+		if saved.ID != featureID || saved.EdgeScope != "SIMILAR" || len(saved.Selections) != 2 || saved.EvaluationStatus != "" {
+			t.Fatalf("dynamic definition lost: %s %s", saved.EdgeScope, saved.Diagnostic)
+		}
+		stage, e := x.s.GetFeatureInput(t.Context(), doc, workspace.FeatureInputRequest{VersionID: x.v.Document.VersionID, FeatureID: featureID})
+		if e != nil || len(stage.Edges) != count || len(stage.Picks) != 2 {
+			t.Fatalf("editor members %d: %v %s", len(stage.Edges), e, stage.EdgeProblem)
+		}
+		if got := measuredArtifactVolume(t, activeBodyArtifact(t, x.v)); math.Abs(got-volume) > 1e-5 {
+			t.Fatalf("volume %g want %g", got, volume)
+		}
+	}
+	check(4, 8000-30)
+	edit := x.request(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: x.base.Profile, AnalyzeSketchPreview: true, Operations: []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: -3, Y: -3}, Second: &workspace.SketchPoint2{X: 3, Y: 3}}}})
+	preview, err := x.s.PreviewCommand(t.Context(), doc, edit)
+	if err != nil || len(preview.MemberChanges) != 1 || len(preview.MemberChanges[0].Added) != 4 {
+		t.Fatalf("edge delta: %+v %v", preview.MemberChanges, err)
+	}
+	edit.PreviewID = preview.PreviewID
+	x.apply(edit)
+	check(8, 8000-720-30+40)
+	x.apply(workspace.CommandRequest{Type: "UNDO"})
+	check(4, 8000-30)
+	x.apply(workspace.CommandRequest{Type: "REDO"})
+	check(8, 8000-720-30+40)
 }

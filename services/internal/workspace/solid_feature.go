@@ -38,6 +38,9 @@ func isBodyFeature(kind string) bool {
 }
 
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
+	if err := validateEdgeIntent(f); err != nil {
+		return err
+	}
 	if err := validateExtrusionInputs(f, earlier); err != nil {
 		return err
 	}
@@ -141,7 +144,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 			return err
 		}
 	}
-	if (f.Type == "FILLET" || f.Type == "CHAMFER") && f.ChamferMode == "" && len(f.Selections) > 1 {
+	if (f.Type == "FILLET" || f.Type == "CHAMFER") && f.EdgeScope == "" && f.ChamferMode == "" && len(f.Selections) > 1 {
 		for _, p := range f.Selections {
 			if p.Selection.ExpectedType == modelcore.PersistentTopologyFace {
 				return fmt.Errorf("%w: %s_SELECTION_INVALID", ErrValidation, f.Type)
@@ -691,6 +694,11 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 	prefix.Features = append([]Feature(nil), model.Features[:index]...)
 	key, err := s.evaluateBodyPrefix(ctx, requestID+"/input/"+feature.ID, prefix, feature.BodyID)
 	if err != nil {
+		return spec, err
+	}
+	if feature.EdgeScope != "" {
+		spec.BoundedEdgeSet = true
+		spec.Selections, err = s.edgeIntentMembers(ctx, key, feature)
 		return spec, err
 	}
 	for _, pick := range feature.Selections {

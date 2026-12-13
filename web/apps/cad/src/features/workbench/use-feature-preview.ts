@@ -85,7 +85,7 @@ export function useFeaturePreview(documentId: string, versionId: string, input: 
                 const result=await evaluate();
                 if(!alive)return;
                 setState({key,result,repairRequired:result.repairRequired,referenceGeometry:result.referenceGeometry,parameterCandidates:result.parameterCandidates,id:result.previewId,pending:false,loftSections:result.loftSections,loftConnections:result.loftConnections});
-                callback.current(result.artifact,latest.current.operation,result.outputArtifacts??(result.splitResultArtifact?[result.splitResultArtifact]:undefined));
+                callback.current(result.artifact&&result.previewFeatureId?{...result.artifact,previewFeatureId:result.previewFeatureId}:result.artifact,latest.current.operation,result.outputArtifacts??(result.splitResultArtifact?[result.splitResultArtifact]:undefined));
             }catch(error){if(alive&&latest.current.key===key&&!candidate.controller.signal.aborted){recordDeveloperEvidence("特征预览",error);setState({key,pending:false,error:engineeringProblem(error),failure:error instanceof PreviewFailure?error:undefined});}}
         };
         let delayed: ReturnType<typeof setTimeout> | undefined;

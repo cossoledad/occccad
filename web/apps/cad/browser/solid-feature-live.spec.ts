@@ -3741,3 +3741,92 @@ test("extrusion reference face uses its inner boundary and reopens the input sta
  const editor=page.getByRole("dialog",{name:"编辑 拉伸",exact:true});
  await ready(page,editor);await expect(editor.getByText("已选平面 · 保留内孔")).toBeVisible();
 });
+
+async function openQuickInputBlock(page:Page){
+ page.setDefaultTimeout(14000);
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import("/src/api.ts");
+  let v=await api.createDocument("PART","Solid quick inputs");const id=v.document.id;
+  v=await api.command(id,{type:"CREATE_SKETCH",plane:"XY"});const sketchId=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:"EDIT_SKETCH",sketchId,operations:[{type:"ADD_RECTANGLE",first:{x:-10,y:-10},second:{x:10,y:10}}]});
+  v=await api.command(id,{type:"CREATE_SOLID_FEATURE",sketchId,generator:"LINEAR_EXTRUDE",operation:"ADD",length:10});
+  return {id,body:v.part!.activeBodyId,version:v.document.versionId};
+ });
+ await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);
+ return seed;
+}
+
+test("solid edge scopes bind an outer wire, allow exclusions and repeat with fresh inputs",async({page})=>{
+ const seed=await openQuickInputBlock(page);
+ await openCommand(page,"圆角");
+ const d=page.getByRole("dialog",{name:"创建 圆角",exact:true});
+ await d.getByText("整面",{exact:true}).click();
+ await expectViewport(viewportProbe(page,"viewport-feature-selection")).toHaveAttribute("data-role","face");
+ await clickWorld(page,[2,2,10]);
+ await d.getByRole("button",{name:/选择范围/}).click();
+ await page.getByText("面外边界",{exact:true}).click();
+ await expect(d.getByText(/已选 4 条边/)).toBeVisible();
+ await d.getByRole("button",{name:"移除边 2",exact:true}).click();
+ await expect(d.getByText(/已选 3 条边/)).toBeVisible();
+ await d.getByText("连续创建",{exact:true}).click();
+ await ready(page,d);
+ await expect(page.locator("[data-feature-preview]")).toHaveAttribute("data-preview-faces",/^[1-9]/);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
+ await d.getByRole("button",{name:confirmCommandName}).click();
+ await expect(d.getByText(/已沿用尺寸/)).toBeVisible();
+ await expect(d.getByRole("button",{name:confirmCommandName})).toBeDisabled();
+ const saved=(await current(page,seed.id)).part.features.at(-1);
+ expect(saved.type).toBe("FILLET");expect(saved.edgeScope).toBe("OUTER");
+ expect(saved.selections).toHaveLength(2);
+ expect(saved.selections.filter((s:any)=>s.edgeExcluded)).toHaveLength(1);
+ await d.getByRole("button",{name:/^取\s*消$/}).click();
+ await page.getByRole("button",{name:"重复圆角"}).click();
+ await expect(d.getByRole("button",{name:confirmCommandName})).toBeDisabled();
+ await page.reload();await treeNavigator(page)(saved.name);
+ await page.getByRole("treeitem").filter({hasText:saved.name}).first().dblclick();
+ const edit=page.getByRole("dialog",{name:"编辑 圆角",exact:true});
+ await expect(edit.getByText(/已选 3 条边 · 排除 1 条/)).toBeVisible();
+ await edit.getByRole("button",{name:/^恢\s*复$/}).click();
+ await expect(edit.getByText(/已选 4 条边 · 排除 0 条/)).toBeVisible();
+ await ready(page,edit);
+ await edit.getByRole("button",{name:"转为逐边"}).click();
+ await ready(page,edit);
+ await edit.getByRole("button",{name:confirmCommandName}).click();await expect(edit).toHaveCount(0);
+ const frozen=(await current(page,seed.id)).part.features.at(-1);
+ expect(frozen.edgeScope).toBeFalsy();expect(frozen.selections).toHaveLength(4);
+});
+
+test("solid edge scopes suggest parallel lines from a preselected edge",async({page})=>{
+ const seed=await openQuickInputBlock(page);
+ await clickWorld(page,[10,0,10]);
+ await page.getByRole("group",{name:"实体快捷操作"}).getByText("圆角").click();
+ const d=page.getByRole("dialog",{name:"创建 圆角",exact:true});
+ await d.getByRole("button",{name:/选择范围/}).click();
+ await page.getByText("平行直边或等半径圆弧",{exact:true}).click();
+ await expect(d.getByText(/已选 4 条边/)).toBeVisible();
+ await ready(page,d);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
+});
+
+test("solid quick inputs reuse a parameter and commit a linked dimension",async({page})=>{
+ const seed=await openQuickInputBlock(page);
+ const before=await current(page,seed.id);
+ const source=before.part.features.at(-1);
+ const dimension=before.part.parameters.find((p:any)=>p.ownerFeatureId===source.id&&p.propertySlot==="length");
+ await clickWorld(page,[2,2,10]);
+ await page.getByRole("group",{name:"实体快捷操作"}).getByText("拉伸").click();
+ const d=page.getByRole("dialog",{name:"创建 拉伸",exact:true});
+ await expect(d.getByText("已选平面 · 保留内孔")).toBeVisible();
+ await d.getByRole("button",{name:"引用上游尺寸"}).first().click();
+ await page.getByRole("menuitem").filter({hasText:source.name}).first().click();
+ await expect(d.getByLabel(quantityLabel("长度","mm"),{exact:true})).toHaveValue(dimension.key);
+ await ready(page,d);
+ await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const saved=await current(page,seed.id);
+ const pad=saved.part.features.at(-1);
+ expect(pad.id).not.toBe(source.id);expect(pad.length).toBe(10);
+ const linked=saved.part.parameters.find((p:any)=>p.ownerFeatureId===pad.id&&p.propertySlot==="length");
+ expect(linked.source.expression.sourceText).toContain(dimension.key);
+});

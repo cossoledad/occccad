@@ -106,6 +106,8 @@ public:
     TopologyInfo getTopologySummary(const GeometryId& id);
     BoundingBox getBoundingBox(const GeometryId& id) override;
     const TopologyInfo& getTopology(const GeometryId& id) override;
+    std::vector<uint64_t> expandEdges(const GeometryId& id, const std::string& kind,
+                                      uint64_t local_id, const std::string& scope);
     const TopologyInfo& getTopologyProperties(const GeometryId& id, const std::string& kind,
                                              uint64_t local_id, bool* cache_hit = nullptr);
     void validateResult(const GeometryId& id);

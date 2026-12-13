@@ -134,6 +134,7 @@ type ProfilePad struct {
 	PatternPlacements                                   []PatternPlacement
 	Sections                                            []LoftSection
 	Ruled                                               bool
+	BoundedEdgeSet                                      bool
 	SecondaryFilletEdges                                []modelcore.SemanticTopologyRef
 	Selections                                          []modelcore.SemanticTopologyRef
 	DraftPullDirection                                  [3]float64
@@ -195,6 +196,7 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		for _, tool := range pad.Tools {
 			value.Tools = append(value.Tools, &workerv1.BodyToolInput{Brep: artifactProto(tool.BRep), Naming: artifactProto(tool.Naming), BodyId: tool.BodyID, FeatureId: tool.FeatureID})
 		}
+		value.BoundedEdgeSet = pad.BoundedEdgeSet
 		for _, ref := range pad.SecondaryFilletEdges {
 			value.SecondaryFilletEdges = append(value.SecondaryFilletEdges, &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs})
 		}
@@ -952,6 +954,18 @@ func (client *Client) GetTopology(
 		workerID = values[0]
 	}
 	return response, workerID, nil
+}
+
+func (client *Client) ExpandEdges(ctx context.Context, geometryID string, brep ArtifactReference, kind string, localID uint64, scope string) ([]uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	response, err := client.worker.GetTopology(ctx, &workerv1.GetTopologyRequest{
+		GeometryId: geometryID, BrepArtifact: artifactProto(brep), TopologyType: kind, LocalId: localID, EdgeScope: scope,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return response.ScopedEdgeIds, nil
 }
 
 func (client *Client) GetTopologyFromArtifact(

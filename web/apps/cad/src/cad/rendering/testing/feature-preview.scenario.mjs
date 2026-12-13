@@ -36,6 +36,21 @@ try {
     assert.equal(originalDisposed, 0, "preview owns its outlines, not the source body's buffers");
     original.dispose();
   }
+  for(const operation of ["ADD","REMOVE"]){
+    const result=new THREE.BoxGeometry(10,10,10);
+    const source=result.index.array,copy=source.slice();
+    const faces={ids:[3,3,1,1,2,2,4,4,5,5,6,6],changed:new Set([3,2])};
+    const group=makeFeaturePreview(result,operation,undefined,{result:[]},faces);
+    const surface=group.getObjectByName("feature-preview-result");
+    assert.deepEqual(source,copy,"preview never changes shared triangle order");
+    assert.deepEqual(surface.geometry.groups.map(g=>g.count),[24,12]);
+    assert.deepEqual(Array.from(surface.geometry.index.array.slice(0,6)),Array.from(copy.slice(6,12)));
+    assert.equal(surface.material[0].transparent,false);
+    assert.equal(surface.material[1].transparent,true);
+    assert.equal(surface.material[1].color.getHexString(),featurePreviewColors[operation].slice(1));
+    assert.ok(surface.material[1].opacity<1);
+    group.traverse(o=>{o.geometry?.dispose();[o.material].flat().forEach(m=>m?.dispose())});
+  }
   const root = new THREE.Group(), geometry = new THREE.BoxGeometry(10, 10, 10);
   for (const group of geometry.groups) group.materialIndex %= 2;
   const accepted = new THREE.MeshBasicMaterial(), hidden = new THREE.MeshBasicMaterial({visible:false});

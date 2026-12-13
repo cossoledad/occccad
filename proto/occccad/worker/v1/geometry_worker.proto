@@ -833,6 +833,8 @@ message ProfilePadSpec {
     double opposite_offset = 62;
     SemanticTopologyRef opposite_surface = 63;
     SemanticTopologyRef profile_face = 64;
+    // A resolved edge rule is authoritative, including its exclusions.
+    bool bounded_edge_set = 65;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
 
 
@@ -1417,9 +1419,12 @@ message GetTopologyRequest {
     uint64 local_id = 4;
     ArtifactReference brep_artifact = 5;
     bool speculative = 6; // optional support warmup; never queue behind modeling
+    // Read-only expansion of the requested seed in this B-Rep snapshot.
+    string edge_scope = 7; // TANGENT, CONTINUOUS, LOOP, OUTER, INNER, SIMILAR
 }
 
 message GetTopologyResponse {
+    repeated uint64 scoped_edge_ids = 12;
     uint32 face_count = 1;
     uint32 edge_count = 2;
     uint32 vertex_count = 3;

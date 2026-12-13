@@ -3,6 +3,30 @@ import { createServer } from "vite";
 const server = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
 try {
   const {booleanInputStages, booleanDefinitionReady, solidParameterEdit, solidGeneratorParameters,pickLoftSection} = await server.ssrLoadModule("/src/features/workbench/solid-feature-model.ts");
+  const {solidSuggestions,creationInputs,creationCommand,booleanSuggestion,reuseDimensions}=await server.ssrLoadModule("/src/features/workbench/solid-creation.ts");
+  const profile={kind:"sketch",id:"a"}, plane={kind:"plane",id:"datum"};
+  const drawing={part:{features:[{id:"a",type:"SKETCH",sketch:{support:{datumPlaneId:"datum"}}},
+    {id:"b",type:"SKETCH",sketch:{support:{datumPlaneId:"other"}}},{id:"first",bodyId:"t",type:"PAD"},
+    {id:"second",bodyId:"s",type:"PAD"},{id:"cut",bodyId:"s",type:"FILLET"}],
+    datumPlanes:[{id:"datum",normal:[0,0,1],origin:[0,0,0]},{id:"other",normal:[0,0,1],origin:[0,0,10]}]}};
+  assert.deepEqual(solidSuggestions([{kind:"axis"},profile],drawing),["part.revolve"]);
+  assert.deepEqual(solidSuggestions([profile,{...profile,id:"b"}],drawing),["part.loft"]);
+  assert.deepEqual(solidSuggestions([profile,profile],drawing),[]);
+  const side={kind:"face",bodyId:"s"};
+  assert.deepEqual(solidSuggestions([side,plane],drawing),["part.draft"]);
+  assert.deepEqual(creationInputs({type:"DRAFT"},[side,plane],drawing),{type:"DRAFT",bodyId:"s",neutralPlaneId:"datum"});
+  assert.deepEqual(solidSuggestions([side,{...side,bodyId:"t"}],drawing),[]);
+  assert.deepEqual(booleanSuggestion([{kind:"body",bodyId:"s"},{kind:"body",bodyId:"t"}],drawing,"t"),
+    {target:"t",tool:{bodyId:"s",featureId:"cut"}});
+  const point={kind:"visual",visualType:"POINT"};
+  assert.deepEqual(creationInputs({type:"HOLE"},[point,point],drawing).holePoints,[]);
+  const hole={id:"old",type:"HOLE",bodyId:"s",diameter:5,depth:10,holeGroup:{sketchId:"a",kind:"POINT"},thread:{designation:"M6",pitch:1}};
+  const next=reuseDimensions({id:"",type:"HOLE",bodyId:"t"},hole);
+  assert.deepEqual(next,{id:"",type:"HOLE",bodyId:"t",diameter:5,depth:10,thread:{designation:"M6",pitch:1}});
+  assert.notEqual(next.thread,hole.thread);
+  assert.equal(creationCommand({type:"LINEAR_EXTRUDE",operation:"REMOVE"}),"part.pocket");
+  assert.deepEqual(reuseDimensions({type:"FILLET",id:""},hole),{type:"FILLET",id:""});
+  assert.deepEqual(reuseDimensions({type:"FILLET",id:""},{type:"FILLET",id:"a",length:4,selections:[{selection:{}}]}),{type:"FILLET",id:"",length:4});
   assert.equal(solidParameterEdit("angle2","0.5rad","","in").value,90/Math.PI);
   const {changeAdditionalProfile}=await server.ssrLoadModule("/src/features/workbench/profile-region-selection.ts");
   const many={profile:"a",additionalProfiles:[{sketchId:"b",profileSelection:{mode:"REGIONS",regionIds:["outer","lost"]}},{sketchId:"c"}]};

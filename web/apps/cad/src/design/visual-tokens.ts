@@ -8,7 +8,7 @@ export const palette = {
   analysisFreedom: "#d2a312",
   edge: "#34434e", vertex: "#edf3fa", sketch: "#f0f5fc", construction: "#b4c9e2", external: "#80cfe6", sketchPointHalo:"#152333",
   reference:"#9eadd1",selected: "#f4ba62", hover: "#68d7e6", preview: "#aab9ff", snap: "#ffe099",
-  sketchGrid: "#8dc7de", previewNew: "#8bb8e8", previewAdd: "#70c9ab", previewRemove: "#ebaa84",
+  sketchGrid: "#8dc7de", previewNew: "#27bfdc", previewAdd: "#35cc83", previewRemove: "#fa7148", previewLimit: "#b175f6", previewIssue: "#fc4646",
   previewIntersect: "#b1a1df", previewReference: "#e1b896",
   dimensionText: "#fff1c4", dimensionReference: "#eef6ff", viewportText: "#eef3f8",
   sketchUnderconstrained: "#89bcff", sketchOpenEndpoint: "#e7b067", sketchConstraintInk: "#e6edf8", sketchAnnotationFill: "#182739", sketchAnnotationBorder: "#667e9b",

@@ -1829,7 +1829,7 @@ export class CadViewportEngine {
       if (generation !== this.previewVisualGeneration || this.disposed || !display.artifact) return;
       if(sketchFeatureId!==undefined)this.showSketchPatternPreview(display.artifact.visualization,sketchFeatureId);
       else {
-        this.showPreviewArtifact(display.artifact,operation);
+        this.showPreviewArtifact(display.artifact,operation,descriptor.previewFeatureId);
         for(const output of splitResult??[]){
           const artifact=display.artifacts?.[output.geometryKey];
           if(artifact)this.showPreviewArtifact({...artifact,bodyId:output.bodyId},this.solidBindings.has(geometryBindingKey(this.editContext?.occurrencePath,output.bodyId,artifact.result))?operation:"NEW_BODY");
@@ -1869,14 +1869,17 @@ export class CadViewportEngine {
     this.scene.add(group);this.commandPreview=group;this.updateCameraClipping();this.invalidate();
   }
 
-  private showPreviewArtifact(artifact: Artifact, operation: FeaturePreviewOperation): void {
+  private showPreviewArtifact(artifact: Artifact, operation: FeaturePreviewOperation, featureId?:string): void {
     const binding=this.solidBindings.get(geometryBindingKey(this.editContext?.occurrencePath,artifact.bodyId,artifact.result));
     if(!triangleCount(artifact.mesh)&&!artifact.mesh.edges?.length&&!artifact.mesh.topologyVertices?.length){
       if(binding){(this.previewBodies??=[]).push({group:binding.group,visible:binding.group.visible,restore:hideFeaturePreviewInput(binding.group)});binding.group.visible=false;this.invalidate()}
       return;
     }
+    const contributions=featureId?featureContribution(artifact.visualization.featureAssociations,featureId).elements:[];
+    const changed=new Set(contributions.filter(e=>e.kind==="FACE"&&e.status==="MAPPED").map(e=>e.localId));
     const group=triangleCount(artifact.mesh)?makeFeaturePreview(makeGeometry(artifact,false),operation,binding?.mesh.geometry,
-      {result:artifact.mesh.edges??[],original:binding?.artifact.mesh.edges??[]}):makeCurvePreview(artifact,operation);
+      {result:artifact.mesh.edges??[],original:binding?.artifact.mesh.edges??[]},
+      {ids:artifact.mesh.buffers?.faceIds??artifact.mesh.faceIds,changed}):makeCurvePreview(artifact,operation);
     if (binding) {
       (this.previewBodies??=[]).push({group:binding.group,visible:binding.group.visible,restore:hideFeaturePreviewInput(binding.group)});
       binding.group.visible = binding.group.visible && !!this.featureSelection;
@@ -1886,6 +1889,7 @@ export class CadViewportEngine {
     if(!this.commandPreview){this.commandPreview=new THREE.Group();this.scene.add(this.commandPreview);}
     this.commandPreview.add(group);
     this.host.dataset.featurePreview = operation;
+    this.host.dataset.previewFaces=String(changed.size);
     this.updateCameraClipping(); this.invalidate();
   }
 
@@ -1895,6 +1899,7 @@ export class CadViewportEngine {
     this.previewVisuals?.dispose();
     this.previewVisuals = undefined;
     delete this.host.dataset.featurePreview;
+    delete this.host.dataset.previewFaces;
     for(const input of this.previewBodies??[]){input.restore();input.group.visible=input.visible;}
     this.previewBodies=undefined;
     for(const object of this.previewSketchHidden)object.visible=true;
@@ -4045,7 +4050,7 @@ export class CadViewportEngine {
   }
 
   private replaceTopologyOverlays(layer: "selected" | "preselected", selections: readonly SelectionItem[]): void {
-    const signature=this.overlayEpoch+':'+selections.map(selectionKey).join('\0');
+    const signature=this.overlayEpoch+':'+JSON.stringify([this.featureSelection?.failedInputs,this.featureSelection?.limits?.map(selectionKey)])+selections.map(selectionKey).join('\0');
     const reusable=selections.every(selection=>['part','instance','body','face','edge','vertex','feature'].includes(selection.kind));
     if(reusable&&this.overlaySignatures.get(layer)===signature)return;
     const property = layer === "selected" ? "selectedOverlays" : "preselectedOverlays";
@@ -4128,33 +4133,35 @@ export class CadViewportEngine {
     const binding = [...this.solidBindings.values()].find(b => sameDisplayContext(selection,b.context));
     if (!binding || !selection.topologyId) return;
     const selectedIDs=ids??new Set([selection.topologyId]);
-    this.addMeshOverlay(layer,binding,selection.kind,selectedIDs);
+    const tone=layer!=="selected"?undefined:this.featureSelection?.failedInputs?"previewIssue":
+      this.featureSelection?.limits?.some(s=>selectionKey(s)===selectionKey(selection))?"previewLimit":undefined;
+    this.addMeshOverlay(layer,binding,selection.kind,selectedIDs,tone);
   }
 
-  private topologyOverlayMaterial(layer:'selected'|'preselected',silhouette:boolean):LineMaterial {
-    const key=layer+':'+silhouette;let material=this.overlayMaterials.get(key);
+  private topologyOverlayMaterial(layer:'selected'|'preselected',silhouette:boolean,tone?:'previewIssue'|'previewLimit'):LineMaterial {
+    const key=layer+':'+silhouette+':'+tone;let material=this.overlayMaterials.get(key);
     if(!material){
-      material=makeHighlightLineMaterial(layer==='selected'?CATIA_VISUAL_THEME.selected:CATIA_VISUAL_THEME.hover,layer==='selected'?2.25:1.75);
+      material=makeHighlightLineMaterial(tone?colorNumber(palette[tone]):layer==='selected'?CATIA_VISUAL_THEME.selected:CATIA_VISUAL_THEME.hover,layer==='selected'?2.25:1.75);
       material.depthTest=true;material.userData.cadContour=true;material.userData.cadSilhouette=silhouette;
       material.userData.cadSharedMaterial=true;this.materials.sectionLine(material);this.overlayMaterials.set(key,material);
     }
     return material;
   }
 
-  private addMeshOverlay(layer:'selected'|'preselected',binding:SolidBinding,kind:'face'|'edge'|'vertex',ids?:ReadonlySet<number>):void {
+  private addMeshOverlay(layer:'selected'|'preselected',binding:SolidBinding,kind:'face'|'edge'|'vertex',ids?:ReadonlySet<number>,tone?:'previewIssue'|'previewLimit'):void {
     const color = layer === "selected" ? CATIA_VISUAL_THEME.selected : CATIA_VISUAL_THEME.hover;
     let overlay: THREE.Object3D | undefined;
     if(kind==='face'||kind==='edge'){
       if(kind==='face'&&!triangleCount(binding.artifact.mesh))return;
       if(kind==='edge'&&!binding.artifact.mesh.edges?.length)return;
       if(kind==='face'){
-        const line=new LineSegments2(new LineSegmentsGeometry(),this.topologyOverlayMaterial(layer,true));
+        const line=new LineSegments2(new LineSegmentsGeometry(),this.topologyOverlayMaterial(layer,true,tone));
         const projection=contourProjectionUpdater(line,eye=>this.interactionGeometry.acquire(binding.artifact.mesh,'face',ids,eye));
         line.userData.cadUpdateContour=projection.update;line.userData.cadGeometryRelease=projection.release;overlay=line;
       }else{
         const lease=this.interactionGeometry.acquire(binding.artifact.mesh,kind,ids);
         if((lease.geometry as LineSegmentsGeometry).instanceCount===0){lease.release();return;}
-        overlay=new LineSegments2(lease.geometry as LineSegmentsGeometry,this.topologyOverlayMaterial(layer,false));overlay.userData.cadGeometryRelease=lease.release;
+        overlay=new LineSegments2(lease.geometry as LineSegmentsGeometry,this.topologyOverlayMaterial(layer,false,tone));overlay.userData.cadGeometryRelease=lease.release;
       }
     } else {
       const vertices = (binding.artifact.mesh.topologyVertices ?? []).filter(item=>!ids||ids.has(item.localId));

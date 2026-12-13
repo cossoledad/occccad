@@ -163,8 +163,8 @@ export function SketchRepair(props:SketchReviewProps){
    <div>可用区域 {solved.profile?.regionCount??'待核验'} · 轮廓问题 {solved.profile?.issues.length??'待核验'}</div>
    {blocked&&<div role="alert">该修复会产生约束冲突或无法求解，请调整选择。</div>}
    {candidate.preview.memberChanges?.map(change=><div key={change.featureId}>{change.name} · {change.role}
-    {change.added?.length?` 新增 ${change.added.map(id=>solved.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
-    {change.removed?.length?` 移除 ${change.removed.map(id=>sketch.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
+    {change.role==="实体边"?` 新增 ${change.added?.length??0} 条，移除 ${change.removed?.length??0} 条`:change.added?.length?` 新增 ${change.added.map(id=>solved.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
+    {change.role!=="实体边"&&change.removed?.length?` 移除 ${change.removed.map(id=>sketch.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
    </div>)}
    {candidate.preview.repairRequired?.map(f=><div key={f.featureId} role="alert">{f.name} 将无法更新，请检查{port.dependents.find(d=>d.id===f.featureId)?.holeGroup?"定位草图与孔位":"轮廓或路径"}。</div>)}
    <Space><Button type="primary" disabled={!canEdit||!!blocked} loading={busy} onClick={()=>void apply()}>应用{candidate.repair.label}</Button><Button disabled={busy} onClick={reset}>取消预览</Button></Space>

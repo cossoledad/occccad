@@ -1878,6 +1878,9 @@ public:
                     pad.selections.push_back({ref.feature_id(),
                                               ref.output_slot(),
                                               {ref.source_ids().begin(), ref.source_ids().end()}});
+                pad.bounded_edge_set = input.bounded_edge_set();
+                if (pad.bounded_edge_set && input.generator() != "FILLET" && input.generator() != "CHAMFER")
+                    throw std::invalid_argument("EDGE_SCOPE_INVALID");
                 if (input.secondary_fillet_edges_size() > 128 ||
                     (input.secondary_fillet_edges_size() && input.generator() != "FILLET"))
                     throw std::invalid_argument("FILLET_GROUP_INVALID");
@@ -2547,6 +2550,14 @@ public:
             if(context->IsCancelled())return {grpc::StatusCode::CANCELLED,"topology query cancelled after loading"};
             bool topology_cache_hit=false;
             const auto query_started=std::chrono::steady_clock::now();
+            if (!request->edge_scope().empty()) {
+                const auto ids = kernel_.expandEdges(geometry_id, request->topology_type(),
+                                                     request->local_id(), request->edge_scope());
+                for (const auto id : ids) response->add_scoped_edge_ids(id);
+                response->set_query_ms(std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-query_started).count());
+                return grpc::Status::OK;
+            }
             const auto& topology = kernel_.getTopologyProperties(geometry_id,request->topology_type(),request->local_id(),&topology_cache_hit);
             response->set_query_ms(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-query_started).count());
             response->set_cache_hit(topology_cache_hit);

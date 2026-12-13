@@ -20,7 +20,7 @@ import {selectionSummaryCommand} from "./commands/selection-summary";
 import {treeNodesForSelections} from "./tree-projection-index";
 
 export type WorkbenchCommandBindings={
- beginInputSelection?:(selections:readonly SelectionItem[],operation:CommandOperation)=>void;
+ beginInputSelection?:(selections:readonly SelectionItem[],operation:CommandOperation,id:string,payload?:unknown)=>void;
  openShapeQuality?:()=>void;shapeQualityOpen?:boolean;
  openGeometryFeature?:(kind:import("../../types").GeometryKind)=>void;
  openSketchDiagnostics?:(auto?:boolean)=>void;
@@ -178,7 +178,7 @@ export function useWorkbenchCommandRegistration(registry:CommandRegistry,binding
      if(!invocation?.continuing){clear(command.id);operation.own(()=>clear());operation.own(()=>bindingsRef.current.store.setActiveTool("select","once"));}
     }
     const result=current(command.id).execute(invocation);
-    if(operation?.current&&!invocation?.continuing&&registry.declaration(command.id)?.implementation==='form')bindingsRef.current.beginInputSelection?.(selections,operation);
+    if(operation?.current&&!invocation?.continuing&&registry.declaration(command.id)?.implementation==='form')bindingsRef.current.beginInputSelection?.(selections,operation,command.id,invocation?.payload);
     return result;
    },isEnabled:invocation=>current(command.id).isEnabled?.(invocation)??true,
    isVisible:()=>current(command.id).isVisible?.()??true,isActive:command.isActive?()=>current(command.id).isActive?.()??false:undefined})));

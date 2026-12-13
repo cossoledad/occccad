@@ -7014,9 +7014,11 @@ type ProfilePadSpec struct {
 	OppositeOffset     float64              `protobuf:"fixed64,62,opt,name=opposite_offset,json=oppositeOffset,proto3" json:"opposite_offset,omitempty"`
 	OppositeSurface    *SemanticTopologyRef `protobuf:"bytes,63,opt,name=opposite_surface,json=oppositeSurface,proto3" json:"opposite_surface,omitempty"`
 	ProfileFace        *SemanticTopologyRef `protobuf:"bytes,64,opt,name=profile_face,json=profileFace,proto3" json:"profile_face,omitempty"`
-	ChamferMode        string               `protobuf:"bytes,51,opt,name=chamfer_mode,json=chamferMode,proto3" json:"chamfer_mode,omitempty"` // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// A resolved edge rule is authoritative, including its exclusions.
+	BoundedEdgeSet bool   `protobuf:"varint,65,opt,name=bounded_edge_set,json=boundedEdgeSet,proto3" json:"bounded_edge_set,omitempty"`
+	ChamferMode    string `protobuf:"bytes,51,opt,name=chamfer_mode,json=chamferMode,proto3" json:"chamfer_mode,omitempty"` // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ProfilePadSpec) Reset() {
@@ -7488,6 +7490,13 @@ func (x *ProfilePadSpec) GetProfileFace() *SemanticTopologyRef {
 		return x.ProfileFace
 	}
 	return nil
+}
+
+func (x *ProfilePadSpec) GetBoundedEdgeSet() bool {
+	if x != nil {
+		return x.BoundedEdgeSet
+	}
+	return false
 }
 
 func (x *ProfilePadSpec) GetChamferMode() string {
@@ -12629,13 +12638,15 @@ func (*UnloadGeometryResponse) Descriptor() ([]byte, []int) {
 }
 
 type GetTopologyRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	GeometryId    string                 `protobuf:"bytes,1,opt,name=geometry_id,json=geometryId,proto3" json:"geometry_id,omitempty"`
-	BrepData      []byte                 `protobuf:"bytes,2,opt,name=brep_data,json=brepData,proto3" json:"brep_data,omitempty"`
-	TopologyType  string                 `protobuf:"bytes,3,opt,name=topology_type,json=topologyType,proto3" json:"topology_type,omitempty"`
-	LocalId       uint64                 `protobuf:"varint,4,opt,name=local_id,json=localId,proto3" json:"local_id,omitempty"`
-	BrepArtifact  *ArtifactReference     `protobuf:"bytes,5,opt,name=brep_artifact,json=brepArtifact,proto3" json:"brep_artifact,omitempty"`
-	Speculative   bool                   `protobuf:"varint,6,opt,name=speculative,proto3" json:"speculative,omitempty"` // optional support warmup; never queue behind modeling
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	GeometryId   string                 `protobuf:"bytes,1,opt,name=geometry_id,json=geometryId,proto3" json:"geometry_id,omitempty"`
+	BrepData     []byte                 `protobuf:"bytes,2,opt,name=brep_data,json=brepData,proto3" json:"brep_data,omitempty"`
+	TopologyType string                 `protobuf:"bytes,3,opt,name=topology_type,json=topologyType,proto3" json:"topology_type,omitempty"`
+	LocalId      uint64                 `protobuf:"varint,4,opt,name=local_id,json=localId,proto3" json:"local_id,omitempty"`
+	BrepArtifact *ArtifactReference     `protobuf:"bytes,5,opt,name=brep_artifact,json=brepArtifact,proto3" json:"brep_artifact,omitempty"`
+	Speculative  bool                   `protobuf:"varint,6,opt,name=speculative,proto3" json:"speculative,omitempty"` // optional support warmup; never queue behind modeling
+	// Read-only expansion of the requested seed in this B-Rep snapshot.
+	EdgeScope     string `protobuf:"bytes,7,opt,name=edge_scope,json=edgeScope,proto3" json:"edge_scope,omitempty"` // TANGENT, CONTINUOUS, LOOP, OUTER, INNER, SIMILAR
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12712,8 +12723,16 @@ func (x *GetTopologyRequest) GetSpeculative() bool {
 	return false
 }
 
+func (x *GetTopologyRequest) GetEdgeScope() string {
+	if x != nil {
+		return x.EdgeScope
+	}
+	return ""
+}
+
 type GetTopologyResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScopedEdgeIds []uint64               `protobuf:"varint,12,rep,packed,name=scoped_edge_ids,json=scopedEdgeIds,proto3" json:"scoped_edge_ids,omitempty"`
 	FaceCount     uint32                 `protobuf:"varint,1,opt,name=face_count,json=faceCount,proto3" json:"face_count,omitempty"`
 	EdgeCount     uint32                 `protobuf:"varint,2,opt,name=edge_count,json=edgeCount,proto3" json:"edge_count,omitempty"`
 	VertexCount   uint32                 `protobuf:"varint,3,opt,name=vertex_count,json=vertexCount,proto3" json:"vertex_count,omitempty"`
@@ -12757,6 +12776,13 @@ func (x *GetTopologyResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GetTopologyResponse.ProtoReflect.Descriptor instead.
 func (*GetTopologyResponse) Descriptor() ([]byte, []int) {
 	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{133}
+}
+
+func (x *GetTopologyResponse) GetScopedEdgeIds() []uint64 {
+	if x != nil {
+		return x.ScopedEdgeIds
+	}
+	return nil
 }
 
 func (x *GetTopologyResponse) GetFaceCount() uint32 {
@@ -17342,7 +17368,7 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\bpoint_id\x18\n" +
 	" \x01(\tR\apointId\x12-\n" +
 	"\x05point\x18\v \x01(\v2\x17.occccad.worker.v1.Vec3R\x05point\x12=\n" +
-	"\x04bore\x18\f \x01(\v2).occccad.worker.v1.LoftLoopCorrespondenceR\x04bore\"\xff\x1a\n" +
+	"\x04bore\x18\f \x01(\v2).occccad.worker.v1.LoftLoopCorrespondenceR\x04bore\"\xa9\x1b\n" +
 	"\x0eProfilePadSpec\x12:\n" +
 	"\aregions\x18\x01 \x03(\v2 .occccad.worker.v1.ProfileRegionR\aregions\x12\x1d\n" +
 	"\n" +
@@ -17415,7 +17441,8 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\x0fopposite_normal\x18= \x01(\v2\x17.occccad.worker.v1.Vec3R\x0eoppositeNormal\x12'\n" +
 	"\x0fopposite_offset\x18> \x01(\x01R\x0eoppositeOffset\x12Q\n" +
 	"\x10opposite_surface\x18? \x01(\v2&.occccad.worker.v1.SemanticTopologyRefR\x0foppositeSurface\x12I\n" +
-	"\fprofile_face\x18@ \x01(\v2&.occccad.worker.v1.SemanticTopologyRefR\vprofileFace\x12!\n" +
+	"\fprofile_face\x18@ \x01(\v2&.occccad.worker.v1.SemanticTopologyRefR\vprofileFace\x12(\n" +
+	"\x10bounded_edge_set\x18A \x01(\bR\x0eboundedEdgeSet\x12!\n" +
 	"\fchamfer_mode\x183 \x01(\tR\vchamferMode\"p\n" +
 	"\rProfileOrigin\x12\x1d\n" +
 	"\n" +
@@ -17914,7 +17941,7 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\x15UnloadGeometryRequest\x12\x1f\n" +
 	"\vgeometry_id\x18\x01 \x01(\tR\n" +
 	"geometryId\"\x18\n" +
-	"\x16UnloadGeometryResponse\"\xff\x01\n" +
+	"\x16UnloadGeometryResponse\"\x9e\x02\n" +
 	"\x12GetTopologyRequest\x12\x1f\n" +
 	"\vgeometry_id\x18\x01 \x01(\tR\n" +
 	"geometryId\x12\x1b\n" +
@@ -17922,8 +17949,11 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\rtopology_type\x18\x03 \x01(\tR\ftopologyType\x12\x19\n" +
 	"\blocal_id\x18\x04 \x01(\x04R\alocalId\x12I\n" +
 	"\rbrep_artifact\x18\x05 \x01(\v2$.occccad.worker.v1.ArtifactReferenceR\fbrepArtifact\x12 \n" +
-	"\vspeculative\x18\x06 \x01(\bR\vspeculative\"\xa4\x03\n" +
-	"\x13GetTopologyResponse\x12\x1d\n" +
+	"\vspeculative\x18\x06 \x01(\bR\vspeculative\x12\x1d\n" +
+	"\n" +
+	"edge_scope\x18\a \x01(\tR\tedgeScope\"\xcc\x03\n" +
+	"\x13GetTopologyResponse\x12&\n" +
+	"\x0fscoped_edge_ids\x18\f \x03(\x04R\rscopedEdgeIds\x12\x1d\n" +
 	"\n" +
 	"face_count\x18\x01 \x01(\rR\tfaceCount\x12\x1d\n" +
 	"\n" +

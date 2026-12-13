@@ -3,6 +3,8 @@ import { projectSketchFeatureSelection } from "./selection-mode";
 export type FeaturePickRole = "boolean-region" | "instance" | "direction" | "geometry" | "point" | "profile" | "profile-region" | "sketch-point" | "axis" | "edge" | "face" | "plane" | "body" | "seam";
 export type FeatureSelectionSession = {
     seedEnabled?:boolean;
+    // A completed profile may hand off remaining command input to another field.
+    seedNext?:Pick<FeatureSelectionSession,"role"|"accept"|"onPick">;
     seedSlot?:string;
     seedMultiple?:boolean;
     // Reveal selectable topology only for this field; preserve user display
@@ -34,6 +36,8 @@ export type FeatureSelectionSession = {
     contextVariantKey?:string;
     rootDocumentId?:string;
     sketchIds?: string[];
+    limits?:SelectionItem[];
+    failedInputs?:boolean;
     contextSelections?: SelectionItem[];
     selections: SelectionItem[];
     onPick: (selection: SelectionItem) => void;

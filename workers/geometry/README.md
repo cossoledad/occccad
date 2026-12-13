@@ -17,7 +17,7 @@
 | AnalyzeSpatialGeometry | 精确截面及有界距离区域显示；[空间分析对象与限制](../../docs/architecture/current/product-assembly.md#空间分析对象与手动更新) |
 | MeasureGeometry | 冻结 B-Rep/位姿/瞬时 locator 的精确属性、最短距离及三点角度；[几何测量](../../docs/architecture/current/geometric-measurement.md) |
 | InspectExchange / ImportExchange / ExportExchange | ArtifactReference 上的 STEP/BREP/XDE；[交换](../../docs/architecture/current/jobs-artifacts.md) |
-| GetTopology | 冷恢复/缓存精确面边点及提示；[几何制品](../../docs/architecture/current/geometry-representations.md) |
+| GetTopology | 冷恢复/缓存精确面边点及提示，可按种子查询[实体边集](../../docs/architecture/current/solid-features.md#从种子扩展边集)；[几何制品](../../docs/architecture/current/geometry-representations.md) |
 | Tessellate | 从指定摘要的冻结 BREP 生成指定显示精度的 GLB；[显示模型](../../docs/architecture/current/model-display.md#显示模型) |
 
 UnloadGeometry 幂等释放指定驻留 Shape 及拓扑属性。检查点和其他缓存按各自预算管理，完整进程回收由 Router 执行。Proto 中的 LoadGeometry、CreateChamfer、CreateFillet 当前返回 UNIMPLEMENTED。局部圆角和倒角由 EvaluatePart 承载。

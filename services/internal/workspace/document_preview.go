@@ -347,6 +347,10 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				earlier[f.ID] = f
 			}
 		}
+		membership = append(membership, service.edgeMemberChanges(ctx, "preview/"+prepared.requestID, beforeModel, model, bodyID, outputBodies)...)
+		if ctx.Err() != nil {
+			return CommandPreview{}, ctx.Err()
+		}
 		var resolvedMembers []string
 		if id, _, resolve := memberResolver(definition); resolve != nil {
 			for _, source := range model.Features {
@@ -360,7 +364,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			}
 		}
 		return CommandPreview{
-			ResolvedMembers: resolvedMembers, MemberChanges: membership, RepairRequired: repairRequired, LoftSections: loftSections, LoftConnections: loftConnections,
+			PreviewFeatureID: definition.ID, ResolvedMembers: resolvedMembers, MemberChanges: membership, RepairRequired: repairRequired, LoftSections: loftSections, LoftConnections: loftConnections,
 			ReferenceGeometry: datumPreviewReferences(prepared.command, model), ParameterCandidates: parameterPreviewCandidates(prepared.command, model),
 			PreviewID: previewID, BaseVersionID: prepared.headRevision,
 			BaseSequence: prepared.headSequence, ModelHash: modelHash, Artifact: &artifact,

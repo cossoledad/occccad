@@ -22,18 +22,45 @@ function previewEdges(geometry: THREE.BufferGeometry, edges?: MeshData["edges"])
   return result;
 }
 
+export type PreviewFaces={ids:ArrayLike<number>; changed:ReadonlySet<number>};
+
+// Split only the throwaway preview index into at most two draws. The published
+// visual, its triangle order and the raycast geometry remain immutable.
+function separateContribution(result:THREE.BufferGeometry, faces:PreviewFaces) {
+  const indices=result.index;
+  if(!indices||indices.count!==faces.ids.length*3||!faces.changed.size)return false;
+  const ordered=new Uint32Array(indices.count);
+  let front=0,back=indices.count;
+  for(let i=0;i<faces.ids.length;i++){
+    const changed=faces.changed.has(faces.ids[i]);
+    const to=changed?(back-=3):front;
+    if(!changed)front+=3;
+    for(let j=0;j<3;j++)ordered[to+j]=indices.getX(i*3+j);
+  }
+  if(back===indices.count)return false;
+  result.setIndex(new THREE.BufferAttribute(ordered,1));
+  result.clearGroups();
+  if(front)result.addGroup(0,front,0);
+  result.addGroup(back,ordered.length-back,1);
+  return true;
+}
+
 /** The result owns the shaded surface; the borrowed original is outline-only.
  * Two independently tessellated copies of unchanged faces must not compete for
  * the depth buffer. No inferred Boolean topology or changes to exact geometry. */
 export function makeFeaturePreview(result: THREE.BufferGeometry, operation: FeaturePreviewOperation,
-  original?: THREE.BufferGeometry, edges?: { result: MeshData["edges"]; original?: MeshData["edges"] }): THREE.Group {
+  original?: THREE.BufferGeometry, edges?: { result: MeshData["edges"]; original?: MeshData["edges"] }, faces?:PreviewFaces): THREE.Group {
   const group = new THREE.Group();
   const accent = new THREE.Color(featurePreviewColors[operation]);
-  const surface = new THREE.Mesh(result, new THREE.MeshPhongMaterial({
-    color: new THREE.Color(palette.solid).lerp(accent, 0.28),
+  const separate=operation!=="NEW_BODY"&&faces&&separateContribution(result,faces);
+  const base=new THREE.MeshPhongMaterial({
+    color: separate ? new THREE.Color(palette.solid) : operation==="NEW_BODY"?accent:new THREE.Color(palette.solid).lerp(accent, 0.22),
     specular: 0x343c47, shininess: 22, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-  }));
+  });
+  const change=separate?base.clone():undefined;
+  if(change){change.color.copy(accent);change.transparent=true;change.opacity=0.78;change.forceSinglePass=true;}
+  const surface = new THREE.Mesh(result,change?[base,change]:base);
   const outline = new THREE.LineSegments(previewEdges(result, edges?.result),
     new THREE.LineBasicMaterial({ color: accent.clone().multiplyScalar(0.48), depthWrite: false }));
   surface.name = "feature-preview-result"; outline.name = "feature-preview-result-edges";
@@ -60,7 +87,7 @@ export function hideFeaturePreviewInput(root: THREE.Object3D): () => void {
   const inputs: Array<{object: THREE.Mesh; original: THREE.Material | THREE.Material[]; temporary: THREE.Material[]}> = [];
   root.traverse(child => {
     const object = child as THREE.Mesh;
-    if (!object.material) return;
+    if (!object.material||object.userData.cadTopologyOverlay) return;
     const original = object.material;
     const temporary = (Array.isArray(original) ? original : [original]).map(material => {
       const copy = material.clone(); copy.visible = false; return copy;

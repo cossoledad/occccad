@@ -275,6 +275,7 @@ struct ProfilePadSpec {
     std::string chamfer_mode;
     std::vector<FeatureTopologyRef> selections;
     std::vector<FeatureTopologyRef> secondary_fillet_edges;
+    bool bounded_edge_set = false;
     Vec3 neutral_origin, neutral_normal, draft_pull_direction;
     std::vector<LoftSectionSpec> sections;
     bool ruled{};

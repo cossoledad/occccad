@@ -510,6 +510,7 @@ type FeatureStageRef struct {
 }
 
 type FeatureSelection struct {
+	EdgeExcluded    bool                          `json:"edgeExcluded,omitempty"`
 	SecondaryFillet bool                          `json:"secondaryFillet,omitempty"`
 	Selection       modelcore.PersistentSelection `json:"selection"`
 	SourceVersionID string                        `json:"sourceVersionId"`
@@ -547,6 +548,7 @@ type Feature struct {
 	Sweep              *SweepDefinition        `json:"sweep,omitempty"`
 	FilletRadius2      float64                 `json:"filletRadius2,omitempty"`
 	MergeScope         string                  `json:"mergeScope,omitempty"`
+	EdgeScope          string                  `json:"edgeScope,omitempty"`
 	FilletMode         string                  `json:"filletMode,omitempty"`
 	ChamferMode        string                  `json:"chamferMode,omitempty"`
 	HoleStandard       string                  `json:"holeStandard,omitempty"`
@@ -1485,6 +1487,7 @@ type CommandPreview struct {
 	ResultBodyID         string                               `json:"resultBodyId,omitempty"`
 	OutputArtifacts      []*Artifact                          `json:"outputArtifacts,omitempty"`
 	SplitResultArtifact  *Artifact                            `json:"splitResultArtifact,omitempty"`
+	PreviewFeatureID     string                               `json:"previewFeatureId,omitempty"`
 	ResultBodyName       string                               `json:"resultBodyName,omitempty"`
 	BodyAssignment       string                               `json:"bodyAssignment,omitempty"`
 	ConstraintLimited    bool                                 `json:"constraintLimited,omitempty"`

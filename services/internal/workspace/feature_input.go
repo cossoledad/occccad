@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/occccad/occccad/internal/geometry"
@@ -12,7 +13,8 @@ import (
 // FeatureInput is a read-only reconstruction of the stage before an edited
 // feature. It never moves Head or writes a compensable model change.
 type FeatureInputRequest struct {
-	IncludeProperties bool `json:"includeProperties,omitempty"`
+	EdgeScope         string `json:"edgeScope,omitempty"`
+	IncludeProperties bool   `json:"includeProperties,omitempty"`
 	ContextReadScope
 	AfterFeatureID  string `json:"afterFeatureId,omitempty"`
 	ResultStage     bool   `json:"resultStage,omitempty"`
@@ -72,7 +74,13 @@ func featureInputStageError(model PartModel, stage string, err error) error {
 	return fmt.Errorf("FEATURE_INPUT_UPSTREAM[%s]: %w", stage, err)
 }
 
+type FeatureEdgeMember struct {
+	LocalID    uint64           `json:"localId"`
+	Definition FeatureSelection `json:"definition"`
+}
 type FeatureInput struct {
+	EdgeProblem       string                     `json:"edgeProblem,omitempty"`
+	Edges             []FeatureEdgeMember        `json:"edges,omitempty"`
 	Properties        *TopologyElementProperties `json:"properties,omitempty"`
 	ReferenceGeometry *ReferenceGeometry         `json:"referenceGeometry,omitempty"`
 	LoftStartPicks    []FeatureNeutralPick       `json:"loftStartPicks,omitempty"`
@@ -186,6 +194,9 @@ func (s *Service) resolveFeaturePickForUse(ctx context.Context, pick FeatureSele
 
 func (s *Service) GetFeatureInput(ctx context.Context, documentID string, request FeatureInputRequest) (FeatureInput, error) {
 	result, err := s.getFeatureInput(ctx, documentID, request, true)
+	if err == nil && request.EdgeScope != "" {
+		return s.expandFeatureEdges(ctx, documentID, request, result)
+	}
 	if err != nil || !request.IncludeProperties {
 		return result, err
 	}
@@ -205,7 +216,7 @@ func (s *Service) GetFeatureInput(ctx context.Context, documentID string, reques
 // Representation authorization reconstructs only legal upstream geometry. It
 // must not depend on the resolution of the definition being repaired.
 func (s *Service) GetFeatureInputGeometry(ctx context.Context, documentID string, request FeatureInputRequest) (FeatureInput, error) {
-	if request.LocalID != 0 || request.Kind != "" || request.GeometryKey != "" {
+	if request.EdgeScope != "" || request.LocalID != 0 || request.Kind != "" || request.GeometryKey != "" {
 		return FeatureInput{}, fmt.Errorf("%w: geometry access cannot bind a selection", ErrValidation)
 	}
 	return s.getFeatureInput(ctx, documentID, request, false)
@@ -221,6 +232,26 @@ func (s *Service) getFeatureInput(ctx context.Context, documentID string, reques
 	}
 	if err := s.acceptedContextPart(ctx, documentID, &view, request.ContextReadScope); err != nil {
 		return FeatureInput{}, err
+	}
+	if request.EdgeScope != "" {
+		if request.LocalID == 0 || request.GeometryKey == "" || request.ReferenceBodyID != "" || request.ResultStage || request.IncludeProperties ||
+			!validEdgeScope(request.Kind, request.EdgeScope) {
+			return FeatureInput{}, fmt.Errorf("%w: EDGE_SCOPE_INVALID", ErrValidation)
+		}
+		if request.FeatureID == "" && request.AfterFeatureID == "" {
+			for _, body := range view.Part.Bodies {
+				if body.ID != request.BodyID || body.GeometryKey != request.GeometryKey || body.Consumed {
+					continue
+				}
+				artifact, err := s.loadArtifact(ctx, body.GeometryKey)
+				if err != nil {
+					return FeatureInput{}, err
+				}
+				artifact.BodyID = body.ID
+				return FeatureInput{Artifact: artifact, VersionID: request.VersionID, Picks: []FeatureInputPick{}}, nil
+			}
+			return FeatureInput{}, fmt.Errorf("%w: EDGE_SCOPE_STALE_BODY", ErrValidation)
+		}
 	}
 	if request.AfterFeatureID != "" {
 		return s.insertionInput(ctx, documentID, request, view)
@@ -425,6 +456,29 @@ func (s *Service) getFeatureInput(ctx context.Context, documentID string, reques
 			input.LocalID = resolution.Candidates[0].LocalID
 		}
 		result.Picks = append(result.Picks, input)
+	}
+	if feature.EdgeScope != "" {
+		for _, p := range result.Picks {
+			if feature.Selections[p.Index].EdgeExcluded {
+				continue
+			}
+			if p.LocalID == 0 {
+				result.EdgeProblem = "EDGE_SCOPE_SEED_LOST"
+				break
+			}
+			r := request
+			r.Kind, r.LocalID, r.GeometryKey, r.EdgeScope = p.Kind, p.LocalID, key, feature.EdgeScope
+			expanded, err := s.expandFeatureEdges(ctx, documentID, r, result)
+			if err != nil {
+				if !errors.Is(err, ErrValidation) {
+					return FeatureInput{}, err
+				}
+				result.EdgeProblem = err.Error()
+			} else {
+				result.Edges = expanded.Edges
+			}
+			break
+		}
 	}
 	return result, nil
 }

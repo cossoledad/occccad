@@ -4519,6 +4519,107 @@ std::vector<TopoDS_Shape> dressup_face_edges(const TopoDS_Shape& stock, const To
     return result;
 }
 
+// Work on real vertex incidence. Inward tangents at a shared endpoint must
+// oppose each other, including when the two edge orientations are reversed.
+gp_Vec inward_tangent(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex) {
+    const bool first = TopExp::FirstVertex(edge).IsSame(vertex);
+    BRepAdaptor_Curve curve(edge);
+    gp_Pnt point;
+    gp_Vec tangent;
+    curve.D1(first ? curve.FirstParameter() : curve.LastParameter(), point, tangent);
+    if (tangent.SquareMagnitude() <= gp::Resolution())
+        throw std::invalid_argument("EDGE_SCOPE_UNDEFINED_TANGENT");
+    if (!first) tangent.Reverse();
+    return tangent.Normalized();
+}
+
+std::vector<TopoDS_Shape> expand_dressup_edges(const TopoDS_Shape& stock, const TopoDS_Shape& seed,
+                                               const std::string& scope) {
+    if (scope == "OUTER" || scope == "INNER") {
+        if (seed.ShapeType() != TopAbs_FACE) throw std::invalid_argument("EDGE_SCOPE_FACE_REQUIRED");
+        const auto face = TopoDS::Face(seed);
+        const auto outer = BRepTools::OuterWire(face);
+        if (outer.IsNull()) throw std::invalid_argument("EDGE_SCOPE_NO_BOUNDARY");
+        TopTools_IndexedMapOfShape boundary;
+        TopExp::MapShapes(outer, TopAbs_EDGE, boundary);
+        auto edges = dressup_face_edges(stock, face, "EDGE_SCOPE");
+        edges.erase(std::remove_if(edges.begin(), edges.end(), [&](const auto& edge) {
+            return boundary.Contains(edge) != (scope == "OUTER");
+        }), edges.end());
+        if (edges.empty()) throw std::invalid_argument("EDGE_SCOPE_NO_BOUNDARY");
+        return edges;
+    }
+    if (seed.ShapeType()!=TopAbs_EDGE ||
+        (scope!="TANGENT" && scope!="CONTINUOUS" && scope!="LOOP" && scope!="SIMILAR"))
+        throw std::invalid_argument("EDGE_SCOPE_INVALID");
+    TopTools_IndexedDataMapOfShapeListOfShape owners;
+    TopExp::MapShapesAndUniqueAncestors(stock, TopAbs_EDGE, TopAbs_FACE, owners);
+    const auto eligible = [&](const TopoDS_Edge& edge) {
+        const auto& pair = owners.FindFromKey(edge);
+        return pair.Extent()==2 && !BRep_Tool::Degenerated(edge) &&
+            BRepLib::ContinuityOfFaces(edge, TopoDS::Face(pair.First()), TopoDS::Face(pair.Last()),
+                                       Precision::Angular()) < GeomAbs_G1;
+    };
+    if (!eligible(TopoDS::Edge(seed))) throw std::invalid_argument("EDGE_SCOPE_INVALID_SEED");
+    TopTools_IndexedMapOfShape seen;
+    std::vector<TopoDS_Shape> result;
+    const auto append = [&](const TopoDS_Shape& edge) {
+        if (seen.Contains(edge)) return;
+        if (result.size() >= 128) throw std::invalid_argument("MODIFIER_FACE_EDGE_LIMIT");
+        seen.Add(edge);
+        result.push_back(edge);
+    };
+    append(seed);
+    if (scope=="SIMILAR") {
+        const BRepAdaptor_Curve source(TopoDS::Edge(seed));
+        if (source.GetType()!=GeomAbs_Line && source.GetType()!=GeomAbs_Circle)
+            throw std::invalid_argument("EDGE_SCOPE_SIMILAR_UNSUPPORTED");
+        for (int i=1; i<=owners.Extent(); ++i) {
+            const auto edge = TopoDS::Edge(owners.FindKey(i));
+            if (BRep_Tool::Degenerated(edge)) continue;
+            const BRepAdaptor_Curve curve(edge);
+            if (curve.GetType()!=source.GetType()) continue;
+            const bool match = source.GetType()==GeomAbs_Line
+                ? source.Line().Direction().IsParallel(curve.Line().Direction(), Precision::Angular())
+                : std::abs(source.Circle().Radius()-curve.Circle().Radius()) <= Precision::Confusion();
+            if (match && eligible(edge)) append(edge);
+        }
+        return result;
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape incident;
+    TopExp::MapShapesAndUniqueAncestors(stock, TopAbs_VERTEX, TopAbs_EDGE, incident);
+    for (std::size_t i=0; i<result.size(); ++i) {
+        const auto edge = TopoDS::Edge(result[i]);
+        if (TopExp::FirstVertex(edge).IsSame(TopExp::LastVertex(edge))) continue;
+        for (const auto& vertex : {TopExp::FirstVertex(edge),TopExp::LastVertex(edge)}) {
+            TopoDS_Edge next;
+            for (const auto& shape : incident.FindFromKey(vertex)) {
+                const auto other = TopoDS::Edge(shape);
+                if (other.IsSame(edge) || !eligible(other)) continue;
+                if (scope=="TANGENT" && !inward_tangent(edge,vertex).IsOpposite(inward_tangent(other,vertex),1e-6))
+                    continue;
+                if (!next.IsNull() || TopExp::FirstVertex(other).IsSame(TopExp::LastVertex(other)))
+                    throw std::invalid_argument("EDGE_SCOPE_BRANCH");
+                next = other;
+            }
+            if (!next.IsNull()) append(next);
+            else if (scope=="LOOP") throw std::invalid_argument("EDGE_SCOPE_OPEN");
+        }
+    }
+    return result;
+}
+
+// OCCT can extend a contour beyond the passed edges. An explicit scope
+// must not silently machine a member that the user excluded.
+template<class Builder>
+void check_edge_contours(Builder& builder, const TopoDS_Shape& stock, const TopTools_IndexedMapOfShape& allowed) {
+    TopTools_IndexedMapOfShape all;
+    TopExp::MapShapes(stock, TopAbs_EDGE, all);
+    for (int i = 1; i <= all.Extent(); ++i)
+        if (!allowed.Contains(all(i)) && builder.Contour(TopoDS::Edge(all(i))) > 0)
+            throw std::invalid_argument("EDGE_SCOPE_CONTOUR_CONFLICT");
+}
+
 BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                                          const std::vector<NamedShape>& upstream_named,
                                          const ProfilePadSpec& spec, ShapeFacts* facts = nullptr) {
@@ -4723,9 +4824,11 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             }
         BRepBuilderAPI_Copy attempt(input, Standard_True, Standard_False);
         BRepFilletAPI_MakeFillet algorithm(attempt.Shape());
+        TopTools_IndexedMapOfShape permitted;
         std::map<int, bool> contour_groups;
         for (const auto& shape : selected) {
             auto edge = TopoDS::Edge(attempt.ModifiedShape(shape));
+            if (spec.bounded_edge_set) permitted.Add(edge);
             if (variable) {
                 TColgp_Array1OfPnt2d law(1, 3);
                 law.SetValue(1, {0, spec.pad_length});
@@ -4747,6 +4850,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             } else if (!algorithm.Contour(edge))
                 algorithm.Add(spec.pad_length, edge);
         }
+        if (spec.bounded_edge_set) check_edge_contours(algorithm, attempt.Shape(), permitted);
         const auto started = std::chrono::steady_clock::now();
         algorithm.Build();
         std::clog << "fillet stage=generic done=" << algorithm.IsDone() << " ms="
@@ -4904,6 +5008,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                                     support);
             }
         }
+        if (spec.bounded_edge_set) check_edge_contours(algorithm, input, edges);
         algorithm.Build();
         return finish(algorithm);
     }
@@ -6765,6 +6870,21 @@ const TopoDS_Shape& OcctKernel::analysis_shape(const GeometryId& id) const {
 
 GeometryId OcctKernel::store_exchange_shape(const TopoDS_Shape& shape) {
     return impl_->store(shape);
+}
+
+std::vector<uint64_t> OcctKernel::expandEdges(const GeometryId& id, const std::string& kind,
+                                               uint64_t local_id, const std::string& scope) {
+    const auto& stock = impl_->find(id);
+    TopTools_IndexedMapOfShape faces, edges;
+    TopExp::MapShapes(stock, TopAbs_EDGE, edges);
+    if (kind=="FACE") TopExp::MapShapes(stock, TopAbs_FACE, faces);
+    const auto& seeds = kind=="FACE" ? faces : edges;
+    if ((kind!="FACE" && kind!="EDGE") || !local_id || local_id>static_cast<uint64_t>(seeds.Extent()))
+        throw std::invalid_argument("EDGE_SCOPE_INVALID_SEED");
+    std::vector<uint64_t> ids;
+    for (const auto& edge : expand_dressup_edges(stock,seeds(static_cast<int>(local_id)),scope))
+        ids.push_back(edges.FindIndex(edge));
+    return ids;
 }
 
 TopologyInfo OcctKernel::getTopologySummary(const GeometryId& id) {

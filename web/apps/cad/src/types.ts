@@ -46,6 +46,8 @@ export type PartBody = { appearance?: SurfaceAppearance; consumed?: boolean; id:
 
 export type FeatureInputResolution = { status: "RESOLVED" | "MISSING" | "AMBIGUOUS" | "TYPE_MISMATCH" | "SOURCE_UNAVAILABLE" | "CONTRACT_MISMATCH" | "OUTSIDE_CURRENT_TIP"; diagnosticCode?: string; diagnostic?: string };
 export type FeatureInput = {
+ edgeProblem?:string;
+ edges?:{localId:number;definition:NonNullable<Feature["selections"]>[number]}[];
  properties?:TopologyElementProperties;
  referenceGeometry?:{datumPlanes:DatumPlane[];datumAxes:DatumAxis[];axisSystems:AxisSystem[]};
  pointPick?:FeatureInputResolution;
@@ -60,6 +62,7 @@ export type FeatureInput = {
 };
 
 export type Artifact = {
+ previewFeatureId?:string;
  result?:GeometryResultReference;geometryDomain?:"POINT_SET"|"WIRE_SET"|"SHEET_SET"|"SOLID_SET"|"MIXED_SET";
  displayStageFeatureId?:string;historicalPreview?:boolean;
   visualNamingDigest?: string;
@@ -103,6 +106,7 @@ export type AssemblyComponentDof = {
   freedoms: AssemblyBodyFreedom[];
 };
 export type CommandPreview = {
+  previewFeatureId?:string;
   resolvedMembers?:string[];
   replacementView?:DocumentView;
   propertyAppearances?:PropertyAppearanceProjection[];
@@ -217,7 +221,8 @@ export type Feature = {
   diagnostic?: string;
   sections?:{sketchId:string;bore?:{loopId:string;seamEntityId:string;seamAngle?:number;reversed?:boolean};memberSlot?:number;reversed?:boolean;seamEntityId?:string;seamAngle?:number;correspondenceResolved?:boolean;point?:SolidPointReference}[];
   ruled?:boolean;
-  selections?:{secondaryFillet?:boolean;selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
+  edgeScope?:"TANGENT"|"CONTINUOUS"|"LOOP"|"SIMILAR"|"OUTER"|"INNER";
+  selections?:{edgeExcluded?:boolean;secondaryFillet?:boolean;selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
   neutralPlaneId?:string;
   neutralPlane?: NonNullable<Feature["selections"]>[number];
   extent?: "FINITE"|"TWO_SIDED"|"SYMMETRIC"|"THROUGH_ALL"|"TO_PLANE"|"TO_NEXT"|"TO_LAST"|"TO_SURFACE"|"BLIND";

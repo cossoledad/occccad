@@ -18,9 +18,10 @@ import { FeaturePickField } from "./feature-pick-field";
 import { useFeaturePreview } from "./use-feature-preview";
 import { randomUUID } from "../../utils/random-uuid";
 function roleName(name:string,role:keyof typeof booleanRoleColors){return <span className="boolean-role-name" title={name}><i aria-hidden style={{background:booleanRoleColors[role]}}/><span>{name}</span></span>}
-export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrencePath, occurrenceContext, onClose, onApply, onPreview, onSelectionSession, onInputArtifacts }: {
+export function BooleanFeatureDialog({ view, initial, digest, suggestion, bodyId, occurrencePath, occurrenceContext, onClose, onApply, onPreview, onSelectionSession, onInputArtifacts }: {
     view: DocumentView;
     initial?: Feature;
+    suggestion?:ReturnType<typeof import("./solid-creation").booleanSuggestion>;
     digest?: string;
     bodyId?: string;
     occurrencePath?: string;
@@ -32,8 +33,8 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
     onInputArtifacts: (artifacts?: Artifact[]) => void;
 }) {
     const stages = booleanInputStages(view.part!.features, initial?.id);
-    const [target, setTarget] = useState(initial?.bodyId ?? bodyId), [operation, setOperation] = useState<Feature["operation"]>(initial?.operation ?? "REMOVE");
-    const [tools, setTools] = useState(initial?.tools ?? []), [keep, setKeep] = useState(initial?.keepTools ?? false);
+    const [target, setTarget] = useState(initial?.bodyId ?? suggestion?.target ?? bodyId), [operation, setOperation] = useState<Feature["operation"]>(initial?.operation ?? "REMOVE");
+    const [tools, setTools] = useState(initial?.tools ?? (suggestion?[suggestion.tool]:[])), [keep, setKeep] = useState(initial?.keepTools ?? false);
     const [role, setRole] = useState<"target" | "tools" | "regions" | undefined>(initial?.booleanResult?.mode==='EXPLICIT'?'regions':'tools'), [error, setError] = useState<unknown>(), [committing, setCommitting] = useState(false);
     const [replacing,setReplacing]=useState<string>();
     const [resultMode,setResultMode]=useState<'ALL'|'EXPLICIT'>(initial?.booleanResult?.mode??'ALL');
@@ -113,7 +114,7 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
             inputs:analysis.inputs,cells:analysis.regions.map(cell=>({...cell,retained:resolved.some(r=>r.cell?.reference.cellDigest===cell.reference.cellDigest)})),focusId,isolateId,focusRequest,targetBodyId:target,toolBodyId:tools[0].bodyId,
         }:undefined;
         if(!role&&!regions){callbacks.current.onSelectionSession();return;}
-        callbacks.current.onSelectionSession({role:role==='regions'?'boolean-region':'body',...(role==='regions'?occurrenceContext:undefined),documentId:view.document.id,versionId:view.document.versionId,occurrencePath,
+        callbacks.current.onSelectionSession({seedEnabled:!initial&&!suggestion,role:role==='regions'?'boolean-region':'body',...(role==='regions'?occurrenceContext:undefined),documentId:view.document.id,versionId:view.document.versionId,occurrencePath,
             booleanRegions:regions,
             accept:!role?()=>false:undefined,
             selections:role==='regions'?(focusId&&analysis?[{...occurrenceContext,kind:'boolean-region',id:`boolean-region:${focusId}`,regionId:focusId,analysisId:analysis.regions[0]?.reference.inputDigest??'',documentId:view.document.id,versionId:view.document.versionId,occurrencePath}]:[]):selectedBodies.map(id=>({...occurrenceContext,kind:'body',id,bodyId:id,documentId:view.document.id,versionId:view.document.versionId,occurrencePath})),
@@ -148,6 +149,14 @@ export function BooleanFeatureDialog({ view, initial, digest, bodyId, occurrence
     }
     return <CommandDialog setPreviewField={preview.setPreviewField} id="boolean-feature" title={initial ? "编辑布尔" : "布尔运算"} open size="S" onClose={onClose} onCancelPick={cancelPick} commandStatus={<CommandStatus pending={loading||analysisPending||preview.pending}/>} onConfirm={apply} confirmDisabled={!input || !preview.ready || committing} confirmLoading={committing}>
   <fieldset disabled={committing} onBlurCapture={feedback.onBlurCapture} className="instance-pattern-fields feature-input-fields">
+   {suggestion&&<small>已按预选建议目标和工具。
+    {target&&tools.length===1&&resultMode==="ALL"&&<Button size="small" onClick={()=>{
+      const stage=stages.slice().reverse().find(s=>s.bodyId===target);
+      if(!stage)return;
+      setTarget(tools[0].bodyId);setTools([{bodyId:target,featureId:stage.id}]);
+      setError(undefined);setReplacing(undefined);setRole("tools");
+    }}>交换目标与工具</Button>}
+   </small>}
    <FeaturePickField label="目标实体" value={target?roleName(view.part?.bodies.find(b => b.id === target)?.name??"实体已丢失",'target'):undefined} selected={!!target} active={role === "target"} onActivate={() => {setReplacingRegion(undefined);setReplacing(undefined);setRole("target")}} onClear={target?()=>setTarget(undefined):undefined}/>
    <CommandField  label={<>运算</>} width="content"><Segmented value={operation} options={[{ value: "ADD", label: "并集" }, { value: "REMOVE", label: "差集" }, { value: "INTERSECT", label: "交集" }]} onChange={value => { setOperation(value as Feature["operation"]); if (value === "INTERSECT")
         setTools(previous => previous.slice(0, 1)); }}/></CommandField>
