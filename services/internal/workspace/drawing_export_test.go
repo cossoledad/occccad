@@ -120,3 +120,111 @@ func TestDrawingProjectedExport(t *testing.T) {
 		t.Fatal("accepted repeated view id")
 	}
 }
+
+func TestDrawingDimensionMatrix(t *testing.T) {
+	line := func(id string, x, y float64) DrawingEntity {
+		return DrawingEntity{ID: id, LayerID: "outline", Kind: "LINE", Start: &SketchPoint2{}, End: &SketchPoint2{x, y}}
+	}
+	a, b := line("base", 10, 0), line("diag", 10, 10)
+	parallel := line("offset", 15, 7)
+	parallel.Start = &SketchPoint2{12, 7}
+	c := DrawingEntity{ID: "center", Kind: "CIRCLE", LayerID: "outline", Center: &SketchPoint2{3, 4}, Radius: 2}
+	point := DrawingEntity{ID: "p", Kind: "POINT", LayerID: "detail", Point: &SketchPoint2{}}
+	m := newDrawing()
+	m.Entities = []DrawingEntity{a, b, parallel, c, point}
+	for _, tc := range []struct {
+		id, kind, want string
+		a, b           DrawingEntity
+	}{
+		{"acute", "ANGLE", "45°", a, b}, {"supplement", "ANGLE", "135°", b, a},
+		{"width", "DISTANCE", "7", a, parallel}, {"fromCenter", "DISTANCE", "4", c, a},
+		{"centers", "DISTANCE", "5", point, c}, {"dx", "X", "3", point, c}, {"dy", "Y", "10", b, DrawingEntity{}},
+		{"radius", "RADIUS", "R2", c, DrawingEntity{}},
+	} {
+		d := DrawingDimension{ID: tc.id, Kind: tc.kind, LayerID: "annotation", EntityID: tc.a.ID, SecondID: tc.b.ID, Position: SketchPoint2{30, 12}}
+		measured, err := drawingMeasure(d, tc.a, tc.b)
+		if err != nil {
+			t.Fatal(tc.id, err)
+		}
+		if got := dimensionLayout(d, measured, .5); got.text != tc.want || len(got.lines) == 0 {
+			t.Fatal(tc.id, got.text)
+		}
+		m.Dimensions = append(m.Dimensions, d)
+	}
+	measure, err := drawingMeasure(m.Dimensions[2], a, parallel)
+	if err != nil || measure.Start.X != 15 || measure.Point.X != 10 {
+		t.Fatal("extensions crossed the source lines", measure, err)
+	}
+	for _, format := range []string{"PDF", "DXF"} {
+		data, _, err := renderDrawing(t.Context(), m, format, nil)
+		if err != nil {
+			t.Fatal(format, err)
+		}
+		if format == "DXF" {
+			file, err := dxf.FromReader(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			for _, item := range file.Entities() {
+				if _, ok := item.(*entity.Dimension); ok {
+					n++
+				}
+			}
+			if n != len(m.Dimensions) {
+				t.Fatal("missing native dimensions", n)
+			}
+		}
+	}
+	for _, pair := range []struct {
+		kind   string
+		second DrawingEntity
+	}{{"ANGLE", parallel}, {"DISTANCE", b}, {"ANGLE", line("zero", 0, 0)}, {"DISTANCE", point}} {
+		if _, err := drawingMeasure(DrawingDimension{Kind: pair.kind, EntityID: a.ID, SecondID: pair.second.ID}, a, pair.second); err == nil {
+			t.Fatal("invalid pair accepted", pair)
+		}
+	}
+}
+func TestDrawingRotatedUnderlay(t *testing.T) {
+	m := newDrawing()
+	v := DrawingView{ID: "view", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "TOP", Scale: .5, Rotation: math.Pi / 2, Origin: SketchPoint2{X: 3}, Position: SketchPoint2{X: 10}, Entities: []DrawingEntity{}, Constraints: []DrawingConstraint{}, Links: []DrawingLink{}, Dimensions: []DrawingDimension{{ID: "d", LayerID: "annotation", Kind: "LENGTH", EntityID: "projected-edge", Position: SketchPoint2{13, 5}}}}
+	m.Views = []DrawingView{v}
+	c := ProjectionCurve{SupportID: "projected-edge", Kind: "LINE", Points: []SketchPoint2{{3, 0}, {23, 0}}}
+	projections := map[string]*PartProjection{"TOP": {Curves: []ProjectionCurve{c}, shapes: map[string]DrawingEntity{c.SupportID: c.entity()}}}
+	m.ProjectionLayers = m.projectionLayers()
+	for _, hide := range []bool{false, true} {
+		m.ProjectionLayers[1].Hidden = hide
+		data, _, err := renderDrawing(t.Context(), m, "DXF", projections)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := dxf.FromReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (file.Layers["投影轮廓"] == nil) != hide {
+			t.Fatal("projection layer visibility")
+		}
+		labels := 0
+		for _, item := range file.Entities() {
+			switch e := item.(type) {
+			case *entity.Line:
+				if hide || math.Abs(e.End[0]-10) > 1e-7 || math.Abs(e.End[1]-10) > 1e-7 {
+					t.Fatal(e)
+				}
+			case *entity.Dimension:
+				labels++
+				if e.Text != "20" || math.Abs(e.TextMid[0]-7.5) > 1e-7 || math.Abs(e.TextMid[1]-5) > 1e-7 {
+					t.Fatal(e)
+				}
+			}
+		}
+		if labels != 1 {
+			t.Fatal("annotation layer lost")
+		}
+	}
+	m.Entities = []DrawingEntity{{ID: "p", Kind: "POINT", LayerID: "projection-visible", Point: &SketchPoint2{}}}
+	if _, err := m.planarInput(); err == nil {
+		t.Fatal("underlay accepted local geometry")
+	}
+}

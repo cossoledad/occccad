@@ -1,4 +1,4 @@
-.drawing-workbench {
+.drawing-workbench.cad-workbench {
   --rule: #d6e0ea;
   --ink: #233851;
   --accent: #105fac;
@@ -6,7 +6,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 254px minmax(0, 1fr);
-  grid-template-rows: 66px minmax(0, 1fr) 44px;
+  grid-template-rows: auto minmax(0, 1fr) 44px;
   grid-template-areas: "tools tools" "panel area" "command command";
   overflow: hidden;
   background: white;
@@ -14,7 +14,7 @@
   font-size: 13px;
   font-family: inherit;
 }
-.drawing-workbench :is(input, button, select) {
+.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) :is(input, button, select) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--rule);
@@ -24,11 +24,11 @@
   min-width: 0;
   padding: 0 7px;
 }
-.drawing-workbench :is(input, select):focus {
+.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) :is(input, select):focus {
   outline: 2px solid #308df5;
   outline-offset: -1px;
 }
-.drawing-workbench button {
+.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) button {
   border-color: transparent;
   cursor: pointer;
   display: inline-flex;
@@ -38,18 +38,19 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
-.drawing-workbench button:is(:hover, [aria-pressed="true"]):enabled {
+.drawing-workbench
+  :where(.drawing-inspector, .drawing-area, .drawing-command)
+  button:is(:hover, [aria-pressed="true"]):enabled {
   color: var(--accent);
   background: #e8f2ff;
 }
-.drawing-workbench :disabled {
+.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) :disabled {
   cursor: default;
   opacity: 0.48;
 }
-.drawing-workbench fieldset:disabled {
+.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) fieldset:disabled {
   opacity: 1;
 }
-.drawing-tools,
 .drawing-command {
   display: flex;
   align-items: center;
@@ -58,32 +59,6 @@
   overflow-x: auto;
   white-space: nowrap;
   scrollbar-width: thin;
-}
-.drawing-tools {
-  grid-area: tools;
-  border-bottom: 1px solid var(--rule);
-}
-.drawing-tools button {
-  height: 46px;
-  min-width: 30px;
-  padding: 0 8px;
-}
-.drawing-tools .separate {
-  margin-left: 12px;
-  position: relative;
-}
-.drawing-tools .separate:before {
-  content: "";
-  height: 22px;
-  border-left: 1px solid var(--rule);
-  position: absolute;
-  left: -9px;
-}
-.drawing-tools .spacer {
-  flex: 1;
-}
-.drawing-tools .anticon {
-  font-size: 16px;
 }
 .drawing-area {
   grid-area: area;
@@ -226,14 +201,6 @@
 .drive-row button {
   border-color: var(--rule);
 }
-.drawing-inspector details {
-  margin-top: 12px;
-  color: #56708d;
-  font-size: 12px;
-}
-.drawing-inspector summary {
-  cursor: pointer;
-}
 .relation-row {
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -268,33 +235,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.drawing-tools button:has(.cad-command-icon) {
-  flex-direction: column;
-  min-width: 48px;
-  height: 54px;
-  gap: 3px;
-  font-size: 12px;
-  border-radius: 7px;
-}
-.drawing-tools .cad-command-icon {
-  width: 22px;
-  height: 22px;
-}
-.drawing-tools button[aria-pressed="true"]:enabled {
-  background: #e7f2ff;
-  border-color: #bbd8fb;
-  color: #145fb7;
-  font-weight: 600;
-}
-.drawing-info {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  border-right: 1px solid var(--rule);
-  font-size: 12px;
-  padding: 0 13px;
-  color: #556d87;
-}
 .drawing-inspector {
   background: #fbfcfe;
 }
@@ -364,19 +304,6 @@
   font-style: normal;
 }
 @media (max-width: 1160px) {
-  .drawing-tools button:has(.cad-command-icon) {
-    min-width: 39px;
-    padding: 0 5px;
-  }
-  .drawing-info {
-    display: none;
-  }
-  .drawing-tools .separate {
-    margin-left: 7px;
-  }
-  .drawing-tools .separate:before {
-    left: -6px;
-  }
   .drawing-coordinates {
     display: none;
   }
@@ -385,16 +312,9 @@
   }
 }
 @media (max-width: 900px) {
-  .drawing-workbench {
+  .drawing-workbench.cad-workbench {
     grid-template-columns: 222px minmax(0, 1fr);
-    grid-template-rows: 48px minmax(0, 1fr) 44px;
-  }
-  .drawing-tools button:has(.cad-command-icon) {
-    min-width: 32px;
-    height: 36px;
-  }
-  .drawing-tools button:has(.cad-command-icon) > span {
-    display: none;
+    grid-template-rows: auto minmax(0, 1fr) 44px;
   }
   .drawing-inspector fieldset {
     padding: 10px;
@@ -499,8 +419,20 @@
   justify-content: space-between;
   gap: 6px;
 }
-.view-panel .view-position input {
-  width: 88px;
+.drawing-inspector .view-position label {
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+}
+.drawing-inspector .view-position input {
+  width: 100%;
+  min-width: 0;
+}
+.drawing-inspector {
+  overflow-x: hidden;
+}
+.drawing-command span[role="status"]:empty {
+  display: none;
 }
 .view-tabs {
   margin-top: 8px;
@@ -521,10 +453,11 @@
   box-shadow: 0 0 0 1px #c4d3de;
 }
 .repair-choice {
-  stroke: transparent;
+  stroke: #1473dc;
+  opacity: 0.14;
   cursor: pointer;
 }
-.repair-choice:hover {
+.repair-choice:is(:hover, :focus-visible) {
   stroke: #1469ed;
   opacity: 0.6;
 }
@@ -544,20 +477,106 @@
   max-height: 84px;
   font-variant-numeric: tabular-nums;
 }
-.drawing-projection-layout .offsets {
-  display: flex;
-  gap: 12px;
+
+.drawing-workbench > .workbench-command-deck {
+  grid-area: tools;
 }
-.drawing-projection-layout .offsets label {
-  display: flex;
+
+.projection-ink {
+  display: grid;
+  grid-template-columns: 24px 1fr 54px 28px 28px;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: #63788e;
+  gap: 2px;
+  margin: 3px 0;
 }
-.drawing-projection-layout .offsets input {
+.drawing-inspector .projection-ink :is(input, select) {
+  padding: 1px;
   width: 100%;
-  padding: 4px;
-  border: 1px solid #ccd7e3;
+}
+.projection-ink span {
+  font-size: 12px;
+}
+
+.drawing-part-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawing-projection-layout .projection-directions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.projection-directions .ant-radio-button-wrapper {
+  padding: 0;
+  text-align: center;
+  border: 1px solid #d5dfe9;
   border-radius: 5px;
+}
+.projection-directions .ant-radio-button-wrapper:before {
+  display: none;
+}
+.projection-directions .ant-radio-button-wrapper:last-child {
+  grid-column: 1/-1;
+}
+.projection-directions .ant-radio-button-wrapper-checked {
+  background: #eaf3ff;
+  border-color: #1677ff;
+}
+.layout-controls {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  border-top: 1px solid #e7ecf2;
+  padding-top: 12px;
+}
+.layout-axis {
+  display: contents;
+}
+.layout-controls label {
+  font-size: 12px;
+  color: #51677b;
+}
+.layout-controls .ant-input-number {
+  width: 100%;
+}
+.layout-shortcuts {
+  display: flex;
+  gap: 4px;
+}
+.layout-shortcuts .ant-btn {
+  flex: auto;
+  padding-inline: 4px;
+  font-size: 12px;
+}
+.drawing-projection-paper {
+  overscroll-behavior: contain;
+  overflow: hidden;
+}
+.drawing-projection-layout .view-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* New references must reach the geometry even below an existing extension line. */
+.drawing-plane:is([data-tool="dimension"], [data-tool="offset"], [data-tool="trim"], [data-tool="extend"])
+  :is([data-dimension], .drawing-badge),
+.drawing-plane:is([data-tool="dimension"], [data-tool="offset"], [data-tool="trim"], [data-tool="extend"])
+  :is([data-dimension], .drawing-badge)
+  * {
+  pointer-events: none;
+}
+
+.view-panel .source-row > small {
+  flex: none;
+  white-space: nowrap;
+  margin: 0;
+}
+.view-panel .source-row button:first-child {
+  overflow: hidden;
+}
+.drawing-inspector .projection-ink input[type="color"] {
+  padding: 2px;
 }

@@ -241,6 +241,12 @@ func TestModelingMeasurementAndParametersAreSeparateCategories(t *testing.T) {
 		}
 	}
 	for _, context := range c.Contexts {
+		if context.ID == "DRAWING" {
+			if len(context.Tabs) != 1 || tabs[context.Tabs[0]].Section != "draft" {
+				t.Fatal("drawing requires a dedicated drafting tab")
+			}
+			continue
+		}
 		if context.ID == "KINEMATICS_DMU" {
 			continue
 		}

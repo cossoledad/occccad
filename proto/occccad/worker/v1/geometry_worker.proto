@@ -1868,6 +1868,8 @@ message DrawingCurve {
     double radius_mm = 7;
     double start_rad = 8;
     double end_rad = 9;
+    uint64 cylinder_face_local_id = 10; // immutable input B-Rep only
+    string silhouette_side = 11; // LEFT or RIGHT relative to the canonical projected axis
 }
 message ProjectDrawingResponse {
     repeated DrawingCurve curves = 1;

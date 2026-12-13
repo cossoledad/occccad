@@ -25,6 +25,327 @@
   ],
   "commands": [
     {
+      "id": "part.drawing",
+      "name": "生成工程图",
+      "helpText": "从当前零件创建关联图纸并放置投影视图。",
+      "iconKey": "project",
+      "repeatable": false,
+      "visibleWhen": {
+        "all": [
+          {
+            "fact": "hostType",
+            "equals": "PART"
+          },
+          {
+            "fact": "rootTarget",
+            "equals": true
+          },
+          {
+            "fact": "sketchActive",
+            "equals": false
+          }
+        ]
+      },
+      "enabledWhen": {
+        "all": [
+          {
+            "fact": "canEdit",
+            "equals": true
+          },
+          {
+            "fact": "busy",
+            "equals": false
+          }
+        ]
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.select",
+      "name": "选择",
+      "helpText": "选择图元，按住 Shift 多选。",
+      "iconKey": "select",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.fit",
+      "name": "适合图纸",
+      "helpText": "完整显示当前图纸。",
+      "iconKey": "fit",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.project",
+      "name": "添加投影",
+      "helpText": "从来源零件添加正投影视图。",
+      "iconKey": "project",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.layout",
+      "name": "调整视图",
+      "helpText": "拖动、缩放或旋转视图。",
+      "iconKey": "move",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.line",
+      "name": "直线",
+      "helpText": "指定起点与终点，可连续绘制。",
+      "iconKey": "line",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.rectangle",
+      "name": "矩形",
+      "helpText": "指定两个对角点。",
+      "iconKey": "rectangle",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.circle",
+      "name": "圆",
+      "helpText": "指定圆心和半径。",
+      "iconKey": "circle",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.arc",
+      "name": "圆弧",
+      "helpText": "指定圆心、起点和逆时针终点。",
+      "iconKey": "arc",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.point",
+      "name": "点",
+      "helpText": "放置一个点。",
+      "iconKey": "point",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.dimension",
+      "name": "标注",
+      "helpText": "选择一个或两个对象，放置长度、距离、角度或圆尺寸。",
+      "iconKey": "distance",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.move",
+      "name": "移动",
+      "helpText": "将对象从基点移动到目标点。",
+      "iconKey": "move",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.copy",
+      "name": "复制",
+      "helpText": "在指定位置复制对象。",
+      "iconKey": "copy",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.rotate",
+      "name": "旋转",
+      "helpText": "绕指定中心旋转图元。",
+      "iconKey": "rotate",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.mirror",
+      "name": "镜像",
+      "helpText": "沿两点确定的轴镜像复制。",
+      "iconKey": "mirror",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.stretch",
+      "name": "拉伸",
+      "helpText": "框选端点并移动。",
+      "iconKey": "scale",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.offset",
+      "name": "偏移",
+      "helpText": "创建等距图元。",
+      "iconKey": "curve-offset",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.trim",
+      "name": "修剪",
+      "helpText": "切除选中的直线段。",
+      "iconKey": "curve-trim",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.extend",
+      "name": "延伸",
+      "helpText": "将直线延伸至边界。",
+      "iconKey": "curve-extend",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.erase",
+      "name": "删除",
+      "helpText": "删除所选对象。",
+      "iconKey": "delete",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
       "id": "tool.select",
       "name": "选择",
       "helpText": "选择视图区或结构树中的对象。",
@@ -7449,6 +7770,169 @@
   ],
   "groups": [
     {
+      "id": "part-drawing",
+      "name": "制图",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "part.drawing",
+          "groupKey": "primary",
+          "order": 0
+        }
+      ]
+    },
+    {
+      "id": "drawing-navigate",
+      "name": "常用",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.select",
+          "groupKey": "primary",
+          "order": 0
+        },
+        {
+          "commandId": "drawing.fit",
+          "groupKey": "primary",
+          "order": 10
+        }
+      ]
+    },
+    {
+      "id": "drawing-views",
+      "name": "视图",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.project",
+          "groupKey": "primary",
+          "order": 0
+        },
+        {
+          "commandId": "drawing.layout",
+          "groupKey": "primary",
+          "order": 10
+        }
+      ]
+    },
+    {
+      "id": "drawing-geometry",
+      "name": "绘制",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.line",
+          "groupKey": "primary",
+          "order": 0
+        },
+        {
+          "commandId": "drawing.rectangle",
+          "groupKey": "primary",
+          "order": 10
+        },
+        {
+          "commandId": "drawing.circle",
+          "groupKey": "primary",
+          "order": 20
+        },
+        {
+          "commandId": "drawing.arc",
+          "groupKey": "primary",
+          "order": 30
+        },
+        {
+          "commandId": "drawing.point",
+          "groupKey": "primary",
+          "order": 40
+        }
+      ]
+    },
+    {
+      "id": "drawing-annotation",
+      "name": "尺寸",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.dimension",
+          "groupKey": "primary",
+          "order": 0
+        }
+      ]
+    },
+    {
+      "id": "drawing-transform",
+      "name": "变换",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.move",
+          "groupKey": "primary",
+          "order": 0
+        },
+        {
+          "commandId": "drawing.copy",
+          "groupKey": "primary",
+          "order": 10
+        },
+        {
+          "commandId": "drawing.rotate",
+          "groupKey": "primary",
+          "order": 20
+        },
+        {
+          "commandId": "drawing.mirror",
+          "groupKey": "primary",
+          "order": 30
+        },
+        {
+          "commandId": "drawing.stretch",
+          "groupKey": "primary",
+          "order": 40
+        },
+        {
+          "commandId": "drawing.offset",
+          "groupKey": "primary",
+          "order": 50
+        }
+      ]
+    },
+    {
+      "id": "drawing-modify",
+      "name": "编辑",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.trim",
+          "groupKey": "primary",
+          "order": 0
+        },
+        {
+          "commandId": "drawing.extend",
+          "groupKey": "primary",
+          "order": 10
+        },
+        {
+          "commandId": "drawing.erase",
+          "groupKey": "primary",
+          "order": 20
+        }
+      ]
+    },
+    {
       "id": "selection",
       "name": "选择",
       "styleKey": "standard",
@@ -8737,6 +9221,15 @@
   ],
   "tabs": [
     {
+      "id": "DRAWING.draft",
+      "name": "制图",
+      "modeLabel": "Drawing",
+      "workbench": "DRAWING",
+      "section": "draft",
+      "domain": "DRAWING",
+      "order": 0
+    },
+    {
       "id": "PART_DESIGN.model",
       "name": "实体",
       "modeLabel": "Part Design",
@@ -8937,6 +9430,16 @@
   ],
   "contexts": [
     {
+      "id": "DRAWING",
+      "when": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "tabs": [
+        "DRAWING.draft"
+      ]
+    },
+    {
       "id": "PART_DESIGN",
       "when": {
         "all": [
@@ -9085,6 +9588,41 @@
     }
   ],
   "placements": [
+    {
+      "tabId": "PART_DESIGN.model",
+      "groupId": "part-drawing",
+      "order": 15
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-navigate",
+      "order": 0
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-views",
+      "order": 10
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-geometry",
+      "order": 20
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-annotation",
+      "order": 30
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-transform",
+      "order": 40
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-modify",
+      "order": 50
+    },
     {
       "tabId": "PART_DESIGN.model",
       "groupId": "selection",

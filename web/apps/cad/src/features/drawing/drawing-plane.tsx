@@ -1,3 +1,4 @@
+import { CadIcon } from "../../cad/overlay/cad-icons";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   type Drawing,
@@ -12,16 +13,19 @@ import {
   geometry,
   fmt,
   paper,
-  dimKind,
+  type Dimension,
   distance,
 } from "./model";
+import { rotated, projectionInk } from "./model";
 import { dimensionMark, entityMark, graphics, path, type Mark } from "./vectors";
 import { groupTools, transformEntity, offsetEntity } from "./modify";
 import { snapPoint, windowSelection } from "./picking";
 
 type Props = {
+  draftDim?: Dimension;
   supports: Entity[];
   underlay: React.ReactNode;
+  rotation: number;
   model: Drawing;
   tool: Tool;
   points: Point[];
@@ -46,7 +50,7 @@ type Drag = {
   extend: boolean;
 };
 const identity = (p: Point) => p;
-function MarkView({ mark, hit }: { mark: Mark; hit?: number }) {
+function MarkView({ mark, hit, rotation = 0 }: { rotation?: number; mark: Mark; hit?: number }) {
   const d = path(mark.strokes, identity),
     t = mark.text;
   return (
@@ -55,7 +59,7 @@ function MarkView({ mark, hit }: { mark: Mark; hit?: number }) {
       {hit && <path d={d} stroke="transparent" strokeWidth={hit} strokeDasharray="none" pointerEvents="stroke" />}
       {t && (
         <text
-          transform={`translate(${t.position.x} ${t.position.y}) scale(1 -1)`}
+          transform={`translate(${t.position.x} ${t.position.y}) rotate(${(-rotation * 180) / Math.PI}) scale(1 -1)`}
           textAnchor="middle"
           dominantBaseline="central"
           fontSize={t.size}
@@ -68,24 +72,15 @@ function MarkView({ mark, hit }: { mark: Mark; hit?: number }) {
     </>
   );
 }
-const symbols: Record<string, string> = {
-  HORIZONTAL: "—",
-  VERTICAL: "│",
-  PARALLEL: "∥",
-  PERPENDICULAR: "⊥",
-  EQUAL: "=",
-  CONCENTRIC: "◎",
-  TANGENT: "◯",
-  FIXED: "◈",
-  COINCIDENT: "●",
-};
 const DrawingObjects = memo(function DrawingObjects({
   model,
   selected,
   zoom,
   placement,
+  rotation,
   supports,
 }: {
+  rotation: number;
   supports: Entity[];
   placement?: { id: string; position: Point };
   model: Drawing;
@@ -104,12 +99,18 @@ const DrawingObjects = memo(function DrawingObjects({
         const dim = moving ? model.dimensions.find((d) => d.id === id) : undefined;
         const source = dim && entities.get(dim.entityId);
         if (dim && source && placement)
-          mark = dimensionMark(source, { ...dim, position: placement.position }, model.sheet.scale);
+          mark = dimensionMark(
+            source,
+            { ...dim, position: placement.position },
+            model.sheet.scale,
+            entities.get(dim.secondId ?? ""),
+          );
         const chosen = moving || selected.has(id);
         return (
           <g
             key={id}
             data-item={id}
+            data-dimension={mark.text ? true : undefined}
             className={chosen ? "chosen" : "item"}
             style={mark.text ? { cursor: "move" } : undefined}
             color={chosen ? "#1269ef" : layer.color}
@@ -117,7 +118,7 @@ const DrawingObjects = memo(function DrawingObjects({
             strokeWidth={Math.max(chosen ? 2 / zoom : 1 / zoom, layer.width / model.sheet.scale)}
             strokeDasharray={layer.dashed ? [4 / model.sheet.scale, 2 / model.sheet.scale].join(" ") : undefined}
           >
-            <MarkView mark={mark} hit={11 / zoom} />
+            <MarkView rotation={rotation} mark={mark} hit={11 / zoom} />
           </g>
         );
       })}
@@ -128,30 +129,36 @@ const DrawingObjects = memo(function DrawingObjects({
         const a = anchor(e),
           index = labels.get(id) ?? 0;
         labels.set(id, index + 1);
-        const text = symbols[c.kind] ?? fmt(c.value ?? 0);
+        const text = c.value === undefined ? "" : fmt(c.value);
         return (
           <g
             key={c.id}
             data-item={c.id}
-            transform={`translate(${a.x} ${a.y}) scale(${1 / zoom} ${-1 / zoom}) translate(0 ${-14 - index * 18})`}
+            transform={`translate(${a.x} ${a.y}) rotate(${(-rotation * 180) / Math.PI}) scale(${1 / zoom} ${-1 / zoom}) translate(0 ${-14 - index * 18})`}
             className="drawing-badge"
           >
             <rect
-              x={-5 - text.length * 3.5}
+              x={text ? -5 - text.length * 3.5 : -9}
               y={-8}
-              width={10 + text.length * 7}
+              width={text ? 10 + text.length * 7 : 18}
               height="16"
               rx="3"
               fill={selected.has(c.id) ? "#0964cc" : "#daefed"}
             />
-            <text
-              fontSize={12}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fill={selected.has(c.id) ? "white" : "#166d61"}
-            >
-              {text}
-            </text>
+            {text ? (
+              <text
+                fontSize={12}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill={selected.has(c.id) ? "white" : "#166d61"}
+              >
+                {text}
+              </text>
+            ) : (
+              <g transform="translate(-8 -8) scale(.8)" color={selected.has(c.id) ? "white" : "#166d61"}>
+                <CadIcon name={c.kind.toLowerCase()} />
+              </g>
+            )}
           </g>
         );
       })}
@@ -189,8 +196,10 @@ const SupportTargets = memo(function SupportTargets({
   );
 });
 export function DrawingPlane({
+  draftDim,
   supports,
   underlay,
+  rotation,
   model,
   tool,
   points,
@@ -217,19 +226,21 @@ export function DrawingPlane({
     [width, height] = paper(s);
   const zoom = Math.max(0.00001, Math.min(size.x / (width + 24), size.y / (height + 24)) * s.scale * factor);
   const center = add(mul(size, 0.5), pan);
-  const pixel = (p: Point) => ({
-    x: center.x + (p.x - s.center.x) * zoom,
-    y: center.y - (p.y - s.center.y) * zoom,
-  });
-  const world = (p: Point) => ({
-    x: (p.x - center.x) / zoom + s.center.x,
-    y: (center.y - p.y) / zoom + s.center.y,
-  });
+  const pixel = (p: Point) => {
+    const q = rotated(sub(p, s.center), rotation);
+    return { x: center.x + q.x * zoom, y: center.y - q.y * zoom };
+  };
+  const world = (p: Point) =>
+    add(s.center, rotated({ x: (p.x - center.x) / zoom, y: (center.y - p.y) / zoom }, -rotation));
+  const ink = projectionInk(model).find((l) => l.id === "projection-visible")!;
   const layers = useMemo(() => new Map(model.layers.map((l) => [l.id, l])), [model]);
   const visible = useMemo(() => model.entities.filter((e) => !layers.get(e.layerId)?.hidden), [model, layers]);
   const targets = useMemo(
-    () => [...supports, ...visible.filter((e) => !layers.get(e.layerId)?.noSnap)],
-    [visible, layers, supports],
+    () => [
+      ...(ink.hidden || ink.noSnap ? [] : supports),
+      ...visible.filter((e) => !layers.get(e.layerId)?.noSnap),
+    ],
+    [visible, layers, supports, ink.hidden, ink.noSnap],
   );
   const target = [...visible, ...supports].find((e) => selected.has(e.id) && e.kind !== "POINT");
   useLayoutEffect(() => {
@@ -332,13 +343,23 @@ export function DrawingPlane({
     if (d.dimension && d.id && distance(at, d.at) > 3) {
       moveDimension?.(d.id, add(d.dimension, sub(world(at), d.start)));
     } else if (tool === "select" && !d.id && distance(at, d.at) > 3) {
-      select(windowSelection(visible, d.start, world(at)), d.extend);
+      select(
+        windowSelection(
+          rotation
+            ? visible.map((e) => transformEntity("rotate", [origin], rotated({ x: 1, y: 0 }, rotation), e))
+            : visible,
+          rotated(d.start, rotation),
+          rotated(world(at), rotation),
+        ),
+        d.extend,
+      );
     } else pick(locate(at), d.id, d.extend, undefined, centerRef.current);
   }
   const drafts: Entity[] = geometry(tool, [...points, cursor], "preview");
   const drafting = tool === "line" || tool === "arc" || tool === "circle" || tool === "rectangle";
   if ((points.length === 1 && groupTools.includes(tool)) || (tool === "stretch" && points.length === 3))
-    for (const e of visible) if (selected.has(e.id)) drafts.push(transformEntity(tool, points, cursor, e));
+    for (const e of visible)
+      if (selected.has(e.id)) drafts.push(transformEntity(tool, points, cursor, e, rotation));
   if (tool === "offset" && target) {
     const offset = offsetEntity(target, cursor);
     if (offset) drafts.push(offset);
@@ -349,6 +370,7 @@ export function DrawingPlane({
   return (
     <svg
       className="drawing-plane"
+      data-tool={tool}
       data-testid="drawing-plane"
       aria-label="二维绘图区"
       tabIndex={0}
@@ -385,27 +407,41 @@ export function DrawingPlane({
           className="paper-shadow"
         />
         {underlay}
-        <SupportTargets supports={supports} selected={selected} zoom={zoom} scale={s.scale} />
-        <DrawingObjects supports={supports} model={model} selected={selected} zoom={zoom} placement={placement} />
-        <g
-          pointerEvents="none"
-          color="#1473dc"
-          stroke="currentColor"
-          strokeWidth={1.6 / zoom}
-          strokeDasharray={`${5 / zoom} ${3 / zoom}`}
-        >
-          {drafts.map((e, i) => (
-            <MarkView key={i} mark={entityMark(e, s.scale)} />
-          ))}
-          {tool === "dimension" && target && (
-            <MarkView
-              mark={dimensionMark(
-                target,
-                { kind: dimKind(target), position: cursor, layerId: "", id: "", entityId: target.id },
-                s.scale,
-              )}
-            />
-          )}
+        <g transform={`rotate(${(rotation * 180) / Math.PI} ${s.center.x} ${s.center.y})`}>
+          <SupportTargets supports={ink.hidden ? [] : supports} selected={selected} zoom={zoom} scale={s.scale} />
+          <DrawingObjects
+            rotation={rotation}
+            supports={supports}
+            model={model}
+            selected={selected}
+            zoom={zoom}
+            placement={placement}
+          />
+          <g
+            pointerEvents="none"
+            color="#1473dc"
+            stroke="currentColor"
+            strokeWidth={1.6 / zoom}
+            strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+          >
+            {drafts.map((e, i) => (
+              <MarkView key={i} mark={entityMark(e, s.scale)} />
+            ))}
+            {draftDim &&
+              (() => {
+                const find = (id?: string) =>
+                  supports.find((e) => e.id === id) ?? visible.find((e) => e.id === id);
+                const e = find(draftDim.entityId);
+                return (
+                  e && (
+                    <MarkView
+                      rotation={rotation}
+                      mark={dimensionMark(e, draftDim, s.scale, find(draftDim.secondId))}
+                    />
+                  )
+                );
+              })()}
+          </g>
         </g>
       </g>
       <g pointerEvents="none">

@@ -69,6 +69,7 @@ func (s *Service) projectPart(ctx context.Context, requestID, direction string, 
 // or treat an interval's array position as an association.
 type PartProjection struct {
 	sources    map[string]modelcore.PersistentSelection
+	branches   map[string]string
 	shapes     map[string]DrawingEntity
 	digest     string
 	RevisionID string            `json:"revisionId"`
@@ -117,7 +118,7 @@ func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direc
 // The cache belongs to the running evaluator. It only holds immutable
 // revision-scoped geometry. Callers check source access on every request.
 func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, direction string) (*PartProjection, error) {
-	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/drawing-hlr-v3"
+	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/drawing-hlr-v4"
 	return s.drawingViews.read(ctx, key, 64<<20, func() (*PartProjection, int64, error) {
 		inputs, err := s.drawingBodies(ctx, snap)
 		if err != nil {
@@ -138,18 +139,22 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 			}
 			manifests[b.ID] = m
 		}
-		out := &PartProjection{RevisionID: snap.RevisionID, Direction: direction, sources: map[string]modelcore.PersistentSelection{}, shapes: map[string]DrawingEntity{}}
-		// Only a whole, uniquely projected original edge is a dimensional
-		// support. Silhouettes and split/occluded intervals remain display data.
+		out := &PartProjection{RevisionID: snap.RevisionID, Direction: direction, branches: map[string]string{}, sources: map[string]modelcore.PersistentSelection{}, shapes: map[string]DrawingEntity{}}
+		// Count every interval, including hidden fragments, before display filtering.
 		counts := map[string]int{}
 		for _, c := range result.Curves {
 			pc := projectionCurve(c)
-			if m := manifests[c.BodyId]; m != nil && c.EdgeLocalId != 0 && c.Kind != "POLYLINE" {
-				entry := m.Locators[namingLocatorKey{workerv1.PersistentTopologyType(namingTopologyType(modelcore.PersistentTopologyEdge)), c.EdgeLocalId}]
+			kind, local, branch := modelcore.PersistentTopologyEdge, c.EdgeLocalId, ""
+			if c.CylinderFaceLocalId != 0 && local == 0 && c.Kind == "LINE" && (c.SilhouetteSide == "LEFT" || c.SilhouetteSide == "RIGHT") {
+				kind, local, branch = modelcore.PersistentTopologyFace, c.CylinderFaceLocalId, direction+"/"+c.SilhouetteSide
+			}
+			if m := manifests[c.BodyId]; m != nil && local != 0 && c.Kind != "POLYLINE" {
+				entry := m.Locators[namingLocatorKey{workerv1.PersistentTopologyType(namingTopologyType(kind)), local}]
 				if e := entry.Output; e != nil && entry.BodyID == c.BodyId && entry.Result == nil {
-					sel := modelcore.PersistentSelection{SchemaVersion: modelcore.TopologyNamingSchemaVersion, SourceDocumentID: snap.DocumentID, SourceBodyID: c.BodyId, Anchor: semanticRef(e.GetSemanticRef()), ExpectedType: modelcore.PersistentTopologyEdge, Selector: modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}, CreationEvidence: selectionEvidence(e.GetEvidence())}
+					sel := modelcore.PersistentSelection{SchemaVersion: modelcore.TopologyNamingSchemaVersion, SourceDocumentID: snap.DocumentID, SourceBodyID: c.BodyId, Anchor: semanticRef(e.GetSemanticRef()), ExpectedType: kind, Selector: modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}, CreationEvidence: selectionEvidence(e.GetEvidence())}
 					if sel.Validate() == nil {
-						pc.SupportID = projectionID(c.BodyId, sel.Anchor)
+						pc.SupportID = projectionID(c.BodyId, sel.Anchor, branch)
+						out.branches[pc.SupportID] = branch
 						counts[pc.SupportID]++
 						out.sources[pc.SupportID] = sel
 					}
@@ -157,10 +162,12 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 			}
 			out.Curves = append(out.Curves, pc)
 		}
+		out.Curves = joinProjectedRims(out.Curves)
 		for i := range out.Curves {
 			c := &out.Curves[i]
 			if c.Hidden || counts[c.SupportID] != 1 {
 				delete(out.sources, c.SupportID)
+				delete(out.branches, c.SupportID)
 				c.SupportID = ""
 				continue
 			}
@@ -175,8 +182,12 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 		return out, int64(len(data)*4 + len(out.sources)*2600), nil
 	})
 }
-func projectionID(body string, ref modelcore.SemanticTopologyRef) string {
-	data, _ := json.Marshal([]any{body, ref})
+func projectionID(body string, ref modelcore.SemanticTopologyRef, branch string) string {
+	parts := []any{body, ref}
+	if branch != "" {
+		parts = append(parts, branch)
+	}
+	data, _ := json.Marshal(parts)
 	return fmt.Sprintf("projected-%x", sha256.Sum256(data))
 }
 func (c ProjectionCurve) entity() DrawingEntity {

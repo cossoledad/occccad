@@ -14,6 +14,7 @@ import {
 import {
   type Drawing,
   type Layer,
+  projectionInk,
   type Entity,
   type Constraint,
   measure,
@@ -138,6 +139,9 @@ export function DrawingInspector({
     (c) => selected.has(c.id) || c.references.some((r) => selected.has(r.entityId)),
   );
   const [ends, setEnds] = useState<Record<string, string>>({});
+  const ink = projectionInk(root);
+  const editInk = (l: Layer, patch: Partial<Layer>) =>
+    save({ ...m, projectionLayers: ink.map((a) => (a === l ? { ...a, ...patch } : a)) });
   const editLayer = (a: Layer, patch: Partial<Layer>) =>
     save({ ...m, layers: m.layers.map((b) => (b.id === a.id ? { ...a, ...patch } : b)) });
   function addLayer() {
@@ -165,7 +169,9 @@ export function DrawingInspector({
   const target =
     es.length === 1
       ? es[0]
-      : m.entities.find((e) => e.id === (ds[0]?.entityId ?? selectedConstraint?.references[0]?.entityId));
+      : ds[0]?.secondId
+        ? undefined
+        : m.entities.find((e) => e.id === (ds[0]?.entityId ?? selectedConstraint?.references[0]?.entityId));
   const driven =
     target && m.constraints.find((c) => c.value !== undefined && c.references[0].entityId === target.id);
   function constrain(kind: string, value?: number) {
@@ -190,6 +196,52 @@ export function DrawingInspector({
   return (
     <aside className="drawing-inspector" aria-label="制图设置">
       {children}
+      {!!root.views?.length && (
+        <fieldset disabled={disabled}>
+          <h3>
+            <LockOutlined /> 投影底图
+          </h3>
+          {[...ink].reverse().map((a) => (
+            <div key={a.id} className="projection-ink">
+              <input
+                aria-label={a.name + "颜色"}
+                type="color"
+                key={a.color}
+                defaultValue={a.color}
+                onBlur={(e) => {
+                  if (e.target.value !== a.color) editInk(a, { color: e.target.value });
+                }}
+              />
+              <span>{a.name}</span>
+              <select
+                aria-label={a.name + "线宽"}
+                value={a.width}
+                onChange={(e) => editInk(a, { width: Number(e.target.value) })}
+              >
+                {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
+                  <option key={v} value={v}>
+                    {v.toFixed(2)}
+                  </option>
+                ))}
+              </select>
+              <Toggle
+                label={(a.hidden ? "显示" : "隐藏") + a.name}
+                pressed={a.hidden}
+                icon={a.hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+                toggle={() => editInk(a, { hidden: !a.hidden })}
+              />
+              {!a.dashed && (
+                <Toggle
+                  label={a.noSnap ? "启用投影捕捉" : "停用投影捕捉"}
+                  pressed={!a.noSnap}
+                  icon={<AimOutlined />}
+                  toggle={() => editInk(a, { noSnap: !a.noSnap })}
+                />
+              )}
+            </div>
+          ))}
+        </fieldset>
+      )}
       <fieldset disabled={disabled}>
         <h3>
           <BlockOutlined /> 图层 <small>{m.layers.length}</small>
@@ -411,8 +463,7 @@ export function DrawingInspector({
               ))}
             </select>
           </div>
-          <details>
-            <summary>图纸中心 · mm</summary>
+          <div className="view-position" aria-label="图纸中心 · mm">
             {(["x", "y"] as const).map((k) => (
               <Edit
                 key={k}
@@ -421,7 +472,7 @@ export function DrawingInspector({
                 apply={(v) => sheet({ center: { ...s.center, [k]: Number(v) } })}
               />
             ))}
-          </details>
+          </div>
         </fieldset>
       )}
     </aside>

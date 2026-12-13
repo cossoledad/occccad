@@ -86,6 +86,7 @@ func (w *sheetPDF) dimension(d DrawingDimension, _ DrawingEntity, g dimensionGra
 	x, y := w.paper(d.Position)
 	// Helvetica core font uses WinAnsi.
 	text := strings.ReplaceAll(g.text, "Ø", "\xd8")
+	text = strings.ReplaceAll(text, "°", "\xb0")
 	w.pdf.Text(x-w.pdf.GetStringWidth(text)/2, y+1.2, text)
 	return w.pdf.Error()
 }

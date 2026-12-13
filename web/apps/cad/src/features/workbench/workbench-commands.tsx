@@ -26,8 +26,8 @@ export function useWorkbenchTab(documentSessions:DocumentSessions|undefined,host
  return [tab,(id:string)=>setSections(previous=>({...previous,[workbench]:id}))] as const;
 }
 
-export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, workbench, catalog,tabs:contextTabs,onTabChange }: {
-  documentSessions?: DocumentSessions; hostDocumentId?: string;
+export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, workbench, catalog,tabs:contextTabs,onTabChange,extraShortcuts }: {
+  extraShortcuts?:{name:string;display:string}[]; documentSessions?: DocumentSessions; hostDocumentId?: string;
   toolbars: ToolbarCatalogEntry[]; workbench: CadWorkbenchID; catalog?:WorkbenchCatalog;tabs:WorkbenchCatalog["tabs"];onTabChange?:(tab:WorkbenchCatalog["tabs"][number])=>void;
 }) {
   const registry = useCommandRegistry();
@@ -146,8 +146,8 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
         <div className="command-search-keys"><kbd>↑</kbd><kbd>↓</kbd>选择<kbd>Enter</kbd>{uiHelp.active?"查看帮助":"执行"}<kbd>Esc</kbd>关闭</div>}
     </Modal>
     <Modal title={declaration("ui.shortcut-help")?.name} open={shortcutHelpOpen} onCancel={() => setShortcutHelpOpen(false)} footer={null}>
-      <div className="shortcut-list">{COMMAND_SHORTCUTS.map((shortcut) => <Fragment key={shortcut.display}>
-        <span>{declaration(shortcut.command)?.name??shortcut.command}</span><kbd>{shortcut.display}</kbd></Fragment>)}</div>
+      <div className="shortcut-list">{COMMAND_SHORTCUTS.filter(shortcut=>!extraShortcuts||registry.has(shortcut.command)).map((shortcut) => <Fragment key={shortcut.display}>
+        <span>{declaration(shortcut.command)?.name??shortcut.command}</span><kbd>{shortcut.display}</kbd></Fragment>)}{extraShortcuts?.map(s=><Fragment key={s.display}><span>{s.name}</span><kbd>{s.display}</kbd></Fragment>)}</div>
     </Modal>
   </header>;
 }

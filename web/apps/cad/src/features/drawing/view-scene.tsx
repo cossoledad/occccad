@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { type Drawing, type DrawingView, type Entity, sub, mul } from "./model";
+import { type Drawing, type DrawingView, type Entity, sub, mul, rotated, projectionInk } from "./model";
 import { type Projection, projectionPaths, type Direction } from "./projection";
 import { graphics, path } from "./vectors";
 
@@ -40,8 +40,13 @@ export function useProjections(root?: Drawing) {
 export function viewModel(root: Drawing, v: DrawingView): Drawing {
   return {
     schemaVersion: 1,
-    sheet: { ...root.sheet, scale: v.scale, center: sub(v.origin, mul(v.position, 1 / v.scale)) },
+    sheet: {
+      ...root.sheet,
+      scale: v.scale,
+      center: sub(v.origin, mul(rotated(v.position, -(v.rotation ?? 0)), 1 / v.scale)),
+    },
     layers: root.layers,
+    projectionLayers: root.projectionLayers,
     entities: v.entities,
     dimensions: v.dimensions,
     constraints: v.constraints,
@@ -67,7 +72,7 @@ export function supportsFor(p?: Projection): Entity[] {
   return items;
 }
 export function frame(v: DrawingView) {
-  return `translate(${v.position.x} ${v.position.y}) scale(${v.scale}) translate(${-v.origin.x} ${-v.origin.y})`;
+  return `translate(${v.position.x} ${v.position.y}) rotate(${((v.rotation ?? 0) * 180) / Math.PI}) scale(${v.scale}) translate(${-v.origin.x} ${-v.origin.y})`;
 }
 const Detail = memo(function Detail({
   root,
@@ -95,7 +100,7 @@ const Detail = memo(function Detail({
           />
           {mark.text && (
             <text
-              transform={`translate(${mark.text.position.x} ${mark.text.position.y}) scale(1 -1)`}
+              transform={`translate(${mark.text.position.x} ${mark.text.position.y}) rotate(${(-(v?.rotation ?? 0) * 180) / Math.PI}) scale(1 -1)`}
               textAnchor="middle"
               dominantBaseline="central"
               fontSize={mark.text.size}
@@ -109,19 +114,32 @@ const Detail = memo(function Detail({
     </>
   );
 });
-const Source = memo(function Source({ v, p, ink }: { v: DrawingView; p: Projection; ink?: string }) {
+const Source = memo(function Source({
+  root,
+  v,
+  p,
+  ink,
+}: {
+  root: Drawing;
+  v: DrawingView;
+  p: Projection;
+  ink?: string;
+}) {
   const paths = useMemo(() => projectionPaths(p), [p]);
   return (
     <>
-      {v.showHidden && (
-        <path
-          d={paths.hidden}
-          stroke={ink ?? "#75869b"}
-          strokeWidth={0.25 / v.scale}
-          strokeDasharray={`${4 / v.scale} ${2 / v.scale}`}
-        />
+      {projectionInk(root).map((l) =>
+        l.hidden || (l.dashed && !v.showHidden) ? null : (
+          <path
+            key={l.id}
+            data-ink={l.id}
+            d={l.dashed ? paths.hidden : paths.visible}
+            stroke={ink ?? l.color}
+            strokeWidth={l.width / v.scale}
+            strokeDasharray={l.dashed ? `${4 / v.scale} ${2 / v.scale}` : undefined}
+          />
+        ),
       )}
-      <path d={paths.visible} stroke={ink ?? "#20364c"} strokeWidth={0.5 / v.scale} />
     </>
   );
 });
@@ -131,8 +149,10 @@ export function Views({
   active,
   projections,
   ink,
+  showPaper = false,
 }: {
   root: Drawing;
+  showPaper?: boolean;
   active?: string;
   projections: Map<Direction, Projection>;
   ink?: string;
@@ -149,12 +169,12 @@ export function Views({
             transform={frame(v)}
             opacity={active && v.id !== active ? 0.63 : 1}
           >
-            {p && <Source p={p} v={v} ink={ink} />}
+            {p && <Source root={root} p={p} v={v} ink={ink} />}
             {active !== v.id && <Detail root={root} v={v} p={p} ink={ink} />}
           </g>
         );
       })}
-      {active && (
+      {(active || showPaper) && (
         <g transform={`scale(${s.scale}) translate(${-s.center.x} ${-s.center.y})`}>
           <Detail root={root} />
         </g>

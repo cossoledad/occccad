@@ -5,10 +5,10 @@ const {createServer}=await import(require.resolve('vite'));
 const server=await createServer({appType:'custom',logLevel:'silent',server:{middlewareMode:true}});
 try{
  const {CommandRegistry}=await server.ssrLoadModule('/src/cad/command/command-registry.ts');
- const {builtinCatalog,contextTabs,projectToolbars,validateCatalog}=await server.ssrLoadModule('/src/cad/command/workbench-catalog.ts');
+ const {builtinCatalog,documentCommandCatalog,contextTabs,projectToolbars,validateCatalog}=await server.ssrLoadModule('/src/cad/command/workbench-catalog.ts');
  const {workbenchCommands}=await server.ssrLoadModule('/src/features/workbench/workbench-command-registration.ts');
  const {selectionSummaryCommand}=await server.ssrLoadModule('/src/features/workbench/commands/selection-summary.ts');
- const catalog=structuredClone(builtinCatalog),registry=new CommandRegistry();
+ const catalog=structuredClone(documentCommandCatalog(builtinCatalog,false)),registry=new CommandRegistry();
  let fits=0,pads=0,messages=[],active='select',cleared=0;
  const store={activeToolID:active,selections:[],setActiveTool(id){this.activeToolID=id;active=id;},selection:null};
  const part={document:{id:'target-part',type:'PART',permission:'OWNER'},part:{bodies:[{id:'body-A'}],features:[],axisSystems:[]}};

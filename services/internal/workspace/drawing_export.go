@@ -62,7 +62,9 @@ type sheetTransform struct {
 
 func (t sheetTransform) point(p SketchPoint2) SketchPoint2 {
 	v, s := t.view, t.sheet
-	return SketchPoint2{s.Center.X + (v.Position.X+(p.X-v.Origin.X)*v.Scale)/s.Scale, s.Center.Y + (v.Position.Y+(p.Y-v.Origin.Y)*v.Scale)/s.Scale}
+	sin, cos := math.Sincos(v.Rotation)
+	x, y := (p.X-v.Origin.X)*v.Scale, (p.Y-v.Origin.Y)*v.Scale
+	return SketchPoint2{s.Center.X + (v.Position.X+x*cos-y*sin)/s.Scale, s.Center.Y + (v.Position.Y+x*sin+y*cos)/s.Scale}
 }
 func (t sheetTransform) entity(e DrawingEntity) DrawingEntity {
 	convert := func(p *SketchPoint2) *SketchPoint2 {
@@ -73,11 +75,18 @@ func (t sheetTransform) entity(e DrawingEntity) DrawingEntity {
 		return &q
 	}
 	e.Center, e.Start, e.End, e.Point = convert(e.Center), convert(e.Start), convert(e.End), convert(e.Point)
+	if e.Kind == "ARC" || e.Kind == "ANGLE" {
+		e.StartAngle += t.view.Rotation
+		e.EndAngle += t.view.Rotation
+	}
 	e.Radius *= t.view.Scale / t.sheet.Scale
 	return e
 }
 func emitProjections(ctx context.Context, w drawingWriter, m DrawingModel, projections map[string]*PartProjection) error {
-	for _, layer := range []DrawingLayer{{Name: "投影虚线", Color: "#63788e", Width: .25, Dashed: true}, {Name: "投影轮廓", Color: "#20364c", Width: .5}} {
+	for _, layer := range m.projectionLayers() {
+		if layer.Hidden {
+			continue
+		}
 		if err := w.layer(layer); err != nil {
 			return err
 		}
@@ -182,14 +191,21 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 				if err := ctx.Err(); err != nil {
 					return nil, "", err
 				}
-				e, ok := sources[v.ID][d.EntityID]
-				if !ok && v.ID != "" {
-					e, ok = projections[v.Direction].shapes[d.EntityID]
+				find := func(id string) DrawingEntity {
+					if e, ok := sources[v.ID][id]; ok || v.ID == "" {
+						return e
+					}
+					return projections[v.Direction].shapes[id]
 				}
-				if !ok {
-					return nil, "", fmt.Errorf("%w: DRAWING_SUPPORT_INVALID", ErrValidation)
+				e, err := drawingMeasure(d, find(d.EntityID), find(d.SecondID))
+				if err != nil {
+					return nil, "", err
 				}
 				g := dimensionLayout(d, e, v.Scale)
+				if d.Kind == "ANGLE" {
+					d.Position = g.label
+				}
+				g.rotation = v.Rotation
 				g.scaled = v.Scale != m.Sheet.Scale
 				for i, line := range g.lines {
 					g.lines[i] = [2]SketchPoint2{t.point(line[0]), t.point(line[1])}
@@ -212,10 +228,12 @@ func layerRGB(l DrawingLayer) (int, int, int) {
 }
 
 type dimensionGraphic struct {
-	scaled bool
-	text   string
-	lines  [][2]SketchPoint2
-	rim    SketchPoint2
+	rotation float64
+	label    SketchPoint2
+	scaled   bool
+	text     string
+	lines    [][2]SketchPoint2
+	rim      SketchPoint2
 }
 
 // Keep the paper-space line breaks, leaders and text placement in sync with
@@ -249,7 +267,39 @@ func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensi
 	number := func(n float64) string {
 		return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(n, 'f', 3, 64), "0"), ".")
 	}
-	if e.Kind == "LINE" {
+	if e.Kind == "ANGLE" {
+		center := *e.Center
+		sweep := e.EndAngle - e.StartAngle
+		g.text = number(sweep*180/math.Pi) + "°"
+		r := math.Max(6*u, length(minus(d.Position, center)))
+		at := func(t float64, rad float64) SketchPoint2 {
+			return plus(center, SketchPoint2{rad * math.Cos(t), rad * math.Sin(t)})
+		}
+		mid := e.StartAngle + sweep/2
+		g.label = at(mid, r)
+		gap := (1.1*float64(len([]rune(g.text))) + 1) * u / r
+		outside := gap+3*u/r > sweep/2
+		sign := 1.
+		if outside {
+			sign = -1
+			gap = 0
+			g.label = at(mid, r+3.5*u)
+		}
+		for i, t := range []float64{e.StartAngle, e.EndAngle} {
+			base := []*SketchPoint2{e.Start, e.End}[i]
+			line(*base, at(t, r+1.6*u))
+			arrow(at(t, r), mul(SketchPoint2{-math.Sin(t), math.Cos(t)}, sign))
+			sign = -sign
+		}
+		for _, a := range []float64{e.StartAngle, mid + gap} {
+			extent := sweep/2 - gap
+			count := int(math.Ceil(extent * math.Sqrt(r/(.08*u))))
+			count = min(1024, max(1, count))
+			for i := 0; i < count; i++ {
+				line(at(a+extent*float64(i)/float64(count), r), at(a+extent*float64(i+1)/float64(count), r))
+			}
+		}
+	} else if e.Kind == "LINE" {
 		delta := minus(*e.End, *e.Start)
 		axis := unit(delta)
 		n := normal(axis)
@@ -260,12 +310,18 @@ func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensi
 		g.text = number(size)
 		along := dot(minus(d.Position, a), axis)
 		gap := u * (1.1*float64(len(g.text)) + 1.1)
-		ext := off
-		if off != 0 {
-			ext += math.Copysign(1.6*u, off)
-		}
-		for _, p := range []SketchPoint2{*e.Start, *e.End} {
-			line(p, plus(p, mul(n, ext)))
+		for i, tip := range []SketchPoint2{a, b} {
+			from := *e.Start
+			if i == 1 {
+				from = *e.End
+				if e.Point != nil {
+					from = *e.Point
+				}
+			}
+			distance := dot(minus(tip, from), n)
+			if math.Abs(distance) > 1e-7 {
+				line(from, plus(tip, mul(n, math.Copysign(1.6*u, distance))))
+			}
 		}
 		sign, tail := 1., 0.
 		if size < 2*gap+6*u {

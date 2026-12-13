@@ -1,5 +1,6 @@
 #include "internal/drawing_projection.hpp"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
 #include <HLRAlgo_EdgeIterator.hxx>
 #include <HLRBRep_Algo.hxx>
@@ -9,6 +10,7 @@
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ2d.hxx>
+#include <gp_Cylinder.hxx>
 
 #include <cmath>
 #include <stdexcept>
@@ -53,11 +55,40 @@ void sample(const HLRBRep_Curve& c, DrawingCurve& out, double a, double b, size_
     } else
         append(out, pb, count);
 }
-bool interval(const HLRBRep_Curve& c, DrawingCurve& out, double a, double b, size_t& count) {
+bool interval(const gp_Ax2& view, const HLRBRep_Curve& c, DrawingCurve& out, double a, double b,
+              size_t& count) {
     if (!std::isfinite(a) || !std::isfinite(b) || b <= a)
         return false;
     const auto p = c.Value(a), q = c.Value(b);
-    if (c.GetType() == GeomAbs_Line) {
+    const auto& original = c.GetCurve();
+    if (original.GetType() == GeomAbs_Circle &&
+        std::abs(original.Circle().Axis().Direction().Dot(view.Direction())) < 1e-12) {
+        // An edge-on arc can double back, even with coincident endpoints.
+        // Include both extrema of the projected sinusoid inside this HLR interval.
+        const auto axes = original.Circle().Position();
+        const auto along = axes.Direction().Crossed(view.Direction());
+        const double phase = std::atan2(along.Dot(axes.YDirection()), along.Dot(axes.XDirection()));
+        const double pi = std::acos(-1.);
+        gp_Pnt2d lo = p, hi = p;
+        auto coordinate = [&](const gp_Pnt2d& t) {
+            return t.X() * along.Dot(view.XDirection()) + t.Y() * along.Dot(view.YDirection());
+        };
+        auto extend = [&](const gp_Pnt2d& t) {
+            if (coordinate(t) < coordinate(lo))
+                lo = t;
+            if (coordinate(t) > coordinate(hi))
+                hi = t;
+        };
+        extend(q);
+        const double first = phase + pi * std::ceil((a - phase) / pi);
+        for (int i = 0; i < 2 && first + i * pi < b; ++i)
+            extend(c.Value(first + i * pi));
+        if (lo.Distance(hi) < 1e-7)
+            return false;
+        out.kind = "LINE";
+        append(out, lo, count);
+        append(out, hi, count);
+    } else if (c.GetType() == GeomAbs_Line) {
         if (p.Distance(q) < 1e-7)
             return false;
         out.kind = "LINE";
@@ -106,9 +137,12 @@ std::vector<DrawingCurve> orthographic_projection(
     check();
     Handle(HLRBRep_Algo) algo = new HLRBRep_Algo;
     std::vector<TopTools_IndexedMapOfShape> edges(bodies.size());
+    std::vector<TopTools_IndexedMapOfShape> originals(bodies.size());
+    const auto view = frame(direction);
     size_t total = 0;
     for (size_t i = 0; i < bodies.size(); ++i) {
         TopExp::MapShapes(bodies[i].second, TopAbs_EDGE, edges[i]);
+        TopExp::MapShapes(bodies[i].second, TopAbs_FACE, originals[i]);
         total += edges[i].Extent();
         if (total > 8000)
             throw std::length_error("Orthographic projection edge budget exceeded");
@@ -116,7 +150,7 @@ std::vector<DrawingCurve> orthographic_projection(
     }
     if (total == 0)
         throw std::invalid_argument("No drawable edges");
-    algo->Projector(HLRAlgo_Projector(frame(direction)));
+    algo->Projector(HLRAlgo_Projector(view));
     algo->Update();
     check();
     algo->Hide();
@@ -125,13 +159,55 @@ std::vector<DrawingCurve> orthographic_projection(
     // A seam closes the surface parameter domain. Keep it only if this
     // projection actually uses it as a silhouette or another face boundary.
     std::vector<bool> seam(ds->EdgeMap().Extent() + 1), boundary(seam.size());
+    std::vector<DrawingCurve> silhouettes(seam.size());
+    std::vector<bool> ambiguous(seam.size());
     HLRBRep_FaceIterator faces;
     for (int i = 1; i <= ds->NbFaces(); ++i) {
         check();
         const auto& face = TopoDS::Face(ds->FaceMap()(i));
+        BRepAdaptor_Surface surface(face);
+        DrawingCurve owner;
+        if (surface.GetType() == GeomAbs_Cylinder) {
+            for (size_t b = 0; b < bodies.size(); ++b) {
+                auto& history = algo->ShapeBounds(static_cast<int>(b + 1)).Shape()->DataStructure();
+                auto original = history.NewSOldS(face);
+                const auto index = originals[b].FindIndex(
+                    original.IsNull() ? static_cast<const TopoDS_Shape&>(face) : original);
+                if (!index)
+                    continue;
+                if (owner.cylinder_face) {
+                    owner = {};
+                    break;
+                }
+                owner.cylinder_face = index;
+                owner.body_id = bodies[b].first;
+            }
+        }
         for (faces.InitEdge(ds->FDataArray().ChangeValue(i)); faces.MoreEdge(); faces.NextEdge()) {
             const int j = faces.Edge();
-            if (faces.OutLine() || !BRep_Tool::IsClosed(TopoDS::Edge(ds->EdgeMap()(j)), face))
+            if (owner.cylinder_face && (faces.OutLine() || faces.Internal())) {
+                const auto cylinder = surface.Cylinder();
+                const auto axis = cylinder.Axis().Direction();
+                const auto& curve = ds->EDataArray().ChangeValue(j).Geometry().GetCurve();
+                if (!axis.IsParallel(view.Direction(), 1e-10)) {
+                    auto right = axis.Crossed(view.Direction());
+                    // Give the same side to reversed surface parameterizations.
+                    const double x = right.Dot(view.XDirection());
+                    if (x < -1e-10 || (std::abs(x) <= 1e-10 && right.Dot(view.YDirection()) < 0))
+                        right.Reverse();
+                    const gp_Vec radial(cylinder.Location(), curve.Value(curve.FirstParameter()));
+                    const auto side = radial.Dot(gp_Vec(right)) < 0 ? "LEFT" : "RIGHT";
+                    auto& prev = silhouettes[j];
+                    if (prev.cylinder_face &&
+                        (prev.cylinder_face != owner.cylinder_face ||
+                         prev.body_id != owner.body_id || prev.silhouette_side != side))
+                        ambiguous[j] = true;
+                    prev = owner;
+                    prev.silhouette_side = side;
+                }
+            }
+            if (faces.OutLine() || faces.Internal() ||
+                !BRep_Tool::IsClosed(TopoDS::Edge(ds->EdgeMap()(j)), face))
                 boundary[j] = true;
             else
                 seam[j] = true;
@@ -163,12 +239,14 @@ std::vector<DrawingCurve> orthographic_projection(
                 source.body_id = bodies[i].first;
             }
         }
+        if (silhouettes[j].cylinder_face)
+            source = ambiguous[j] ? DrawingCurve{} : silhouettes[j];
         auto emit = [&](bool hidden, double a, double b) {
             if (curves.size() >= 30000)
                 throw std::length_error("Projection interval budget exceeded");
             auto out = source;
             out.hidden = hidden;
-            if (interval(data.Geometry(), out, a, b, count))
+            if (interval(view, data.Geometry(), out, a, b, count))
                 curves.push_back(std::move(out));
         };
         HLRAlgo_EdgeIterator it;

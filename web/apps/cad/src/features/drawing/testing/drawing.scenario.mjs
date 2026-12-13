@@ -45,6 +45,45 @@ try {
     dimensions: [d],
     constraints: [{ id: "h", kind: "HORIZONTAL", references: [{ entityId: "line", subElement: "WHOLE" }] }],
   };
+  const { dimensionFor } = await load("measure");
+  const label = (es, p, mode) => {
+    const spec = dimensionFor(es, p, mode);
+    return dimensionMark(
+      es.find((e) => e.id === spec.entityId),
+      spec,
+      1,
+      es.find((e) => e.id === spec.secondId),
+    ).text?.value;
+  };
+  const incline = { ...line, id: "incline", end: { x: 20, y: 20 } };
+  assert.equal(label([line, incline], { x: 12, y: 4 }), "45°");
+  assert.equal(label([incline, line], { x: -8, y: 5 }), "135°");
+  assert.equal(label([line, { ...line, id: "parallel", start: { x: 4, y: 6 }, end: { x: 18, y: 6 } }], a), "6");
+  assert.equal(label([line, { ...circle, center: a }], b), "4");
+  assert.equal(
+    label(
+      [
+        { kind: "POINT", id: "point", point: origin },
+        { ...circle, center: a },
+      ],
+      b,
+    ),
+    "5",
+  );
+  assert.equal(label([incline], a, "X"), "20");
+  assert.equal(label([incline], a, "Y"), "20");
+  assert.equal(label([circle], a, "R"), "R5");
+  const left = { kind: "LINE", id: "left", start: { x: -13, y: -45 }, end: { x: -13, y: 0 } };
+  const right = { kind: "LINE", id: "right", start: { x: 13, y: 0 }, end: { x: 13, y: -45 } };
+  for (const y of [-60, -23, 10]) {
+    const mark = dimensionMark(left, dimensionFor([left, right], { x: 0, y }), 2, right);
+    assert.equal(mark.text.value, "26");
+    for (const stroke of mark.strokes) {
+      if (y > 0) assert(stroke.start.y >= 0 && stroke.end.y >= 0, "upper extensions must not retrace the sides");
+      if (y < -45)
+        assert(stroke.start.y <= -45 && stroke.end.y <= -45, "lower extensions must not retrace the sides");
+    }
+  }
   const { projectionLayout, projectionBounds, projectionPaths } = await load("projection");
   const front = {
     curves: [

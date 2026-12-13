@@ -12,7 +12,7 @@
 
 工程图使用独立版本和历史，不能作为装配组件插入。接入新文档领域需要注册完整适配器、领域模型/typed handlers，并满足持久模型合同；配置不把任意字符串变成可保存的文档类型。
 
-工程图的二维命令在 `features/drawing/drawing-workbench.tsx` 注册到 `CommandRegistry`。命令行别名、工具按钮和快捷操作共享命令入口，复用 CAD 图标。图纸不创建三维视口或装配编辑目标。
+工程图的二维命令在 `features/drawing/drawing-workbench.tsx` 注册到 `CommandRegistry`。命令行别名、工具按钮和快捷操作共享命令入口。二维与三维使用相同的 Toolbar Catalog、WorkbenchCommands、CAD 图标和历史入口。目录先校验整体引用，再按工作台隔离二维命令与三维命令，分别校验绑定。图纸不创建三维视口或装配编辑目标。
 
 ## 唯一呈现配置
 

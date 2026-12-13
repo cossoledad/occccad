@@ -83,7 +83,18 @@ func (w *sheetDXF) dimension(d DrawingDimension, e DrawingEntity, g dimensionGra
 	var dim *entity.Dimension
 	var err error
 	switch d.Kind {
-	case "LENGTH":
+	case "ANGLE":
+		at := func(t float64) []float64 {
+			return xyz(SketchPoint2{e.Center.X + math.Cos(t), e.Center.Y + math.Sin(t)})
+		}
+		dim, err = w.drawing.AngularDimension(xyz(*e.Center), at(e.StartAngle), at(e.EndAngle), xyz(d.Position))
+	case "X", "Y":
+		if d.Kind == "Y" {
+			dim, err = w.drawing.LinearDimension(xyz(*e.Start), xyz(*e.Point), xyz(d.Position), 90+g.rotation*180/math.Pi)
+		} else {
+			dim, err = w.drawing.LinearDimension(xyz(*e.Start), xyz(*e.Point), xyz(d.Position), g.rotation*180/math.Pi)
+		}
+	case "LENGTH", "DISTANCE":
 		dim, err = w.drawing.AlignedDimension(xyz(*e.Start), xyz(*e.End), xyz(d.Position))
 	case "DIAMETER":
 		dim, err = w.drawing.DiameterDimension(xyz(*e.Center), xyz(g.rim))
@@ -95,7 +106,7 @@ func (w *sheetDXF) dimension(d DrawingDimension, e DrawingEntity, g dimensionGra
 	}
 	// Retain a native DIMENSION and use the same user-positioned graphics
 	// block as the sheet for readers that do not regenerate dimensions.
-	if g.scaled {
+	if g.scaled || d.Kind == "ANGLE" {
 		dim.Text = g.text
 	}
 	dim.TextMid = xyz(d.Position)

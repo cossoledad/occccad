@@ -236,6 +236,7 @@ TEST(DrawingProjection, ClosedSurfaceSeamsAreNotDraftingEdges) {
         const bool horizontal = std::string(dir) == "LEFT" || std::string(dir) == "RIGHT";
         size_t silhouettes = 0;
         for (const auto& c : side) {
+            EXPECT_EQ(c.kind, "LINE") << dir;
             if (c.kind != "LINE")
                 continue;
             const auto a = c.points.front(), b = c.points.back();
@@ -243,9 +244,36 @@ TEST(DrawingProjection, ClosedSurfaceSeamsAreNotDraftingEdges) {
                 continue;
             EXPECT_NEAR(std::abs(horizontal ? a.y : a.x), 10, 1e-7)
                 << dir << " visible: " << !c.hidden;
-            if (!c.hidden)
+            if (!c.hidden) {
+                EXPECT_NE(c.cylinder_face, 0) << dir;
+                EXPECT_EQ(c.local_edge, 0);
+                EXPECT_FALSE(c.silhouette_side.empty());
                 ++silhouettes;
+            }
         }
         EXPECT_EQ(silhouettes, 2u) << dir;
     }
+}
+
+TEST(DrawingProjection, EdgeOnRimExtremaAndOccludedSilhouette) {
+    using occccad::kernel::detail::orthographic_projection;
+    const gp_Circ circle(gp::XOY(), 10);
+    const auto arc = BRepBuilderAPI_MakeEdge(circle, -1., 1.).Edge();
+    const auto rim = orthographic_projection({{"rim", arc}}, "TOP", {});
+    ASSERT_EQ(rim.size(), 1u);
+    ASSERT_EQ(rim.front().kind, "LINE");
+    const auto& p = rim.front().points;
+    EXPECT_NEAR(std::abs(p[0].x - p[1].x), 10 * (1 - std::cos(1.)), 1e-7);
+    BRepBuilderAPI_MakeFace face(
+        BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire());
+    BRepPrimAPI_MakePrism cylinder(face.Face(), gp_Vec(0, 0, 20));
+    const auto block = BRepPrimAPI_MakeBox(gp_Pnt(8, 12, 6), 4, 4, 8).Shape();
+    const auto curves =
+        orthographic_projection({{"part", cylinder.Shape()}, {"cover", block}}, "TOP", {});
+    int seen = 0, hidden = 0;
+    for (const auto& c : curves)
+        if (c.body_id == "part" && c.cylinder_face && c.silhouette_side == "RIGHT")
+            ++(c.hidden ? hidden : seen);
+    EXPECT_EQ(seen, 2);
+    EXPECT_EQ(hidden, 1);
 }

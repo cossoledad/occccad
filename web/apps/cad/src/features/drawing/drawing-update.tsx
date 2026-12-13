@@ -32,7 +32,7 @@ function changedMeasurements(
     return new Map(
       v.dimensions.map((d) => {
         const e = sources.get(d.entityId);
-        return [d.id, e && dimensionMark(e, d, v.scale).text?.value];
+        return [d.id, e && dimensionMark(e, d, v.scale, sources.get(d.secondId ?? "")).text?.value];
       }),
     );
   };
@@ -42,7 +42,8 @@ function changedMeasurements(
     const updated = values(after, current);
     for (const [id, a] of values(v, old)) {
       const b = updated.get(id);
-      if (a && b && a !== b) changes.push(directions[v.direction] + "图　" + a + " → " + b + " mm");
+      if (a && b && a !== b)
+        changes.push(directions[v.direction] + "图　" + a + " → " + b + (b.endsWith("°") ? "" : " mm"));
     }
   }
   return changes;
@@ -121,7 +122,9 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
             title={
               String(preview.error).includes("GAP_INVALID")
                 ? "余量使半径无效，请先调整补绘圆。"
-                : "不能更新，请检查来源实体、图层锁定及补绘约束。原图已保留。"
+                : String(preview.error).includes("DIMENSION_INVALID")
+                  ? "旧标注已无法测量，请检查两条线是否仍平行、相交或重合。"
+                  : "不能更新，请检查来源实体、图层锁定及补绘约束。原图已保留。"
             }
           />
         ) : loading ? (
@@ -136,16 +139,7 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
                   <>
                     <div>原边已消失、发生分割或无法唯一识别。{from && describe(from)}</div>
                     {candidates.length ? (
-                      <select aria-label="选择替代边" value="" onChange={(e) => replace(e.target.value)}>
-                        <option value="" disabled>
-                          在图上点选或从列表选择替代边
-                        </option>
-                        {candidates.map((e) => (
-                          <option key={e.id} value={e.id}>
-                            {describe(e)}
-                          </option>
-                        ))}
-                      </select>
+                      <span>在图上点选替代边</span>
                     ) : (
                       <span>没有可用的同类边，请先处理原标注或补绘关系。</span>
                     )}
@@ -173,6 +167,16 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
                       <path
                         key={e.id}
                         className="repair-choice"
+                        pointerEvents="stroke"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={"选择替代边 " + describe(e)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            replace(e.id);
+                          }
+                        }}
                         d={path(entityMark(e, v.scale).strokes, (p) => p)}
                         strokeWidth={3 / v.scale}
                         onClick={() => replace(e.id)}

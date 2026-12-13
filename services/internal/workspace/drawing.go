@@ -15,13 +15,14 @@ import (
 // Drawing is an independent planar definition. All lengths are mm; angles
 // are radians. Sheet.Center is the model point placed at the page center.
 type DrawingModel struct {
-	Views         []DrawingView       `json:"views,omitempty"`
-	SchemaVersion int                 `json:"schemaVersion"`
-	Sheet         DrawingSheet        `json:"sheet"`
-	Layers        []DrawingLayer      `json:"layers"`
-	Entities      []DrawingEntity     `json:"entities"`
-	Dimensions    []DrawingDimension  `json:"dimensions"`
-	Constraints   []DrawingConstraint `json:"constraints"`
+	ProjectionLayers []DrawingLayer      `json:"projectionLayers,omitempty"`
+	Views            []DrawingView       `json:"views,omitempty"`
+	SchemaVersion    int                 `json:"schemaVersion"`
+	Sheet            DrawingSheet        `json:"sheet"`
+	Layers           []DrawingLayer      `json:"layers"`
+	Entities         []DrawingEntity     `json:"entities"`
+	Dimensions       []DrawingDimension  `json:"dimensions"`
+	Constraints      []DrawingConstraint `json:"constraints"`
 }
 type DrawingSheet struct {
 	Format   string       `json:"format"`
@@ -52,6 +53,7 @@ type DrawingEntity struct {
 	EndAngle   float64       `json:"endAngle"`
 }
 type DrawingDimension struct {
+	SecondID string       `json:"secondId,omitempty"`
 	ID       string       `json:"id"`
 	LayerID  string       `json:"layerId"`
 	EntityID string       `json:"entityId"`
@@ -67,6 +69,17 @@ type DrawingConstraint struct {
 type DrawingReference struct {
 	EntityID   string `json:"entityId"`
 	SubElement string `json:"subElement"`
+}
+
+// Projection ink is a locked underlay. It can never own editable entities.
+func (m DrawingModel) projectionLayers() []DrawingLayer {
+	if len(m.ProjectionLayers) > 0 {
+		return m.ProjectionLayers
+	}
+	return []DrawingLayer{
+		{ID: "projection-hidden", Name: "投影虚线", Color: "#63788e", Width: .25, Dashed: true, Locked: true, NoSnap: true},
+		{ID: "projection-visible", Name: "投影轮廓", Color: "#20364c", Width: .5, Locked: true},
+	}
 }
 
 func newDrawing() DrawingModel {
@@ -108,6 +121,21 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 	}
 	layers := map[string]bool{}
 	names := map[string]bool{}
+	defaults := DrawingModel{}.projectionLayers()
+	if len(m.ProjectionLayers) != 0 && len(m.ProjectionLayers) != len(defaults) {
+		return invalid("projection layers")
+	}
+	byID := map[string]DrawingLayer{}
+	for _, l := range defaults {
+		byID[l.ID] = l
+	}
+	for _, l := range m.projectionLayers() {
+		base := byID[l.ID]
+		if !claim(l.ID) || l.ID != base.ID || l.Name != base.Name || l.Dashed != base.Dashed || !l.Locked || base.NoSnap && !l.NoSnap || !drawingColor.MatchString(l.Color) || !(l.Width >= .05 && l.Width <= 3) {
+			return invalid("projection layer")
+		}
+		names[l.Name] = true
+	}
 	for _, l := range m.Layers {
 		name := strings.ToLower(strings.TrimSpace(l.Name))
 		if !claim(l.ID) || name == "" || len(name) > 128 || names[name] || !drawingColor.MatchString(l.Color) || !(l.Width >= .05 && l.Width <= 3) {
@@ -118,11 +146,12 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 	}
 	sketch := SketchFeature{SchemaVersion: SketchSchemaVersion}
 	kinds := map[string]string{}
+
 	for _, e := range m.Entities {
 		if !claim(e.ID) || !layers[e.LayerID] {
 			return invalid("entity identity or layer")
 		}
-		kinds[e.ID] = e.Kind
+
 		if (e.Point != nil) != (e.Kind == "POINT") || (e.Start != nil) != (e.Kind == "LINE") || (e.End != nil) != (e.Kind == "LINE") || (e.Center != nil) != (e.Kind == "ARC" || e.Kind == "CIRCLE") {
 			return invalid("entity geometry")
 		}
@@ -139,13 +168,16 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		if e.Radius > 1e7 || e.Center == nil && e.Radius != 0 || e.Kind != "ARC" && (e.StartAngle != 0 || e.EndAngle != 0) || math.Abs(e.StartAngle) > 1e4 {
 			return invalid("curve parameters")
 		}
+		kinds[e.ID] = e.Kind
 		sketch.Entities = append(sketch.Entities, SketchEntity{ID: e.ID, Kind: e.Kind, Role: "PROFILE", Point: e.Point, Start: e.Start, End: e.End, Center: e.Center, Radius: e.Radius, StartAngle: e.StartAngle, EndAngle: e.EndAngle})
 	}
 	for _, d := range m.Dimensions {
-		kind := kinds[d.EntityID]
-		if !claim(d.ID) || !layers[d.LayerID] || !validDrawingPoint(d.Position) || !(kind == "LINE" && d.Kind == "LENGTH" || (kind == "CIRCLE" || kind == "ARC") && (d.Kind == "RADIUS" || d.Kind == "DIAMETER")) {
-			return invalid("dimension reference or placement")
+		if !claim(d.ID) || !layers[d.LayerID] || !validDrawingPoint(d.Position) {
+			return invalid("dimension identity or placement")
 		}
+	}
+	if err := checkDrawingDimensions(m.Dimensions, m.Entities, nil); err != nil {
+		return empty, err
 	}
 	for _, c := range m.Constraints {
 		if !claim(c.ID) || len(c.References) > 2 {

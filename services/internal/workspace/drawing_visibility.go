@@ -115,3 +115,54 @@ func visibleDrawingCurves(curves []ProjectionCurve) []ProjectionCurve {
 	clear(curves[len(result):])
 	return result
 }
+
+// HLR splits an edge-on rim at its seam. Join touching visible spans of
+// the same source before removing the covered rear half. The caller counts
+// original intervals, so merging ink cannot authorize a new support.
+func joinProjectedRims(curves []ProjectionCurve) []ProjectionCurve {
+	groups := map[string][]int{}
+	for i, c := range curves {
+		if c.Kind == "LINE" && !c.Hidden && c.SupportID != "" {
+			groups[c.SupportID] = append(groups[c.SupportID], i)
+		}
+	}
+	const tol = 1e-7
+	for _, indices := range groups {
+		if len(indices) < 2 {
+			continue
+		}
+		p := curves[indices[0]].Points
+		a, b := p[0], p[1]
+		length := math.Hypot(b.X-a.X, b.Y-a.Y)
+		if length <= tol {
+			continue
+		}
+		u, v := (b.X-a.X)/length, (b.Y-a.Y)/length
+		along := func(x SketchPoint2) float64 { return (x.X-a.X)*u + (x.Y-a.Y)*v }
+		for _, i := range indices {
+			pts := curves[i].Points
+			if along(pts[0]) > along(pts[1]) {
+				pts[0], pts[1] = pts[1], pts[0]
+			}
+		}
+		sort.Slice(indices, func(i, j int) bool { return along(curves[indices[i]].Points[0]) < along(curves[indices[j]].Points[0]) })
+		current := curves[indices[0]].Points
+		for _, i := range indices[1:] {
+			pts := curves[i].Points
+			if math.Hypot(current[1].X-pts[0].X, current[1].Y-pts[0].Y) <= tol && math.Abs((pts[1].X-a.X)*v-(pts[1].Y-a.Y)*u) <= tol {
+				current[1] = pts[1]
+				curves[i].Kind = ""
+			} else {
+				current = pts
+			}
+		}
+	}
+	result := curves[:0]
+	for _, c := range curves {
+		if c.Kind != "" {
+			result = append(result, c)
+		}
+	}
+	clear(curves[len(result):])
+	return result
+}

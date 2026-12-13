@@ -22,7 +22,12 @@ export type Round = Item & {
   endAngle: number;
 };
 export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point });
-export type Dimension = Item & { entityId: string; kind: "LENGTH" | "RADIUS" | "DIAMETER"; position: Point };
+export type Dimension = Item & {
+  entityId: string;
+  secondId?: string;
+  kind: "DISTANCE" | "ANGLE" | "X" | "Y" | "LENGTH" | "RADIUS" | "DIAMETER";
+  position: Point;
+};
 export type Constraint = {
   id: string;
   kind: string;
@@ -39,6 +44,7 @@ export type DrawingView = {
   position: Point;
   origin: Point;
   scale: number;
+  rotation?: number;
   showHidden: boolean;
   entities: Entity[];
   dimensions: Dimension[];
@@ -46,6 +52,7 @@ export type DrawingView = {
   links: Link[];
 };
 export type Drawing = {
+  projectionLayers?: Layer[];
   views?: DrawingView[];
   links?: Link[];
   schemaVersion: 1;
@@ -55,6 +62,34 @@ export type Drawing = {
   layers: Layer[];
   constraints: Constraint[];
 };
+export const projectionInk = (m: Drawing): Layer[] =>
+  m.projectionLayers ?? [
+    {
+      id: "projection-hidden",
+      name: "投影虚线",
+      color: "#63788e",
+      width: 0.25,
+      dashed: true,
+      locked: true,
+      noSnap: true,
+      hidden: false,
+    },
+    {
+      id: "projection-visible",
+      name: "投影轮廓",
+      color: "#20364c",
+      width: 0.5,
+      dashed: false,
+      locked: true,
+      noSnap: false,
+      hidden: false,
+    },
+  ];
+export function rotated(p: Point, r: number): Point {
+  const c = Math.cos(r),
+    s = Math.sin(r);
+  return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
+}
 export const sizes = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
 export const paper = (s: Sheet) => (s.portrait ? [...sizes[s.format]].reverse() : sizes[s.format]);
 export const tau = 2 * Math.PI;
@@ -174,7 +209,9 @@ export function removeItems(m: Drawing, ids: Set<string>): Drawing {
   return {
     ...m,
     entities: m.entities.filter((e) => !ids.has(e.id)),
-    dimensions: m.dimensions.filter((d) => !ids.has(d.id) && !ids.has(d.entityId)),
+    dimensions: m.dimensions.filter(
+      (d) => !ids.has(d.id) && !ids.has(d.entityId) && (!d.secondId || !ids.has(d.secondId)),
+    ),
     constraints: m.constraints.filter((c) => !ids.has(c.id) && !c.references.some((r) => ids.has(r.entityId))),
   };
 }

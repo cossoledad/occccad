@@ -127,3 +127,24 @@ func TestDrawingSolveClosureAndFixedGeometry(t *testing.T) {
 		t.Fatal("fixed entity moved")
 	}
 }
+
+func TestDrawingHistoryClearsOmittedFields(t *testing.T) {
+	first := newDrawing()
+	current := newDrawing()
+	current.Views = []DrawingView{{ID: "v", Rotation: 1.5}}
+	current.ProjectionLayers = current.projectionLayers()
+	current.Dimensions = []DrawingDimension{{ID: "d", SecondID: "b"}}
+	raw, _ := json.Marshal(drawingDocument{Drawing: current})
+	for _, withView := range []bool{false, true} {
+		if withView {
+			first.Views = []DrawingView{{ID: "v"}}
+			first.Dimensions = []DrawingDimension{{ID: "d"}}
+		}
+		saved, _ := json.Marshal(first)
+		restored, err := applyDrawingHistory(raw, map[modelcore.PropertyAddress]json.RawMessage{drawingAddress: saved})
+		var got drawingDocument
+		if err != nil || json.Unmarshal(restored, &got) != nil || !reflect.DeepEqual(got.Drawing, first) {
+			t.Fatal(string(restored), err)
+		}
+	}
+}

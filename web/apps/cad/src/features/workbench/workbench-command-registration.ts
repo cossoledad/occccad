@@ -8,7 +8,7 @@ import {useLayoutEffect,useRef} from "react";
 import {api} from "../../api/client";
 import {defaultSketchToolMode} from "../../cad/sketch/sketch-inline-parameter-input";
 import {CommandRegistry,type CadCommand,type CadCommandInvocation,type CommandOperation} from "../../cad/command/command-registry";
-import {projectToolbars,validateCatalog,type WorkbenchCatalog,type ContextFacts} from "../../cad/command/workbench-catalog";
+import {projectToolbars,documentCommandCatalog,type WorkbenchCatalog,type ContextFacts} from "../../cad/command/workbench-catalog";
 import {useWorkbenchStore,type WorkbenchToolID} from "../../state/workbench-store";
 import type {DocumentView,Feature} from "../../types";
 import type {SelectionItem} from "../../types";
@@ -20,6 +20,7 @@ import {selectionSummaryCommand} from "./commands/selection-summary";
 import {treeNodesForSelections} from "./tree-projection-index";
 
 export type WorkbenchCommandBindings={
+ createDrawing?:()=>void;
  routeCreation?:(id:string)=>false|undefined|(()=>void);
  beginInputSelection?:(selections:readonly SelectionItem[],operation:CommandOperation,id:string,payload?:unknown)=>void;
  openShapeQuality?:()=>void;shapeQualityOpen?:boolean;
@@ -138,6 +139,7 @@ export function workbenchCommands(bindings:WorkbenchCommandBindings):CadCommand[
       ({ id: "history.version", execute: () => setVersionOpen(true), isEnabled: () => Boolean(canEdit) }),
       ({ id: "document.share", execute: () => editingView && setShareResource({ type: "documents", id: editingView.document.id, name: editingView.document.name }),
         isEnabled: () => editingView?.document.permission === "OWNER" }),
+      {id:"part.drawing",execute:()=>bindings.createDrawing?.(),isEnabled:()=>!!bindings.createDrawing},
       ({ id: "edit.undo", execute: () => executeHistory("undo"),
         isEnabled: () => Boolean((canEdit||bindings.motionOpen&&canEditRoot) && editingView?.document.canUndo && !command.isPending) }),
       ({ id: "edit.redo", execute: () => executeHistory("redo"),
@@ -192,7 +194,7 @@ export function useWorkbenchCommandRegistration(registry:CommandRegistry,binding
  useLayoutEffect(()=>{if(bindings.formActive!==undefined)registry.completeForm(bindings.formActive);},[registry,bindings.formActive]);
  useLayoutEffect(()=>{if(!bindings.toolContinuation)registry.completeTool(bindings.store.activeToolID);},[registry,bindings.store.activeToolID,bindings.toolContinuation]);
  // Validate before the configured deck is published.
- useLayoutEffect(()=>{if(catalog){documentRegistry.validateCatalog(catalog);validateCatalog(catalog,id=>registry.has(id));registry.configure(catalog,()=>currentFacts.current);}},[registry,catalog]);
+ useLayoutEffect(()=>{if(catalog){documentRegistry.validateCatalog(catalog);registry.configure(documentCommandCatalog(catalog,false),()=>currentFacts.current);}},[registry,catalog]);
  useLayoutEffect(()=>{registry.notifyStateChanged();});
  return catalog?projectToolbars(catalog):[];
 }

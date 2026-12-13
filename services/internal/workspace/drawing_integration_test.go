@@ -391,3 +391,52 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		t.Fatal("part changed", err)
 	}
 }
+
+func TestDrawingCylinderSilhouetteDistance(t *testing.T) {
+	f := newSketchWorkflowFixture(t)
+	id, driver := uuid.NewString(), uuid.NewString()
+	r := 10.
+	f.edit(workflowEntity(SketchEntity{ID: id, Kind: "CIRCLE", Role: "PROFILE", Center: &SketchPoint2{}, Radius: r}), SketchOperation{Type: "ADD_CONSTRAINT", Constraint: &SketchConstraint{ID: driver, Kind: "RADIUS", Unit: "mm", Value: &r, References: []SketchGeometryRef{{Target: "ENTITY", EntityID: id, SubElement: "WHOLE"}}}})
+	part := f.command(CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "LINEAR_EXTRUDE", Operation: "ADD", Length: 15})
+	project := func(doc DocumentView, dir string) PartProjection {
+		p, err := f.service.PreviewPartProjection(f.ctx, f.documentID, doc.Document.VersionID, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Curves) != 4 {
+			t.Fatalf("%s expected four outline lines: %+v", dir, p.Curves)
+		}
+		for _, c := range p.Curves {
+			if c.Kind != "LINE" || c.Hidden {
+				t.Fatalf("bad rim: %+v", c)
+			}
+		}
+		return p
+	}
+	for _, dir := range []string{"TOP", "LEFT", "RIGHT", "BOTTOM"} {
+		project(part, dir)
+	}
+	old := project(part, "TOP")
+	refs := []string{}
+	for key, sel := range old.sources {
+		if sel.ExpectedType == modelcore.PersistentTopologyFace {
+			refs = append(refs, key)
+		}
+	}
+	if len(refs) != 2 || old.branches[refs[0]] == old.branches[refs[1]] {
+		t.Fatalf("missing branches %v %+v", old.branches, old.Curves)
+	}
+	v := DrawingView{ID: "side", PartID: f.documentID, Direction: "TOP", Scale: 1, RevisionID: part.Document.VersionID, Dimensions: []DrawingDimension{{ID: "width", Kind: "DISTANCE", LayerID: "annotation", EntityID: refs[0], SecondID: refs[1], Position: SketchPoint2{0, 22}}}}
+	r = 13
+	changed := f.edit(SketchOperation{Type: "UPDATE_CONSTRAINT_VALUE", ConstraintID: driver, Value: &r})
+	next := project(changed, "TOP")
+	issues, err := f.service.retargetDrawing(f.ctx, &v, &old, &next, nil)
+	if err != nil || len(issues) != 0 {
+		t.Fatal(issues, err)
+	}
+	dim := v.Dimensions[0]
+	e, err := drawingMeasure(dim, next.shapes[dim.EntityID], next.shapes[dim.SecondID])
+	if err != nil || math.Abs(math.Hypot(e.End.X-e.Start.X, e.End.Y-e.Start.Y)-26) > 1e-6 {
+		t.Fatal("wrong diameter", e, err)
+	}
+}

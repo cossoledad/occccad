@@ -1,17 +1,13 @@
 import { useState } from "react";
 import { Popconfirm } from "antd";
 import { DeleteOutlined, SyncOutlined, DeploymentUnitOutlined, LinkOutlined } from "@ant-design/icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppNavigation } from "../../app/navigation";
-import { api } from "../../api/client";
-import { useOperationFeedback } from "../../cad/command/operation-feedback";
 import { directions } from "./projection";
 import { type Drawing, type DrawingView, type Entity, type Layer, fmt, newId } from "./model";
 import { Edit } from "./drawing-inspector";
 import { usePartHead } from "./view-scene";
 
 type Props = {
-  id: string;
   root: Drawing;
   active?: DrawingView;
   selected: Set<string>;
@@ -22,10 +18,8 @@ type Props = {
   activate: (id: string) => void;
   change: (views: DrawingView[]) => void;
   update: (rev: string) => void;
-  dimension: () => void;
 };
 export function ViewPanel({
-  id,
   root,
   active,
   activate,
@@ -36,36 +30,16 @@ export function ViewPanel({
   update,
   busy,
   disabled,
-  dimension,
 }: Props) {
   const all = root.views ?? [],
     first = all[0];
   const head = usePartHead(first?.partId);
-  const navigate = useAppNavigation(),
-    feedback = useOperationFeedback();
-  const client = useQueryClient();
-  const mounts = useQuery({
-    queryKey: ["drawing-mounts", id],
-    queryFn: ({ signal }) => api.drawingMounts(id, signal),
-  });
-  const [gap, setGap] = useState(true),
-    [mounting, setMounting] = useState(false);
-  const attached = mounts.data?.some((m) => m.id === first?.partId);
+  const navigate = useAppNavigation();
+  const [gap, setGap] = useState(true);
   const next = head.data && head.data.versionId !== first?.revisionId;
   const link = active?.links.find((l) => selected.has(l.entityId));
-  if (!first && !mounts.data?.length) return null;
+  if (!first) return null;
   const patch = (fields: Partial<DrawingView>) => change(all.map((v) => (v === active ? { ...v, ...fields } : v)));
-  async function attach() {
-    setMounting(true);
-    try {
-      await api.editDrawingMount(first.partId, id, true);
-      await client.invalidateQueries({ queryKey: ["drawing-mounts"] });
-    } catch (e) {
-      feedback(e, "挂载工程图");
-    } finally {
-      setMounting(false);
-    }
-  }
   return (
     <fieldset className="view-panel">
       <h3>
@@ -101,11 +75,6 @@ export function ViewPanel({
               <small>{head.isError ? "不可用" : head.data ? "已同步" : "检查中…"}</small>
             )}
           </div>
-          {mounts.data && !attached && (
-            <button disabled={mounting || busy} onClick={() => void attach()}>
-              挂载到来源零件
-            </button>
-          )}
           <div className="view-tabs">
             <button aria-pressed={!active} disabled={busy} onClick={() => activate("")}>
               纸面
@@ -119,29 +88,12 @@ export function ViewPanel({
           </div>
         </>
       )}
-      {mounts.data
-        ?.filter((m) => m.id !== first?.partId)
-        .map((m) => (
-          <button key={m.id} disabled={busy} onClick={() => void navigate("/documents/" + m.id)}>
-            挂载于 {m.name}
-          </button>
-        ))}
       {active && (
         <fieldset disabled={disabled} className="view-detail">
           <div className="pen-row">
-            <select
-              aria-label="当前视图比例"
-              value={active.scale}
-              onChange={(e) => patch({ scale: Number(e.target.value) })}
-            >
-              {[...new Set([5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, active.scale])]
-                .sort((a, b) => b - a)
-                .map((x) => (
-                  <option key={x} value={x}>
-                    {x >= 1 ? x + " ∶ 1" : "1 ∶ " + fmt(1 / x)}
-                  </option>
-                ))}
-            </select>
+            <span title="视图比例">
+              {active.scale >= 1 ? fmt(active.scale) + " ∶ 1" : "1 ∶ " + fmt(1 / active.scale)}
+            </span>
             <button aria-pressed={active.showHidden} onClick={() => patch({ showHidden: !active.showHidden })}>
               隐藏线
             </button>
@@ -156,16 +108,6 @@ export function ViewPanel({
               </button>
             </Popconfirm>
           </div>
-          <div className="view-position">
-            {(["x", "y"] as const).map((k) => (
-              <Edit
-                key={k}
-                label={k.toUpperCase()}
-                value={active.position[k]}
-                apply={(x) => patch({ position: { ...active.position, [k]: Number(x) } })}
-              />
-            ))}
-          </div>
           {target ? (
             <div className="support-options">
               <div className="source-row">
@@ -178,9 +120,6 @@ export function ViewPanel({
                         ? "投影圆 · Ø" + fmt(2 * target.radius)
                         : "点"}
                 </b>
-                <button className="view-action" onClick={dimension}>
-                  标注尺寸
-                </button>
               </div>
               {target.kind === "CIRCLE" && (
                 <form
@@ -256,9 +195,7 @@ export function ViewPanel({
                 />
               )}
             </div>
-          ) : (
-            <small>选投影边标注，或选圆孔补绘同心圆</small>
-          )}
+          ) : null}
         </fieldset>
       )}
     </fieldset>

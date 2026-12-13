@@ -1,3 +1,4 @@
+import { measurement } from "./measure";
 import {
   type Drawing,
   type Entity,
@@ -40,7 +41,9 @@ export function entityMark(e: Entity, scale: number): Mark {
     strokes: curve(e.center, e.radius, e.startAngle, e.kind === "CIRCLE" ? tau : e.endAngle - e.startAngle),
   };
 }
-export function dimensionMark(e: Entity, d: Dimension, scale: number): Mark {
+export function dimensionMark(source: Entity, d: Dimension, scale: number, second?: Entity): Mark {
+  const e = measurement(source, d, second);
+  if (!e) return { strokes: [] };
   const strokes: Stroke[] = [];
   const u = 1 / scale,
     size = 3.5 * u;
@@ -53,7 +56,21 @@ export function dimensionMark(e: Entity, d: Dimension, scale: number): Mark {
   };
   let value = "",
     position = d.position;
-  if (e.kind === "LINE") {
+  if (e.kind === "ANGLE") {
+    value = fmt((e.sweep * 180) / Math.PI) + "°";
+    const r = Math.max(6 * u, distance(position, e.center));
+    const at = (t: number, radius = r) => add(e.center, polar(radius, t));
+    const mid = e.start + e.sweep / 2;
+    let gap = ((1.1 * value.length + 1) * u) / r;
+    const outside = gap + (3 * u) / r > e.sweep / 2;
+    if (outside) gap = 0;
+    position = at(mid, r + (outside ? 3.5 * u : 0));
+    for (const [i, t] of [e.start, e.start + e.sweep].entries()) {
+      line(e.ends[i], at(t, r + 1.6 * u));
+      arrow(at(t), polar((i ? -1 : 1) * (outside ? -1 : 1), t + Math.PI / 2));
+    }
+    for (const a of [e.start, mid + gap]) strokes.push(...curve(e.center, r, a, e.sweep / 2 - gap));
+  } else if (e.kind === "LINE") {
     const axis = unit(sub(e.end, e.start)),
       n = normal(axis),
       len = distance(e.start, e.end);
@@ -67,7 +84,13 @@ export function dimensionMark(e: Entity, d: Dimension, scale: number): Mark {
     const left = along - gap,
       right = along + gap;
     const at = (t: number) => add(a, mul(axis, t));
-    for (const p of [e.start, e.end]) line(p, add(add(p, shift), mul(n, Math.sign(off) * 1.6 * u)));
+    for (const [p, q] of [
+      [e.start, a],
+      [e.original, b],
+    ]) {
+      const offset = cross(axis, sub(q, p));
+      if (Math.abs(offset) > 1e-7) line(p, add(q, mul(n, Math.sign(offset) * 1.6 * u)));
+    }
     const outside = len < gap * 2 + 6 * u;
     arrow(a, mul(axis, outside ? -1 : 1));
     arrow(b, mul(axis, outside ? 1 : -1));
@@ -75,7 +98,7 @@ export function dimensionMark(e: Entity, d: Dimension, scale: number): Mark {
       max = Math.max(len + (outside ? 4 * u : 0), right);
     if (left > min) line(at(min), at(left));
     if (right < max) line(at(right), at(max));
-  } else if (e.kind !== "POINT") {
+  } else {
     let dir = unit(sub(position, e.center));
     if (e.kind === "ARC") {
       const t = (angle(dir) - e.startAngle + tau * 2) % tau;
@@ -101,7 +124,10 @@ export function graphics(m: Drawing, supports: Entity[] = []): Graphic[] {
   for (const d of m.dimensions) {
     const e = entities.get(d.entityId),
       layer = layers.get(d.layerId);
-    if (e && layer) result.push({ id: d.id, layer, mark: dimensionMark(e, d, m.sheet.scale) });
+    if (e && layer) {
+      const mark = dimensionMark(e, d, m.sheet.scale, entities.get(d.secondId ?? ""));
+      if (mark.text) result.push({ id: d.id, layer, mark });
+    }
   }
   return result;
 }

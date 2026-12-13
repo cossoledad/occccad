@@ -199,9 +199,13 @@ func applyDrawingHistory(raw json.RawMessage, values map[modelcore.PropertyAddre
 		}
 	}
 	if v, ok := values[drawingAddress]; ok {
-		if err := json.Unmarshal(v, &doc.Drawing); err != nil {
+		// History contains a full definition. Decoding onto the current slices
+		// would retain omitted fields such as views, rotation and secondId.
+		var restored DrawingModel
+		if err := json.Unmarshal(v, &restored); err != nil {
 			return nil, err
 		}
+		doc.Drawing = restored
 	}
 	return json.Marshal(doc)
 }

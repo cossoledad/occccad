@@ -18,7 +18,7 @@ import (
 // Position is a paper-mm offset from sheet centre. Origin, dimensions and
 // supplements are in the Part's projected coordinate system, at true size.
 // A projected-* support is scoped by Part revision and direction and names a
-// unique typed semantic edge. The transient projection reconstructs its
+// unique semantic edge or a cylinder face and silhouette branch. The transient projection reconstructs its
 // PersistentSelection against that exact revision, never against Head.
 type DrawingView struct {
 	ID          string              `json:"id"`
@@ -27,6 +27,7 @@ type DrawingView struct {
 	Direction   string              `json:"direction"`
 	Position    SketchPoint2        `json:"position"`
 	Origin      SketchPoint2        `json:"origin"`
+	Rotation    float64             `json:"rotation,omitempty"`
 	Scale       float64             `json:"scale"`
 	ShowHidden  bool                `json:"showHidden"`
 	Entities    []DrawingEntity     `json:"entities"`
@@ -56,7 +57,7 @@ func (v DrawingView) detail(m DrawingModel) DrawingModel {
 	d := DrawingModel{SchemaVersion: 1, Sheet: m.Sheet, Layers: m.Layers, Entities: v.Entities, Dimensions: []DrawingDimension{}, Constraints: v.Constraints}
 	d.Sheet.Scale = v.Scale
 	for _, dim := range v.Dimensions {
-		if !projected(dim.EntityID) {
+		if !projected(dim.EntityID) && !projected(dim.SecondID) {
 			d.Dimensions = append(d.Dimensions, dim)
 		}
 	}
@@ -87,7 +88,7 @@ func (m DrawingModel) validateViews() error {
 		default:
 			return invalid("direction")
 		}
-		if v.Links == nil || !(v.Scale >= .001 && v.Scale <= 1000) || !validDrawingPoint(v.Position) || !validDrawingPoint(v.Origin) || v.Dimensions == nil || len(v.Links) > 256 || len(v.Dimensions) > 5000 {
+		if !(math.Abs(v.Rotation) <= 2*math.Pi) || v.Links == nil || !(v.Scale >= .001 && v.Scale <= 1000) || !validDrawingPoint(v.Position) || !validDrawingPoint(v.Origin) || v.Dimensions == nil || len(v.Links) > 256 || len(v.Dimensions) > 5000 {
 			return invalid("layout or size")
 		}
 		n += len(v.Entities) + len(v.Dimensions)
@@ -240,7 +241,7 @@ func (s *Service) retargetDrawing(ctx context.Context, v *DrawingView, old, curr
 			return "", err
 		}
 		if res.Status == modelcore.SelectionResolved && len(res.Candidates) == 1 {
-			target = projectionID(orig.SourceBodyID, res.Candidates[0].SemanticRef)
+			target = projectionID(orig.SourceBodyID, res.Candidates[0].SemanticRef, old.branches[id])
 		} else {
 			reason = string(res.Status)
 		}
@@ -262,6 +263,13 @@ func (s *Service) retargetDrawing(ctx context.Context, v *DrawingView, old, curr
 			}
 			v.Dimensions[i].EntityID = target
 		}
+		if projected(d.SecondID) {
+			target, err := bind(d.SecondID)
+			if err != nil {
+				return nil, err
+			}
+			v.Dimensions[i].SecondID = target
+		}
 	}
 	for i, l := range v.Links {
 		target, err := bind(l.SupportID)
@@ -274,14 +282,8 @@ func (s *Service) retargetDrawing(ctx context.Context, v *DrawingView, old, curr
 }
 
 func (s *Service) solveDetail(ctx context.Context, request string, old DrawingView, v *DrawingView, before, next DrawingModel, proj *PartProjection) error {
-	for _, d := range v.Dimensions {
-		if !projected(d.EntityID) {
-			continue
-		}
-		kind := proj.shapes[d.EntityID].Kind
-		if !(kind == "LINE" && d.Kind == "LENGTH" || (kind == "ARC" || kind == "CIRCLE") && (d.Kind == "RADIUS" || d.Kind == "DIAMETER")) {
-			return fmt.Errorf("%w: DRAWING_SUPPORT_INVALID", ErrValidation)
-		}
+	if err := checkDrawingDimensions(v.Dimensions, v.Entities, proj.shapes); err != nil {
+		return err
 	}
 	prev, m := old.detail(before), v.detail(next)
 	if reflect.DeepEqual(old.Entities, v.Entities) && reflect.DeepEqual(old.Constraints, v.Constraints) && reflect.DeepEqual(old.Links, v.Links) && old.RevisionID == v.RevisionID {
@@ -336,7 +338,7 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 		}
 	}
 	v.Entities = m.Entities
-	return nil
+	return checkDrawingDimensions(v.Dimensions, v.Entities, proj.shapes)
 }
 
 // Check both sides of a view addition/removal. Link edits on locked layers

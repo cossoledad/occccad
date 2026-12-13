@@ -722,6 +722,8 @@ public:
                 auto* out = response->add_curves();
                 out->set_body_id(c.body_id);
                 out->set_edge_local_id(c.local_edge);
+                out->set_cylinder_face_local_id(c.cylinder_face);
+                out->set_silhouette_side(c.silhouette_side);
                 out->set_hidden(c.hidden);
                 out->set_kind(c.kind);
                 for (const auto& point : c.points) {
@@ -737,7 +739,7 @@ public:
                     out->set_end_rad(c.end);
                 }
             }
-            response->set_kernel_build("occt-" OCC_VERSION_COMPLETE "+" OCCCCAD_OCCT_RECIPE_REVISION "/drawing-hlr-v1");
+            response->set_kernel_build("occt-" OCC_VERSION_COMPLETE "+" OCCCCAD_OCCT_RECIPE_REVISION "/drawing-hlr-v2");
             return grpc::Status::OK;
         } catch (const Standard_Failure&) {
             return {grpc::StatusCode::FAILED_PRECONDITION, "Drawing projection failed"};

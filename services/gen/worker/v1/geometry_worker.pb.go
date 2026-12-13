@@ -16698,18 +16698,20 @@ func (x *DrawingBody) GetBrep() *ArtifactReference {
 }
 
 type DrawingCurve struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	BodyId        string                 `protobuf:"bytes,1,opt,name=body_id,json=bodyId,proto3" json:"body_id,omitempty"`
-	EdgeLocalId   uint64                 `protobuf:"varint,2,opt,name=edge_local_id,json=edgeLocalId,proto3" json:"edge_local_id,omitempty"` // zero for silhouettes and ambiguous origins
-	Hidden        bool                   `protobuf:"varint,3,opt,name=hidden,proto3" json:"hidden,omitempty"`
-	Kind          string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"` // LINE, CIRCLE, ARC or sampled POLYLINE
-	Points        []*Vec2                `protobuf:"bytes,5,rep,name=points,proto3" json:"points,omitempty"`
-	Center        *Vec2                  `protobuf:"bytes,6,opt,name=center,proto3" json:"center,omitempty"`
-	RadiusMm      float64                `protobuf:"fixed64,7,opt,name=radius_mm,json=radiusMm,proto3" json:"radius_mm,omitempty"`
-	StartRad      float64                `protobuf:"fixed64,8,opt,name=start_rad,json=startRad,proto3" json:"start_rad,omitempty"`
-	EndRad        float64                `protobuf:"fixed64,9,opt,name=end_rad,json=endRad,proto3" json:"end_rad,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	BodyId              string                 `protobuf:"bytes,1,opt,name=body_id,json=bodyId,proto3" json:"body_id,omitempty"`
+	EdgeLocalId         uint64                 `protobuf:"varint,2,opt,name=edge_local_id,json=edgeLocalId,proto3" json:"edge_local_id,omitempty"` // zero for silhouettes and ambiguous origins
+	Hidden              bool                   `protobuf:"varint,3,opt,name=hidden,proto3" json:"hidden,omitempty"`
+	Kind                string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"` // LINE, CIRCLE, ARC or sampled POLYLINE
+	Points              []*Vec2                `protobuf:"bytes,5,rep,name=points,proto3" json:"points,omitempty"`
+	Center              *Vec2                  `protobuf:"bytes,6,opt,name=center,proto3" json:"center,omitempty"`
+	RadiusMm            float64                `protobuf:"fixed64,7,opt,name=radius_mm,json=radiusMm,proto3" json:"radius_mm,omitempty"`
+	StartRad            float64                `protobuf:"fixed64,8,opt,name=start_rad,json=startRad,proto3" json:"start_rad,omitempty"`
+	EndRad              float64                `protobuf:"fixed64,9,opt,name=end_rad,json=endRad,proto3" json:"end_rad,omitempty"`
+	CylinderFaceLocalId uint64                 `protobuf:"varint,10,opt,name=cylinder_face_local_id,json=cylinderFaceLocalId,proto3" json:"cylinder_face_local_id,omitempty"` // immutable input B-Rep only
+	SilhouetteSide      string                 `protobuf:"bytes,11,opt,name=silhouette_side,json=silhouetteSide,proto3" json:"silhouette_side,omitempty"`                     // LEFT or RIGHT relative to the canonical projected axis
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *DrawingCurve) Reset() {
@@ -16803,6 +16805,20 @@ func (x *DrawingCurve) GetEndRad() float64 {
 		return x.EndRad
 	}
 	return 0
+}
+
+func (x *DrawingCurve) GetCylinderFaceLocalId() uint64 {
+	if x != nil {
+		return x.CylinderFaceLocalId
+	}
+	return 0
+}
+
+func (x *DrawingCurve) GetSilhouetteSide() string {
+	if x != nil {
+		return x.SilhouetteSide
+	}
+	return ""
 }
 
 type ProjectDrawingResponse struct {
@@ -19023,7 +19039,7 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\abody_id\x18\x01 \x01(\tR\x06bodyId\x12\x1f\n" +
 	"\vgeometry_id\x18\x02 \x01(\tR\n" +
 	"geometryId\x128\n" +
-	"\x04brep\x18\x03 \x01(\v2$.occccad.worker.v1.ArtifactReferenceR\x04brep\"\xac\x02\n" +
+	"\x04brep\x18\x03 \x01(\v2$.occccad.worker.v1.ArtifactReferenceR\x04brep\"\x8a\x03\n" +
 	"\fDrawingCurve\x12\x17\n" +
 	"\abody_id\x18\x01 \x01(\tR\x06bodyId\x12\"\n" +
 	"\redge_local_id\x18\x02 \x01(\x04R\vedgeLocalId\x12\x16\n" +
@@ -19033,7 +19049,10 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\x06center\x18\x06 \x01(\v2\x17.occccad.worker.v1.Vec2R\x06center\x12\x1b\n" +
 	"\tradius_mm\x18\a \x01(\x01R\bradiusMm\x12\x1b\n" +
 	"\tstart_rad\x18\b \x01(\x01R\bstartRad\x12\x17\n" +
-	"\aend_rad\x18\t \x01(\x01R\x06endRad\"t\n" +
+	"\aend_rad\x18\t \x01(\x01R\x06endRad\x123\n" +
+	"\x16cylinder_face_local_id\x18\n" +
+	" \x01(\x04R\x13cylinderFaceLocalId\x12'\n" +
+	"\x0fsilhouette_side\x18\v \x01(\tR\x0esilhouetteSide\"t\n" +
 	"\x16ProjectDrawingResponse\x127\n" +
 	"\x06curves\x18\x01 \x03(\v2\x1f.occccad.worker.v1.DrawingCurveR\x06curves\x12!\n" +
 	"\fkernel_build\x18\x02 \x01(\tR\vkernelBuild\"\xf2\x01\n" +

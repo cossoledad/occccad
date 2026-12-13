@@ -62,3 +62,18 @@ export function validateCatalog(catalog:WorkbenchCatalog,hasImplementation?:(id:
  unique('placement',catalog.placements.map(item=>`${item.tabId}/${item.groupId}`));
  for(const item of catalog.placements)if(!tabs.has(item.tabId)||!groups.has(item.groupId))throw new Error('Missing catalog placement reference');
 }
+
+// Each workspace owns its command implementations. Validate all references
+// before selecting a workspace, then require every selected handler to bind.
+export function documentCommandCatalog(catalog: WorkbenchCatalog, drawing: boolean): WorkbenchCatalog {
+ validateCatalog(catalog);
+ const shared=new Set(["edit.undo","edit.redo","ui.command-search","ui.shortcut-help"]);
+ const commands=catalog.commands.filter(c=>shared.has(c.id)||c.id.startsWith("drawing.")===drawing);
+
+ const tabs=catalog.tabs.filter(t=>(t.workbench==="DRAWING")===drawing);
+ const tabIds=new Set(tabs.map(t=>t.id));
+ const placements=catalog.placements.filter(p=>tabIds.has(p.tabId));
+ const groups=catalog.groups.filter(g=>placements.some(p=>p.groupId===g.id));
+ const contexts=catalog.contexts.filter(c=>c.tabs.every(id=>tabIds.has(id)));
+ return {...catalog,commands,groups,placements,tabs,contexts};
+}

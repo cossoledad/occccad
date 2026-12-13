@@ -135,7 +135,7 @@ import { WorkbenchCommands, WorkbenchViewControls, useWorkbenchTab } from "./wor
 import { WorkbenchStatus } from "./workbench-status";
 import { contextualToolbars } from "./workbench-command-model";
 import type { CadViewportHandle } from "../../viewport/cad-viewport";
-import {useDrawingBranch} from "../drawing/drawing-mounts";
+import {useDrawingBranch,useCreateDrawing} from "../drawing/drawing-mounts";
 import { SpecificationTree, type SpecificationTreeNode } from "./specification-tree";
 import { followedDocumentIDs, staleProductDocumentIDs, followProductUpdates } from "./product-edit-context";
 import { assemblyAutomaticPreviewAllowed, createAssemblyPreviewActor } from "./assembly-preview-machine";
@@ -873,6 +873,7 @@ function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDoc
       .catch((error: Error) => { if (!disposed) operationFeedback(error,"操作"); });
     return () => { disposed = true; unsubscribers.forEach((unsubscribe) => unsubscribe()); };
   }, [client, documentID, followedIDs.join("|"), message, view]);
+  const createDrawing=useCreateDrawing(view?.document);
   const drawingBranch=useDrawingBranch(view?.document);
   const treeNodes = useMemo(() => {
     const displayView=motionDisplay?.view??view;
@@ -1863,7 +1864,7 @@ onToggleConstruction:(node)=>{
     (s.instancePath?.canonical??s.occurrencePath??"")===(activeInstancePath??"")&&(!activeInstancePath||s.contextVariantKey===featureOccurrenceContext?.contextVariantKey&&
     (s.instancePath?.rootDocumentId??s.rootDocumentId)===documentID));
   const commandFormActive=Boolean(openingInsertedSketch||containerTargets||deleteTargets||shapeQualityOpen||geometryEditor||Boolean(sketchDiagnosticsOpen)||offsetEditor||repairComparison||creatingSolidSketch||referenceEditor||geometricalSetEditor||measurementEditor||staticInterferenceOpen||spatialEditor||sketchInsertion||designInputsOpen||replacementOpen||designAssociationOpen||featureMove||supportSketch||motionCommandActive||conflictOpen||dependencyOpen||solidEditor||booleanDialog||datumEditor||propertyTargets||newPartTarget||insertOpen||patternOpen||versionOpen||shareResource||parameterManagerOpen||publicationManagerOpen||externalParameterID||editingParameterID||editingPublication||editingContextInput||pendingAssemblyConstraint||editingAssemblyConstraint);
-  const configuredToolbars=useWorkbenchCommandRegistration(commandRegistry,{beginInputSelection,
+  const configuredToolbars=useWorkbenchCommandRegistration(commandRegistry,{createDrawing,beginInputSelection,
     routeCreation:id=>{
       if(!work)return;
       const type=historicalCommand(id,!!work.anchor.sketch);
