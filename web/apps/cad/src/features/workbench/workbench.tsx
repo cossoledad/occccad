@@ -1297,7 +1297,7 @@ export function Workbench() {
     }
   };
   const profileRepair = profileRegionRepairFeature(editingView);
-  const terminationRepair = editingView?.part?.features.find(f=>["TO_PLANE","TO_NEXT","TO_SURFACE"].includes(f.extent??"")&&f.evaluationStatus==="FAILED"&&/TO_PLANE|TERMINATION|TO_NEXT|TO_SURFACE/.test(f.diagnostic??""));
+  const terminationRepair = editingView?.part?.features.find(f=>["TO_PLANE","TO_NEXT","TO_LAST","TO_SURFACE"].includes(f.extent??"")&&f.evaluationStatus==="FAILED"&&/TO_PLANE|TERMINATION|TO_NEXT|TO_SURFACE/.test(f.diagnostic??""));
   const holeRepair=editingView?.part?.features.find(f=>f.type==="HOLE"&&f.evaluationStatus==="FAILED"&&/HOLE_POINT|HOLE_POSITION|HOLE_GROUP/.test(f.diagnostic??""));
   const thinRepair=editingView?.part?.features.find(f=>f.thinWall&&f.evaluationStatus==="FAILED"&&/THIN_|CURVE_CHAIN|CHAIN_/.test(f.diagnostic??""));
   const sweepRepair=editingView?.part?.features.find(f=>f.sweep&&f.evaluationStatus==="FAILED"&&/SWEEP_|CURVE_CHAIN|CHAIN_/.test(f.diagnostic??""));

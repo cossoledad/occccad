@@ -215,7 +215,17 @@ func partFeatureDependencyInputs(view DocumentView, f Feature) []PartDependencyI
 			inputs = append(inputs, PartDependencyInput{Role: role, Kind: "TOPOLOGY", SourceID: p.Anchor.FeatureID, State: "DEFINED", Selection: p})
 		}
 	}
-	if f.Profile != "" {
+	for _, p := range []*FeatureSelection{f.ProfileFace, f.OppositePlane, f.OppositeSurface} {
+		if p != nil {
+			role := "第二侧终止"
+			if p == f.ProfileFace {
+				role = "轮廓面"
+			}
+			addSelection(role, &p.Selection)
+		}
+	}
+	for _, profile := range sketchProfileInputs(f) {
+		f := profileFeature(f, profile)
 		if f.ProfileSelection != nil && f.ProfileSelection.Mode == "REGIONS" {
 			a := view.SketchAnalyses[f.Profile]
 			for _, id := range f.ProfileSelection.RegionIDs {

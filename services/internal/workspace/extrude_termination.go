@@ -10,7 +10,7 @@ import (
 )
 
 func associatedExtrudeExtent(extent string) bool {
-	return extent == "TO_PLANE" || extent == "TO_NEXT" || extent == "TO_SURFACE"
+	return extent == "TO_PLANE" || extent == "TO_NEXT" || extent == "TO_LAST" || extent == "TO_SURFACE"
 }
 func linearExtrudeFeature(f Feature) bool { return f.Type == "PAD" || f.Type == "LINEAR_EXTRUDE" }
 
@@ -20,17 +20,58 @@ type extrudeParameter struct {
 }
 
 func extrudeParameters(f Feature) []extrudeParameter {
-	if !linearExtrudeFeature(f) || f.Extent == "THROUGH_ALL" {
+	if !linearExtrudeFeature(f) {
 		return nil
 	}
-	out := []extrudeParameter{{"startOffset", "Start offset", f.StartOffset}}
+	var out []extrudeParameter
+	if f.Extent != "THROUGH_ALL" {
+		out = append(out, extrudeParameter{"startOffset", "Start offset", f.StartOffset})
+	}
+	if associatedExtrudeExtent(f.OppositeExtent) {
+		out = append(out, extrudeParameter{"oppositeOffset", "Opposite offset", f.OppositeOffset})
+	}
 	if associatedExtrudeExtent(f.Extent) {
 		out = append(out, extrudeParameter{"endOffset", "End offset", f.EndOffset})
 	}
 	return out
 }
+func hasSecondLength(f Feature) bool {
+	return f.Extent == "TWO_SIDED" || f.OppositeExtent == "FINITE"
+}
+
+func extrusionDraftDegrees(f Feature) float64 {
+	if f.ExtrusionDraft != nil {
+		return *f.ExtrusionDraft
+	}
+	return 0
+}
+
 func validateExtrudeTermination(f Feature, earlier map[string]Feature) error {
-	if math.IsNaN(f.StartOffset) || math.IsInf(f.StartOffset, 0) || math.IsNaN(f.EndOffset) || math.IsInf(f.EndOffset, 0) {
+	if a := extrusionDraftDegrees(f); math.IsNaN(a) || math.Abs(a) >= 90 {
+		return fmt.Errorf("%w: EXTRUSION_DRAFT_INVALID", ErrValidation)
+	}
+	if v := f.ExtrusionVector; v != nil {
+		n := math.Hypot(math.Hypot(v[0], v[1]), v[2])
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < 1e-12 {
+			return fmt.Errorf("%w: EXTRUSION_DIRECTION_INVALID", ErrValidation)
+		}
+	}
+	if f.OppositeExtent != "" {
+		if f.Extent == "TWO_SIDED" || f.Extent == "SYMMETRIC" || f.OppositeExtent != "FINITE" && f.OppositeExtent != "THROUGH_ALL" && f.OppositeExtent != "TO_NEXT" && f.OppositeExtent != "TO_LAST" && f.OppositeExtent != "TO_PLANE" && f.OppositeExtent != "TO_SURFACE" {
+			return fmt.Errorf("%w: OPPOSITE_LIMIT_INVALID", ErrValidation)
+		}
+		if f.OppositeExtent == "THROUGH_ALL" && f.Operation != "REMOVE" {
+			return fmt.Errorf("%w: through all requires linear cut", ErrValidation)
+		}
+		if f.Operation == "INTERSECT" && associatedExtrudeExtent(f.OppositeExtent) {
+			return fmt.Errorf("%w: OPPOSITE_LIMIT_INVALID", ErrValidation)
+		}
+	}
+	if f.OppositeOffset != 0 && !associatedExtrudeExtent(f.OppositeExtent) {
+		return fmt.Errorf("%w: OPPOSITE_OFFSET_REQUIRES_TARGET", ErrValidation)
+	}
+
+	if math.IsNaN(f.OppositeOffset) || math.IsInf(f.OppositeOffset, 0) || math.IsNaN(f.StartOffset) || math.IsInf(f.StartOffset, 0) || math.IsNaN(f.EndOffset) || math.IsInf(f.EndOffset, 0) {
 		return fmt.Errorf("%w: EXTRUDE_OFFSET_INVALID", ErrValidation)
 	}
 	if (f.StartOffset != 0 || f.EndOffset != 0) && (!linearExtrudeFeature(f) || f.Extent == "THROUGH_ALL") {
@@ -55,7 +96,7 @@ func validateExtrudeTermination(f Feature, earlier map[string]Feature) error {
 	} else if f.TerminationSurface != nil {
 		return fmt.Errorf("%w: TERMINATION_SURFACE_REQUIRES_TO_SURFACE", ErrValidation)
 	}
-	if f.Extent == "TO_NEXT" {
+	if f.Extent == "TO_NEXT" || f.Extent == "TO_LAST" || f.OppositeExtent == "TO_NEXT" || f.OppositeExtent == "TO_LAST" {
 		if f.Operation == "NEW_BODY" {
 			return fmt.Errorf("%w: TO_NEXT_REQUIRES_TARGET_BODY", ErrValidation)
 		}

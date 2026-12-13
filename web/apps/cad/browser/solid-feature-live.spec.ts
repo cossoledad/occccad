@@ -701,6 +701,20 @@ for(const generator of ["LINEAR_EXTRUDE","REVOLVE"] as const){
   await expect(dialog.getByRole("radio",{name:/选定区域/})).toBeChecked();
   const count=(n:number)=>dialog.locator(".feature-pick-field").filter({hasText:"轮廓"}).getByText(`${n} 项`,{exact:true});
   await clickWorld(page,[-11.5,15,0]);await expect(count(1)).toBeVisible();
+  if(generator==="LINEAR_EXTRUDE"){
+   const bulk=async (name:string)=>{
+    await dialog.getByRole("button",{name:"批量选择轮廓区域"}).click();
+    await page.getByRole("menuitem",{name,exact:true}).click();
+   };
+   await bulk("全选材料区域（保留内孔）");await expect(count(2)).toBeVisible();
+   await expect(dialog.getByText(/已选 1 个内区/)).toHaveCount(0);
+   await bulk("反选区域");await expect(count(1)).toBeVisible();
+   await expect(dialog.getByText(/已选 1 个内区/)).toBeVisible();
+   await bulk("全选区域（包括内孔）");await expect(count(3)).toBeVisible();
+   await bulk("清空区域");await expect(count(3)).toHaveCount(0);
+   await expect(dialog.getByRole("button",{name:confirmCommandName})).toBeDisabled();
+   await clickWorld(page,[-11.5,15,0]);await expect(count(1)).toBeVisible();
+  }
   // Only a deliberate pick includes the disk inside the ring. Toggle it
   // back off and verify that the resulting solid still has the hole.
   await clickWorld(page,[-15,15,0]);await expect(count(2)).toBeVisible();
@@ -752,7 +766,9 @@ for(const generator of ["LINEAR_EXTRUDE","REVOLVE"] as const){
   },seed);
   await page.reload();await expect(page.locator("canvas")).toBeVisible();await editFeature();
   await expect(page.locator(".cad-operation-notification")).toBeVisible();await expect(dialog.getByRole("button",{name:confirmCommandName})).toBeDisabled();
+  await expect(dialog.getByRole("button",{name:"批量选择轮廓区域"})).toBeDisabled();
   await dialog.getByRole("button",{name:"选择区域 1",exact:true}).click();await clickWorld(page,[40,15,0]);
+  await expect(dialog.getByRole("button",{name:"批量选择轮廓区域"})).toBeEnabled();
   await expect(page.locator(".cad-operation-notification")).toHaveCount(0);await ready(page,dialog);
   await page.screenshot({path:testInfo.outputPath("repaired-region.png")});
   await dialog.getByRole("button",{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
@@ -904,7 +920,11 @@ test("closed sketch after boundary replacement offers explicit region repair and
   return {id,sketchId,sketchName:v.part!.features[0].name!,feature,head:v.document.versionId,regionIds:v.sketchAnalyses![sketchId].regionIds};
  });
  await page.goto(`/documents/${seed.id}`);await expect(page.locator("canvas")).toBeVisible();
- await expect(page.getByText(/原轮廓区域已失效，请从可用闭合区域重新选择/)).toBeVisible();
+ await expect(page.locator(`[role=treeitem][data-tree-key$="body:${seed.feature.bodyId}"]`).getByLabel("状态 计算失败")).toBeVisible();
+ await expect(page.getByRole("button",{name:"修复轮廓区域",exact:true})).toBeVisible();
+ await expect(page.locator(".cad-operation-notification")).toHaveCount(0);
+ await treeNavigator(page)(seed.feature.name);
+ await expect(page.getByLabel("状态 轮廓已变化，请重选区域")).toBeVisible();
  // Enter the actual sketch editor, then follow the repair action back into the
  // existing Feature editor; leaving sketch mode must not write a Revision.
  await treeNavigator(page)(seed.sketchName);
@@ -1006,7 +1026,9 @@ test("to-plane cut selects a hole region and reverse datum termination",async({p
   v=await api.command(id,{type:"EDIT_SKETCH",sketchId:sketch,operations:[circle("outer",4),circle("hole",2)]});return {id,body,end,version:v.document.versionId};
  });
  await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.solidBindings.size)).toBeGreaterThan(0);await page.getByRole("button",{name:"顶视图",exact:true}).click();await worldScreen(page,[0,0,0]);await openCommand(page,"切除");
- const dialog=page.getByRole("dialog",{name:"创建 拉伸",exact:true});await clickWorld(page,[3,0,30]);await expect(dialog.locator(".feature-pick-field").filter({hasText:"轮廓"}).getByText("1 项",{exact:true})).toBeVisible();
+ const dialog=page.getByRole("dialog",{name:"创建 拉伸",exact:true});await expect(dialog.getByRole("radio",{name:/选定区域/})).toBeChecked();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.profileRegionBindings.length)).toBeGreaterThan(0);
+ await clickWorld(page,[3,0,30]);await expect(dialog.locator(".feature-pick-field").filter({hasText:"轮廓"}).getByText("1 项",{exact:true})).toBeVisible();
  await chooseExtent(dialog,'平面');await treeNavigator(page)(seed.end.name,`plane:${seed.end.id}`);await page.locator(`[role=treeitem][data-tree-key$="plane:${seed.end.id}"]`).click();
  const reversed=dialog.getByRole("switch",{name:"反向",exact:true});if(!await reversed.isChecked())await reversed.click();
  await ready(page,dialog);expect((await current(page,seed.id)).document.versionId).toBe(seed.version);await page.screenshot({path:testInfo.outputPath("to-plane-reverse-cut-hole.png")});
@@ -1715,8 +1737,22 @@ test('surface termination picks an upstream cylinder and edits its directed end 
  });
  await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();await worldScreen(page,[0,0,0]);await treeNavigator(page)(seed.feature.name!);await page.getByRole('treeitem').filter({hasText:seed.feature.name!}).first().dblclick();const d=page.getByRole('dialog',{name:'编辑 拉伸',exact:true});await ready(page,d);
  await chooseExtent(d,'长度');await ready(page,d);await chooseExtent(d,'曲面');await expect(d.getByRole('button',{name:confirmCommandName})).toBeDisabled();
- await expect(async()=>{await clickWorld(page,[12,0,10]);await expect(d.getByText('已选择上游实体曲面',{exact:true})).toBeVisible({timeout:1000});}).toPass({timeout:20000});await d.getByLabel(quantityLabel('终止偏移','mm'),{exact:true}).fill('2 mm');await ready(page,d);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);await page.screenshot({path:testInfo.outputPath('cylindrical-termination-pick.png')});
- await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);const final=await current(page,seed.id),feature=final.part.features.find((f:any)=>f.id===seed.feature.id),volume=176-2*(2*Math.sqrt(96)+100*Math.asin(.2));expect(feature).toMatchObject({extent:'TO_SURFACE',endOffset:2});expect(feature.terminationSurface.selection.anchor.featureId).toBe(seed.source.id);expect((await measuredArtifactVolume(page,final.artifacts[final.part.bodies.find((b:any)=>b.id===feature.bodyId).geometryKey]))).toBeCloseTo(volume,5);expect(errors).toEqual([]);
+ await expect(async()=>{await clickWorld(page,[12,0,10]);await expect(d.getByText('已选择上游实体曲面',{exact:true})).toBeVisible({timeout:1000});}).toPass({timeout:20000});await expect(page.getByText(/几何显示加载失败/)).toHaveCount(0);await d.getByLabel(quantityLabel('终止偏移','mm'),{exact:true}).fill('2 mm');await ready(page,d);expect((await current(page,seed.id)).document.versionId).toBe(seed.head);await page.screenshot({path:testInfo.outputPath('cylindrical-termination-pick.png')});
+ await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);const final=await current(page,seed.id),feature=final.part.features.find((f:any)=>f.id===seed.feature.id),volume=176-2*(2*Math.sqrt(96)+100*Math.asin(.2));expect(feature).toMatchObject({extent:'TO_SURFACE',endOffset:2});expect(feature.terminationSurface.selection.anchor.featureId).toBe(seed.source.id);expect((await measuredArtifactVolume(page,final.artifacts[final.part.bodies.find((b:any)=>b.id===feature.bodyId).geometryKey]))).toBeCloseTo(volume,5);
+ await treeNavigator(page)(feature.name);await page.getByRole("treeitem").filter({hasText:feature.name}).first().dblclick();await ready(page,d);
+ await chooseExtent(d,"长度");await d.getByLabel(quantityLabel("长度","mm"),{exact:true}).fill("3");
+ await d.getByRole("switch",{name:"反向",exact:true}).click();
+ await d.getByRole("combobox",{name:"第二侧",exact:true}).click();
+ await page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)").getByText("曲面",{exact:true}).click();
+ await expect(async()=>{await clickWorld(page,[12,0,10]);await expect(d.getByText("已选择上游实体曲面",{exact:true})).toBeVisible({timeout:900})}).toPass({timeout:15000});
+ await d.getByLabel(quantityLabel("第二侧偏移","mm"),{exact:true}).fill("2");
+ await ready(page,d);await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const reverse=await current(page,seed.id),updated=reverse.part.features.find((f:any)=>f.id===feature.id);
+ expect(updated).toMatchObject({extent:"FINITE",length:3,oppositeExtent:"TO_SURFACE",oppositeOffset:2});
+ expect(updated.oppositeSurface.selection.anchor.featureId).toBe(seed.source.id);
+ expect(updated.terminationSurface).toBeUndefined();
+ expect(await measuredArtifactVolume(page,reverse.artifacts[reverse.part.bodies.find((b:any)=>b.id===feature.bodyId).geometryKey])).toBeCloseTo(volume+24,5);
+ expect(errors).toEqual([]);
 });
 
 test('thin extrusion selects an open chain in the viewport and preserves its quantity history',async({page},testInfo)=>{
@@ -1790,12 +1826,15 @@ test('historical revolve uses the insertion prefix and preserves the downstream 
   v=await api.command(id,{type:'CREATE_SKETCH',plane:'XY'});const original=v.part!.features[0].id;v=await api.command(id,{type:'EDIT_SKETCH',sketchId:original,operations:[{type:'ADD_RECTANGLE',first:{x:-10,y:-10},second:{x:10,y:10}}]});v=await api.command(id,{type:'CREATE_SOLID_FEATURE',sketchId:original,generator:'LINEAR_EXTRUDE',operation:'ADD',length:20});const base=v.part!.features.at(-1)!;
   v=await api.command(id,{type:'CREATE_SKETCH',plane:'YZ'});const tail=v.part!.features.at(-1)!.id;const input=await api.getFeatureInput(id,{versionId:v.document.versionId,afterFeatureId:base.id,bodyId:base.bodyId});
   v=await api.command(id,{type:'CREATE_SKETCH',plane:'XZ',afterFeatureId:base.id,bodyId:base.bodyId,versionId:v.document.versionId,geometryKey:input.artifact.geometryKey});const source=v.part!.features.find(f=>f.sketch&&f.id!==original&&f.id!==tail)!;
-  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:source.id,operations:[{type:'ADD_RECTANGLE',first:{x:2,y:0},second:{x:4,y:10}},{type:'ADD_ENTITY',entity:{id:'revolve-axis',kind:'LINE',role:'CONSTRUCTION',start:{x:0,y:0},end:{x:0,y:10}}}]});return {id,base,source,tail};
+  v=await api.command(id,{type:'EDIT_SKETCH',sketchId:source.id,operations:[{type:'ADD_RECTANGLE',first:{x:2,y:0},second:{x:4,y:10}},{type:'ADD_ENTITY',entity:{id:'revolve-axis',kind:'LINE',role:'CONSTRUCTION',start:{x:0,y:0},end:{x:0,y:30}}}]});return {id,base,source,tail};
  });
  await page.goto(`/documents/${seed.id}`);await expect(page.locator('canvas')).toBeVisible();await worldScreen(page,[0,0,5]);await treeNavigator(page)(seed.source.name!);await page.getByRole('treeitem').filter({hasText:seed.source.name!}).first().click({button:'right'});await page.getByRole('menuitem',{name:'对象',exact:true}).hover();await page.getByRole('menuitem',{name:/^在此步骤后插入/}).hover();await page.getByRole('menuitem',{name:'旋转',exact:true}).click();
- const dialog=page.getByRole('dialog',{name:'创建 旋转',exact:true});await expect(dialog).toBeVisible();await dialog.getByText('切除',{exact:true}).click();await dialog.getByRole('button',{name:'选择旋转轴',exact:true}).click();await clickWorld(page,[0,0,5]);await ready(page,dialog);
+ const dialog=page.getByRole('dialog',{name:'创建 旋转',exact:true});await expect(dialog).toBeVisible();await dialog.getByText('切除',{exact:true}).click();await dialog.getByRole('button',{name:'选择旋转轴',exact:true}).click();
+ // Pick the exposed segment above the stock. The buried segment projects
+ // onto the front vertical solid edge in the default isometric view.
+ await clickWorld(page,[0,0,26]);await ready(page,dialog);
  await expect.poll(()=>page.evaluate(tail=>!(window as any).__cameraEngine?.view?.part?.features.some((f:any)=>f.id===tail),seed.tail)).toBe(true);await page.screenshot({path:testInfo.outputPath('historical-revolve-prefix.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
- const final=await current(page,seed.id),inserted=final.part.features.find((f:any)=>f.type==='REVOLVE');expect(inserted.profile).toBe(seed.source.id);expect(final.part.features.at(-1).id).toBe(seed.tail);expect((await measuredArtifactVolume(page,final.artifacts[final.part.bodies[0].geometryKey]))).toBeCloseTo(8000-120*Math.PI,5);expect(errors).toEqual([]);
+ const final=await current(page,seed.id),inserted=final.part.features.find((f:any)=>f.type==='REVOLVE');expect(inserted.profile).toBe(seed.source.id);expect(inserted.axisEntityId).toBe(`SKETCH_LINE:${seed.source.id}:revolve-axis`);expect(final.part.features.at(-1).id).toBe(seed.tail);expect((await measuredArtifactVolume(page,final.artifacts[final.part.bodies[0].geometryKey]))).toBeCloseTo(8000-120*Math.PI,5);expect(errors).toEqual([]);
 });
 
 test('Part dependency graph locates a missing region and opens the same feature for explicit repair',async({page},testInfo)=>{
@@ -3463,6 +3502,54 @@ test('SK design manual face projection confirms the chosen mode and undoes the s
  await expect.poll(sections).toEqual([]);
 });
 
+test("extrusion direction, independent opposite limit and signed draft use precise previews",async({page})=>{
+ page.setDefaultTimeout(12000);
+ const errors:string[]=[];page.on("pageerror",err=>errors.push(err.message));
+ await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import("/src/api.ts");
+  let v=await api.createDocument("PART","Extrusion limits");const id=v.document.id;
+  v=await api.command(id,{type:"CREATE_DATUM_PLANE",name:"上限",origin:[0,0,12],normal:[0,0,1],uDirection:[1,0,0]});
+  const plane=v.part!.datumPlanes.at(-1)!;
+  v=await api.command(id,{type:"CREATE_SKETCH",plane:"XY"});
+  v=await api.command(id,{type:"EDIT_SKETCH",sketchId:v.part!.features.at(-1)!.id,operations:[{type:"ADD_RECTANGLE",first:{x:-10,y:-10},second:{x:10,y:10}}]});
+  return {id,version:v.document.versionId,plane};
+ });
+ await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);await openCommand(page,"拉伸");
+ const dialog=page.getByRole("dialog",{name:"创建 拉伸",exact:true});
+ await expectViewport(viewportProbe(page,"viewport-feature-selection")).toHaveAttribute("data-role","profile-region");
+ await clickWorld(page,[-7,6,0]);
+ await dialog.getByLabel(quantityLabel("长度","mm")).fill("10");
+ await dialog.getByText("更多参数",{exact:true}).click();
+ await dialog.getByText("指定向量",{exact:true}).click();
+ await dialog.getByRole("textbox",{name:"方向分量",exact:true}).fill("3,0,4");
+ await ready(page,dialog);
+ await dialog.getByText("草图法向",{exact:true}).click();
+ await dialog.getByRole("switch",{name:"拉伸拔模"}).click();
+ await dialog.getByLabel(quantityLabel("拔模角","deg")).fill("-4");
+ await ready(page,dialog);
+ await dialog.getByRole("switch",{name:"拉伸拔模"}).click();
+ await chooseExtent(dialog,"平面");
+ await treeNavigator(page)(seed.plane.name,`plane:${seed.plane.id}`);
+ await page.locator(`[role=treeitem][data-tree-key$="plane:${seed.plane.id}"]`).click();
+ await dialog.getByRole("combobox",{name:"第二侧",exact:true}).click();
+ await page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)").getByText("长度",{exact:true}).click();
+ await dialog.getByLabel(quantityLabel("反向长度","mm")).fill("4");
+ await ready(page,dialog);
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
+ await dialog.getByRole("button",{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ const v=await current(page,seed.id),result=v.part.features.at(-1);
+ expect(result).toMatchObject({extent:"TO_PLANE",terminationPlaneId:seed.plane.id,oppositeExtent:"FINITE",length2:4});
+ expect(result.extrusionVector).toBeUndefined();expect(result.extrusionDraft).toBeUndefined();
+ expect(await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===result.bodyId).geometryKey])).toBeCloseTo(6400,5);
+ await page.reload();await treeNavigator(page)(result.name);
+ await page.getByRole("treeitem").filter({hasText:result.name}).first().dblclick();
+ const editor=page.getByRole("dialog",{name:"编辑 拉伸",exact:true});
+ await ready(page,editor);await expect(editor.getByLabel(quantityLabel("反向长度","mm"))).toHaveValue(/^4(?: mm)?$/);
+ await editor.getByRole("button",{name:/取\s*消/}).click();expect(errors).toEqual([]);
+});
+
 test("numeric extrusion preview leaves history unchanged and sketch points drive a dynamic hole group",async({page})=>{
  page.setDefaultTimeout(12000);
  const errors:string[]=[];
@@ -3579,4 +3666,78 @@ test("merge faces previews the selected pair and the entire Body without changin
  await treeNavigator(page)(feature.name);
  await page.getByRole("treeitem").filter({hasText:feature.name}).first().dblclick();
  await ready(page,page.getByRole("dialog",{name:"编辑 合并面",exact:true}));
+});
+
+test("extrusion reference roles combine coplanar sketches and retain separate limits",async({page})=>{
+ page.setDefaultTimeout(12000);await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import("/src/api.ts");
+  let v=await api.createDocument("PART","Two profile inputs");const id=v.document.id;
+  const datum=async(z:number)=>{
+   v=await api.command(id,{type:"CREATE_DATUM_PLANE",name:z>0?"上限":"下限",origin:[0,0,z],normal:[0,0,1],uDirection:[1,0,0]});
+   return v.part!.datumPlanes.at(-1)!;
+  };
+  const top=await datum(12),bottom=await datum(-4);
+  const rectangle=async(x:number)=>{
+   v=await api.command(id,{type:"CREATE_SKETCH",plane:"XY"});
+   const s=v.part!.features.at(-1)!;
+   v=await api.command(id,{type:"EDIT_SKETCH",sketchId:s.id,operations:[{type:"ADD_RECTANGLE",first:{x,y:-5},second:{x:x+10,y:5}}]});
+   return s;
+  };
+  return {id,top,bottom,first:await rectangle(-14),second:await rectangle(4)};
+ });
+ await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);await openCommand(page,"拉伸");
+ const d=page.getByRole("dialog",{name:"创建 拉伸",exact:true});
+ const pick=async(s:any,kind="plane")=>{
+  const key=kind+":"+s.id;await treeNavigator(page)(s.name,key);
+  await page.locator(`[role=treeitem][data-tree-key$="${key}"]`).click();
+ };
+ await pick(seed.first,"sketch");
+ await d.getByText("添加草图或区域",{exact:true}).click();
+ await pick(seed.second,"sketch");
+ await ready(page,d);
+ await d.getByText("更多参数",{exact:true}).click();
+ await d.getByText("参考几何",{exact:true}).click();await pick(seed.top);
+ await ready(page,d);
+ await chooseExtent(d,"平面");await pick(seed.top);
+ await d.getByRole("combobox",{name:"第二侧",exact:true}).click();
+ await page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)").getByText("平面",{exact:true}).click();
+ await pick(seed.bottom);await ready(page,d);
+ await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id),result=v.part.features.at(-1);
+ expect(result).toMatchObject({profile:seed.first.id,additionalProfiles:[{sketchId:seed.second.id}],terminationPlaneId:seed.top.id,oppositePlaneId:seed.bottom.id,extrusionDirection:{kind:"PLANE",planeId:seed.top.id}});
+ expect(await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===result.bodyId).geometryKey])).toBeCloseTo(3200,5);
+ await page.reload();await treeNavigator(page)(result.name);
+ await page.getByRole("treeitem").filter({hasText:result.name}).first().dblclick();
+ const editor=page.getByRole("dialog",{name:"编辑 拉伸",exact:true});
+ await ready(page,editor);await expect(editor.getByText("下限",{exact:true})).toBeVisible();
+});
+
+test("extrusion reference face uses its inner boundary and reopens the input stage",async({page})=>{
+ page.setDefaultTimeout(12000);await login(page);
+ const seed=await page.evaluate(async()=>{
+  // @ts-ignore production Vite module
+  const {restApi:api}=await import("/src/api.ts");
+  let v=await api.createDocument("PART","Face with bore");const id=v.document.id;
+  v=await api.command(id,{type:"CREATE_SKETCH",plane:"XY"});
+  const sketchId=v.part!.features.at(-1)!.id;
+  v=await api.command(id,{type:"EDIT_SKETCH",sketchId,operations:[{type:"ADD_RECTANGLE",first:{x:-12,y:-12},second:{x:12,y:12}},{type:"ADD_ENTITY",entity:{id:"bore",kind:"CIRCLE",role:"PROFILE",center:{x:0,y:0},radius:3}}]});
+  v=await api.command(id,{type:"CREATE_SOLID_FEATURE",sketchId,generator:"LINEAR_EXTRUDE",length:10,operation:"ADD"});
+  return {id,tip:v.part!.features.at(-1)!.id};
+ });
+ await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);await openCommand(page,"拉伸");
+ const d=page.getByRole("dialog",{name:"创建 拉伸",exact:true});
+ await d.getByText("实体面",{exact:true}).click();
+ await expect(async()=>{await clickWorld(page,[-6,6,10]);await expect(d.getByText("已选平面 · 保留内孔")).toBeVisible({timeout:900})}).toPass({timeout:15000});
+ await d.getByLabel(quantityLabel("长度","mm"),{exact:true}).fill("3");await ready(page,d);
+ await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const v=await current(page,seed.id),result=v.part.features.at(-1);
+ expect(result.profileFace.sourceFeatureId).toBe(seed.tip);
+ expect(v.part.features.filter((f:any)=>f.sketch)).toHaveLength(1);
+ expect(await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===result.bodyId).geometryKey])).toBeCloseTo((576-9*Math.PI)*13,5);
+ await page.reload();await treeNavigator(page)(result.name);
+ await page.getByRole("treeitem").filter({hasText:result.name}).first().dblclick();
+ const editor=page.getByRole("dialog",{name:"编辑 拉伸",exact:true});
+ await ready(page,editor);await expect(editor.getByText("已选平面 · 保留内孔")).toBeVisible();
 });

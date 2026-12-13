@@ -9,7 +9,7 @@ import (
 )
 
 func TestInsertExpandedGeneratorsAndExtentsThroughRouter(t *testing.T) {
-	for _, kind := range []string{"TWO_SIDED", "SYMMETRIC", "THROUGH_ALL", "TO_PLANE", "REVOLVE", "HOLE", "LOFT"} {
+	for _, kind := range []string{"TWO_SIDED", "SYMMETRIC", "THROUGH_ALL", "TO_PLANE", "MIXED_ENDS", "REVOLVE", "HOLE", "LOFT"} {
 		t.Run(kind, func(t *testing.T) {
 			x := newInsertionScene(t)
 			initial := measuredArtifactVolume(t, activeBodyArtifact(t, x.v))
@@ -44,9 +44,10 @@ func TestInsertExpandedGeneratorsAndExtentsThroughRouter(t *testing.T) {
 				x.apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: after, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "section-b", Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{}, Radius: 3}}}})
 			}
 			input := x.input(after, sketch.BodyID)
-			r := workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", AfterFeatureID: after, BodyID: sketch.BodyID, SketchID: sketch.ID, VersionID: x.v.Document.VersionID, GeometryKey: input.Artifact.GeometryKey, Generator: "LINEAR_EXTRUDE", Operation: "REMOVE", Extent: kind, Length: 10, Length2: 2}
+			r := workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", AfterFeatureID: after, BodyID: sketch.BodyID, SketchID: sketch.ID, VersionID: x.v.Document.VersionID, GeometryKey: input.Artifact.GeometryKey, Generator: "LINEAR_EXTRUDE", Operation: "REMOVE", Extent: kind, Length: 10}
 			switch kind {
 			case "TWO_SIDED":
+				r.Length2 = 2
 				expected -= 160
 			case "SYMMETRIC":
 				r.Operation = "ADD"
@@ -54,7 +55,13 @@ func TestInsertExpandedGeneratorsAndExtentsThroughRouter(t *testing.T) {
 				expected += 480
 			case "THROUGH_ALL":
 				expected -= 320
-			case "TO_PLANE":
+			case "TO_PLANE", "MIXED_ENDS":
+				r.Extent = "TO_PLANE"
+				if kind == "MIXED_ENDS" {
+					r.OppositeExtent = "FINITE"
+					r.Length2 = 2
+					expected += 32
+				}
 				x.apply(workspace.CommandRequest{Type: "CREATE_DATUM_PLANE", Name: "End", Origin: [3]float64{0, 0, 25}, Normal: [3]float64{0, 0, 1}, UDirection: [3]float64{1, 0, 0}})
 				r.VersionID = x.v.Document.VersionID
 				r.GeometryKey = x.input(after, sketch.BodyID).Artifact.GeometryKey

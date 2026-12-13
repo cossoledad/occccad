@@ -24,51 +24,6 @@ type documentPreviewInput struct {
 	diagnostic     *OperationDiagnostic
 }
 
-// A failed Part may have no reusable evaluation plan. Scope previews of
-// sketches and datums by their real consumers, not the active Body or the
-// sketch's tree parent. A sketch can feed a different, healthy Body.
-func localPreviewScope(ctx context.Context, model PartModel, seeds []modelcore.DependencyKey, bodyID string) (string, bool, error) {
-	var graph *modelcore.DependencyGraph
-	if plan := executionPlan(ctx); plan != nil {
-		graph = plan.graph
-	} else {
-		var err error
-		graph, err = buildPartGraph(model)
-		if err != nil {
-			return "", false, err
-		}
-	}
-	affected := graph.DirtyClosure(seeds)
-	if len(affected) == 0 {
-		return bodyID, true, nil
-	}
-	impacted := make(map[modelcore.DependencyKey]bool, len(affected))
-	for _, key := range affected {
-		impacted[key] = true
-	}
-	var target string
-	for _, f := range model.Features {
-		if !impacted[modelcore.DependencyKey("feature:"+f.ID)] {
-			continue
-		}
-		if f.Type == "GEOMETRY" {
-			return bodyID, true, nil
-		}
-		if !isBodyFeature(f.Type) {
-			continue
-		}
-		if target != "" && target != f.BodyID {
-			// Keep the usual preview target for multi-Body changes.
-			return bodyID, true, nil
-		}
-		target = f.BodyID
-	}
-	if target == "" {
-		return bodyID, false, nil
-	}
-	return target, true, nil
-}
-
 func previewPartDocument(ctx context.Context, service *Service, input documentPreviewInput) (CommandPreview, *PartModel, error) {
 	if input.prepared.command.TypeURI == typeSetFeatureSuppression {
 		return previewSuppression(ctx, service, input)
@@ -138,11 +93,6 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		if err = rejectExplicitBrokenPublication(prepared.command, model); err != nil {
 			return CommandPreview{}, err
 		}
-		if requiresOrderedEvaluation(prepared.command) {
-			if err := rejectOrderReferenceFailures(model, orderMutationBlocker(prepared.command)); err != nil {
-				return CommandPreview{}, err
-			}
-		}
 		finish = perf.Start(ctx, "preview-changes")
 		previewChanges = appendEvaluatedDatumChanges(appendEvaluatedSketchChanges(previewChanges, beforeModel, model), beforeModel, model)
 		// Candidates carry the write set and impact seeds. Promotion reconciles
@@ -152,26 +102,10 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		}
 		finish()
 		bodyID := previewBodyID(prepared.command.Payload, model)
-		scoped, needsGeometry := false, true
-		switch prepared.command.TypeURI {
-		case typeCreateSketch, typeEditSketch, typeCreateDatumPlane, typeCreateDatumAxis, typeEditDatum, typeReferencePoint, typeEditParameter:
-			if !requiresOrderedEvaluation(prepared.command) && onlyBodyFailures(beforeModel) {
-				scoped = true
-				bodyID, needsGeometry, err = localPreviewScope(ctx, model, input.previewChanges.ImpactSeeds, bodyID)
-				if err != nil {
-					return CommandPreview{}, err
-				}
-			}
-		}
+		definition := previewFeature(prepared.command.Payload, model)
 		var membership []SolidMemberChange
 		var affected []FeaturePreviewIssue
-		// Sketch drawing needs a solved sketch candidate, not a new Body mesh.
-		// Real consumers of an edited profile remain dirty and use normal preview.
 		if prepared.command.TypeURI == typeEditSketch {
-			if !scoped && executionPlan(ctx) != nil {
-				needsGeometry = slices.ContainsFunc(model.Bodies, func(b PartBody) bool { return needsPartBody(ctx, b.ID) }) ||
-					slices.ContainsFunc(model.Features, func(f Feature) bool { return f.Type == "GEOMETRY" && needsPartNode(ctx, "feature:"+f.ID) })
-			}
 			if request.AnalyzeSketchPreview {
 				var edit editSketchPayload
 				if err := json.Unmarshal(prepared.command.Payload, &edit); err != nil {
@@ -182,10 +116,10 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 					if consumer.ThinWall != nil && consumer.ThinWall.Follow != "" && slices.ContainsFunc(affected, func(issue FeaturePreviewIssue) bool { return issue.FeatureID == consumer.ID }) {
 						continue
 					}
-					if consumer.Suppressed || consumer.Profile != edit.SketchID || !isSolidGenerator(consumer.Type) {
+					if consumer.Suppressed || !slices.ContainsFunc(sketchProfileInputs(consumer), func(p SketchProfileInput) bool { return p.SketchID == edit.SketchID }) || !isSolidGenerator(consumer.Type) {
 						continue
 					}
-					_, regions, resolveErr := service.featureProfileRegions(ctx, model, consumer, "preview/"+prepared.requestID+"/profile/"+consumer.ID)
+					_, regions, _, resolveErr := service.generatorProfileRegions(ctx, model, consumer, "preview/"+prepared.requestID+"/profile/"+consumer.ID)
 					if ctx.Err() != nil {
 						return CommandPreview{}, ctx.Err()
 					}
@@ -201,10 +135,14 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				}
 			}
 		}
-		// Keep solved, independent definitions previewable without a Body. A
-		// broken profile likewise has no replacement mesh. Commit still evaluates
-		// the full change and checks for newly failed or blocked definitions.
-		if _, broken := firstUnresolvedExternal(model); !needsGeometry || len(affected) > 0 || broken {
+		scope, err := resolvePreviewScope(ctx, beforeModel, model, prepared.command, input.previewChanges.ImpactSeeds, definition, bodyID, affected)
+		if err != nil {
+			return CommandPreview{}, err
+		}
+		bodyID = scope.bodyID
+		// If some consumers need repair, still return the other exact results.
+		// An independent sketch or datum may have no material at all.
+		if scope.definitionOnly {
 			nextJSON, err = json.Marshal(model)
 			if err != nil {
 				return CommandPreview{}, err
@@ -216,7 +154,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 				expiresAt: time.Now().Add(interactionCandidateTTL)})
 			return CommandPreview{PreviewID: previewID, BaseVersionID: prepared.headRevision, BaseSequence: prepared.headSequence, ModelHash: canonicalModelHash(nextJSON),
 				ReferenceGeometry: datumPreviewReferences(prepared.command, model), ParameterCandidates: parameterPreviewCandidates(prepared.command, model),
-				MemberChanges: membership, RepairRequired: affected, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
+				MemberChanges: membership, RepairRequired: scope.issues, SketchCandidates: service.sketchPreviewProjection(ctx, prepared.command, model, request.AnalyzeSketchPreview)}, nil
 		}
 		diagnostic.stage("GEOMETRY")
 		finishGeometry := perf.Start(ctx, "geometry-evaluate")
@@ -227,21 +165,18 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 			}
 			blocked := derivedBlockedFeatures(model, graph)
 			for _, feature := range model.Features {
-				if feature.BodyID == bodyID && blocked[feature.ID] {
+				if blocked[feature.ID] && ((bodyID != "" && feature.BodyID == bodyID) || slices.Contains(scope.otherBodies, feature.BodyID) || feature.ID == scope.geometryID || slices.Contains(scope.otherGeometry, feature.ID)) {
 					return CommandPreview{}, fmt.Errorf("%w: update the source measurement before editing this dependent Body", ErrDerivedInputUpdateRequired)
 				}
 			}
 		}
 		var geometryKey string
-		var repairRequired []FeaturePreviewIssue
-		definition := previewFeature(prepared.command.Payload, model)
-		geometryFeatureID := ""
-		if definition.Type == "GEOMETRY" {
-			geometryFeatureID = definition.ID
-			bodyID = ""
+		repairRequired := scope.issues
+		geometryFeatureID := scope.geometryID
+		if geometryFeatureID != "" {
 			geometryKey, err = service.evaluateGeometricFeature(ctx, "preview/"+prepared.requestID, &model, geometryFeatureID)
 		} else if requiresOrderedEvaluation(prepared.command) {
-			err = service.evaluateOrderedBodies(ctx, documentID, "preview/"+prepared.requestID, &model, orderMutationBlocker(prepared.command))
+			err = service.evaluateOrderMutation(ctx, documentID, "preview/"+prepared.requestID, &model, beforeModel, prepared, input.previewChanges.ImpactSeeds)
 			if i := bodyIndex(model, bodyID); i >= 0 {
 				geometryKey = model.Bodies[i].GeometryKey
 			}
@@ -269,7 +204,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 							var prefixErr error
 							geometryKey, prefixErr = service.evaluateBodyPrefix(ctx, "preview/"+prepared.requestID+"/edited-stage", prefix, bodyID, true)
 							if prefixErr == nil {
-								repairRequired = []FeaturePreviewIssue{{FeatureID: downstream.ID, Name: downstream.Name, Diagnostic: err.Error()}}
+								repairRequired = append(repairRequired, FeaturePreviewIssue{FeatureID: downstream.ID, Name: downstream.Name, Diagnostic: err.Error()})
 								err = nil
 							} else {
 								err = prefixErr
@@ -301,7 +236,7 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		}
 		var splitResultArtifact *Artifact
 		var outputArtifacts []*Artifact
-		var outputBodies []string
+		outputBodies := scope.otherBodies
 		previousOutputs := map[string]bool{}
 		for _, f := range beforeModel.Features {
 			if definition.ID != "" && f.PatternParentID == definition.ID && !f.Suppressed {
@@ -317,10 +252,24 @@ func previewPartDocument(ctx context.Context, service *Service, input documentPr
 		if definition.Type == "SPLIT_BODY" && !definition.Suppressed {
 			outputBodies = append(outputBodies, definition.SplitBodyID)
 		}
+		for _, id := range scope.otherGeometry {
+			key, e := service.evaluateGeometricFeature(ctx, "preview/"+prepared.requestID+"/geometry/"+id, &model, id)
+			if e != nil {
+				return CommandPreview{}, e
+			}
+			output, e := service.loadArtifact(ctx, key)
+			if e != nil {
+				return CommandPreview{}, e
+			}
+			output.Result = &modelcore.GeometryResultReference{FeatureID: id, ResultID: "result"}
+			output.RepresentationKind = "TRANSIENT_PREVIEW"
+			outputArtifacts = append(outputArtifacts, &output)
+			splitVisuals[output.Representations["VISUAL"].ObjectID] = true
+		}
 		for _, outputBody := range outputBodies {
 			index := bodyIndex(model, outputBody)
 			if index < 0 {
-				return CommandPreview{}, fmt.Errorf("%w: missing split output Body", ErrValidation)
+				return CommandPreview{}, fmt.Errorf("%w: missing preview output Body", ErrValidation)
 			}
 			sibling := &model.Bodies[index]
 			key := sibling.GeometryKey

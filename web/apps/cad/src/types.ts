@@ -51,6 +51,8 @@ export type FeatureInput = {
  pointPick?:FeatureInputResolution;
  loftStartPicks?:NonNullable<FeatureInput["neutralPick"]>[];loftEndPicks?:NonNullable<FeatureInput["neutralPick"]>[];
  terminationPick?:FeatureInput["neutralPick"];
+ oppositePick?:FeatureInput["neutralPick"];
+ profileFacePick?:FeatureInput["neutralPick"];
   versionId: string; sourceFeatureId: string; artifact: Artifact; artifacts?: Artifact[];
   picks: Array<FeatureInputResolution & {index: number; kind: string; localId?: number}>;
   neutralPick?: FeatureInputResolution & {kind: string; localId?: number; bodyId: string; geometryKey: string; displayStageFeatureId?: string};
@@ -198,6 +200,16 @@ export type Feature = {
  holePoint?:SolidPointReference;diameter?:number;depth?:number;holeStandard?:string; holeKind?:"SIMPLE"|"COUNTERBORE"|"COUNTERSINK";recessDiameter?:number;recessDepth?:number;countersinkAngle?:number;
  terminationPlaneId?:string;terminationPlane?:NonNullable<Feature["selections"]>[number];
  terminationSurface?:NonNullable<Feature["selections"]>[number];startOffset?:number;endOffset?:number;
+  extrusionVector?:Vec3;
+  extrusionDraft?:number;
+  extrusionDirection?:GeometricInput;
+  profileFace?:Feature["terminationPlane"];
+  additionalProfiles?:{sketchId:string;profileSelection?:Feature["profileSelection"]}[];
+  oppositeExtent?:"FINITE"|"TO_NEXT"|"TO_LAST"|"THROUGH_ALL"|"TO_PLANE"|"TO_SURFACE";
+  oppositePlaneId?:string;
+  oppositePlane?:Feature["terminationPlane"];
+  oppositeSurface?:Feature["terminationSurface"];
+  oppositeOffset?:number;
   pattern?:PatternDefinition & {layoutFeatureId?:string;secondAxis?:GeometricInput;path?:GeometricInput;referencePoints?:Array<{slot:number;point:GeometricInput}>;nextReferenceSlot?:number;targetBodyIds?:string[];axisReference?:GeometricInput;centerGeometry?:GeometricInput;additionalSources?:Array<{source:{bodyId:string;featureId:string};sourceKind:"AUTO"|"GENERATOR_TOOL"|"BODY_STAGE"|"FEATURE_DELTA"|"FEATURE_REEXECUTION";startFeatureId?:string}>;startFeatureId?:string;resultMode?:"COMBINE"|"INDEPENDENT";source:{bodyId:string;featureId:string};sourceKind:"AUTO"|"SKETCH_FRAME"|"GENERATOR_TOOL"|"BODY_STAGE"|"FEATURE_DELTA"|"FEATURE_REEXECUTION"};
   profileSelection?: {mode:"WHOLE_SKETCH"|"REGIONS";regionIds?:string[]};
   profileMemberSlot?:number;
@@ -208,7 +220,7 @@ export type Feature = {
   selections?:{secondaryFillet?:boolean;selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
   neutralPlaneId?:string;
   neutralPlane?: NonNullable<Feature["selections"]>[number];
-  extent?: "FINITE"|"TWO_SIDED"|"SYMMETRIC"|"THROUGH_ALL"|"TO_PLANE"|"TO_NEXT"|"TO_SURFACE"|"BLIND";
+  extent?: "FINITE"|"TWO_SIDED"|"SYMMETRIC"|"THROUGH_ALL"|"TO_PLANE"|"TO_NEXT"|"TO_LAST"|"TO_SURFACE"|"BLIND";
   length2?:number;
   tools?: {bodyId:string; featureId:string}[];
   booleanResult?:import("./features/workbench/boolean-region-model").BooleanResultSelection;

@@ -78,6 +78,8 @@ type FeatureInput struct {
 	LoftStartPicks    []FeatureNeutralPick       `json:"loftStartPicks,omitempty"`
 	LoftEndPicks      []FeatureNeutralPick       `json:"loftEndPicks,omitempty"`
 	PointPick         *FeatureInputResolution    `json:"pointPick,omitempty"`
+	OppositePick      *FeatureNeutralPick        `json:"oppositePick,omitempty"`
+	ProfileFacePick   *FeatureNeutralPick        `json:"profileFacePick,omitempty"`
 	TerminationPick   *FeatureNeutralPick        `json:"terminationPick,omitempty"`
 	NeutralPick       *FeatureNeutralPick        `json:"neutralPick,omitempty"`
 	VersionID         string                     `json:"versionId"`
@@ -245,7 +247,7 @@ func (s *Service) getFeatureInput(ctx context.Context, documentID string, reques
 	}
 	// Non-plane inputs authorize their complete declared context (including
 	// Boolean tools). The download gate separately checks the requested Body.
-	planeConsumer := feature.Type == "LOFT" || feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY" || feature.Extent == "TO_PLANE" || feature.Extent == "TO_SURFACE" || (feature.Type == "SOLID_PATTERN" && feature.Pattern != nil && feature.Pattern.Kind == "MIRROR")
+	planeConsumer := linearExtrudeFeature(feature) || feature.Type == "LOFT" || feature.Type == "DRAFT" || feature.Type == "REPLACE_FACE" || feature.Type == "SPLIT_FACE" || feature.Type == "SPLIT_BODY" || feature.Extent == "TO_PLANE" || feature.Extent == "TO_SURFACE" || (feature.Type == "SOLID_PATTERN" && feature.Pattern != nil && feature.Pattern.Kind == "MIRROR")
 	if !resolve && !planeConsumer {
 		request.BodyID = ""
 	}
@@ -367,6 +369,25 @@ func (s *Service) getFeatureInput(ctx context.Context, documentID string, reques
 			return FeatureInput{}, err
 		}
 		result.TerminationPick = state
+		result.Artifacts = append(result.Artifacts, artifacts...)
+	}
+	for _, ref := range []struct {
+		id     string
+		pick   *FeatureSelection
+		result **FeatureNeutralPick
+	}{
+		{feature.OppositePlaneID, feature.OppositePlane, &result.OppositePick},
+		{"", feature.OppositeSurface, &result.OppositePick},
+		{"", feature.ProfileFace, &result.ProfileFacePick},
+	} {
+		if ref.id == "" && ref.pick == nil {
+			continue
+		}
+		state, artifacts, err := s.featurePlaneInput(ctx, request, *view.Part, index, key, stage, feature.BodyID, ref.id, ref.pick, resolve)
+		if err != nil {
+			return FeatureInput{}, err
+		}
+		*ref.result = state
 		result.Artifacts = append(result.Artifacts, artifacts...)
 	}
 	for end, b := range []*LoftBoundaryDefinition{feature.LoftStart, feature.LoftEnd} {

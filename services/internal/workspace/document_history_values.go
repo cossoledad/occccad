@@ -347,7 +347,7 @@ func applyPartHistoryValues(modelJSON json.RawMessage, values map[modelcore.Prop
 			if len(value) == 0 || string(value) == "null" {
 				if index >= 0 {
 					for _, dependent := range model.Features {
-						if dependent.Profile == address.EntityID {
+						if slices.ContainsFunc(sketchProfileInputs(dependent), func(p SketchProfileInput) bool { return p.SketchID == address.EntityID }) {
 							if pending, ok := values[modelcore.PropertyAddress{EntityID: dependent.ID, SlotID: "entity"}]; ok && (len(pending) == 0 || string(pending) == "null") {
 								continue
 							}

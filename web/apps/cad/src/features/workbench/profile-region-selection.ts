@@ -35,3 +35,39 @@ export function defaultRegionIDs(analysis?:import('../../types').SketchProfileAn
  const interior=new Set(analysis?.regionViews?.filter(r=>r.interior).map(r=>r.id));
  return (analysis?.regionIds??[]).filter(id=>!interior.has(id));
 }
+
+export type RegionAction = "material" | "all" | "invert" | "clear";
+
+// All actions operate on the current verified cells, preserving their IDs.
+// A missing saved cell requires an explicit replacement or removal first.
+export function changeRegionSelection(
+  regions: readonly {id:string; interior?:boolean}[], selected: readonly string[], action: RegionAction
+): string[] {
+  const current = new Set(selected);
+  switch(action) {
+    case "material": return regions.filter(region => !region.interior).map(region => region.id);
+    case "all": return regions.map(region => region.id);
+    case "invert": return regions.filter(region => !current.has(region.id)).map(region => region.id);
+    case "clear": return [];
+  }
+}
+
+export type AdditionalPick = {sketchId?:string;regionId?:string};
+
+// A sketch replacement changes just that row. Individual cell repairs remain
+// within the owning sketch, even if two sketches contain identical local IDs.
+export function changeAdditionalProfile(feature:Feature, target:AdditionalPick, sketchId:string, regionId?:string):Feature["additionalProfiles"] {
+ const rows=feature.additionalProfiles??[];
+ if(sketchId===feature.profile||rows.some(p=>p.sketchId===sketchId&&p.sketchId!==target.sketchId))return;
+ if(target.regionId&&target.sketchId!==sketchId)return;
+ const existing=rows.find(p=>p.sketchId===target.sketchId);
+ if(target.sketchId&&!existing)return;
+ const ids=existing?.profileSelection?.regionIds??[];
+ if(regionId&&target.regionId&&regionId!==target.regionId&&ids.includes(regionId))return;
+ const next=regionId ? target.regionId ? ids.map(id=>id===target.regionId?regionId:id)
+     : target.sketchId===sketchId&&ids.includes(regionId)?ids.filter(id=>id!==regionId)
+     : [...(target.sketchId===sketchId?ids:[]),regionId] : [];
+ const row={sketchId,profileSelection:regionId?{mode:"REGIONS" as const,regionIds:next}:{mode:"WHOLE_SKETCH" as const}};
+ if(regionId&&!next.length)return rows.filter(p=>p!==existing);
+ return existing?rows.map(p=>p===existing?row:p):[...rows,row];
+}

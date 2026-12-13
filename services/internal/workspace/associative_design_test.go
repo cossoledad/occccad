@@ -347,14 +347,21 @@ func TestExternalGeometryAddsTopologyDependencyAndNeverUsesBrokenSnapshot(t *tes
 	if baseline.DependencySnapshotDigest != cold.DependencySnapshotDigest || !reflect.DeepEqual(incremental.NodeResults, cold.NodeResults) {
 		t.Fatalf("incremental and cold evaluation diverged: incremental=%#v cold=%#v", incremental, cold)
 	}
-	broken, ok := firstUnresolvedExternal(model)
-	if !ok || broken.ID != external.ID || broken.Snapshot != nil {
-		t.Fatalf("broken external geometry must be explicit and carry no stale snapshot: %#v", broken)
+	if sketchInputFailure(second) == "" || second.Sketch.ExternalGeometry[0].Snapshot != nil {
+		t.Fatal("broken external geometry must be explicit and carry no stale snapshot")
 	}
-	geometryKey, revisionState, evaluationStatus, unresolved := unresolvedExternalRevisionOutcome(model)
-	if !unresolved || geometryKey != "" || revisionState != "FAILED" || evaluationStatus != "FAILED" {
-		t.Fatalf("failed Revision must not borrow its dependency artifact: key=%q revision=%s evaluation=%s",
-			geometryKey, revisionState, evaluationStatus)
+	e := &second.Sketch.ExternalGeometry[0]
+	e.Status = "CONNECTED"
+	e.Snapshot = &SketchExternalGeometrySnapshot{}
+	e.DependencySnapshot = &SketchSupportDependencySnapshot{}
+	e.ResolvedSourceDigest = "old"
+	invalidateSketchProjections(second.Sketch, "INPUT_REFERENCE_MISSING", "deleted input")
+	if e.Snapshot != nil || e.DependencySnapshot != nil || e.ResolvedSourceDigest != "" || e.ID != external.ID || e.SourceVersionID != external.SourceVersionID || !reflect.DeepEqual(e.PersistentSelection, external.PersistentSelection) || sketchInputFailure(second) == "" {
+		t.Fatal("invalidated projection must retain the reference alone")
+	}
+	second.Suppressed = true
+	if sketchInputFailure(second) != "" {
+		t.Fatal("suppressed input blocked preview")
 	}
 	manifest := visualizationManifest(model)
 	for _, primitive := range manifest.Primitives {

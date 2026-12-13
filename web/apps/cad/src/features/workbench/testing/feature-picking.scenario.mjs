@@ -43,7 +43,12 @@ try {
  assert.equal(featureSelectionHit({...region,documentId:"foreign"},regionSession),null);
  assert.equal(featureSelectionHit({...region,versionId:"stale"},regionSession),null);
  assert.equal(featureSelectionHit({...region,occurrencePath:"other"},regionSession),null);
- const {profileRegionCandidates,profileRegionRepairFeature}=await server.ssrLoadModule("/src/features/workbench/profile-region-selection.ts");
+ const {profileRegionCandidates,profileRegionRepairFeature,changeRegionSelection}=await server.ssrLoadModule("/src/features/workbench/profile-region-selection.ts");
+ const cells=[{id:"outer"},{id:"inner",interior:true},{id:"island"}];
+ assert.deepEqual(changeRegionSelection(cells,["inner"],"material"),["outer","island"]);
+ assert.deepEqual(changeRegionSelection(cells,[],"all"),["outer","inner","island"]);
+ assert.deepEqual(changeRegionSelection(cells,["island","outer"],"invert"),["inner"]);
+ assert.deepEqual(changeRegionSelection(cells,["outer"],"clear"),[]);
  const regionSketch={...sketch,sketch:{...sketch.sketch,support:{type:"DATUM_PLANE",datumPlaneId:"xy"}}};
  const regionView={...view,datumPlanes:[{id:"xy",plane:"XY",origin:[0,0,0],normal:[0,0,1],uDirection:[1,0,0]}],sketchAnalyses:{sketch:{geometryVerified:true,status:"CLOSED",regionViews:[{id:"formal-region",outer:[{x:0,y:0},{x:1,y:0},{x:0,y:1}]}]}}};
  assert.equal(profileRegionCandidates(regionView,[regionSketch]).length,1);

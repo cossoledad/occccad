@@ -58,7 +58,7 @@ function mapStructureNode(node: DocumentStructureNode, view: DocumentView, editi
   }}
 	const component=node.entityId?sketch?.solve.components?.find((candidate)=>candidate.entityIds.includes(node.entityId!)):undefined;
   const featureStatus = node.evaluationStatus === "FAILED" ? "求值失败" : node.evaluationStatus === "BLOCKED" ? "上游失败" : node.evaluationStatus === "SUPPRESSED" ? "已抑制" : undefined;
-  const inputLabel:Record<string,string>={POSITION:"定位点",PROFILE:"轮廓",SECTION:"截面",SECTION_POINT:"截面点",AXIS:"轴",SUPPORT:"支撑",TOOL:"工具",RANGE_START:"范围起始",SEED:"种子",TOPOLOGY:"拓扑引用",STAGE:"输入阶段",NEUTRAL_PLANE:"中性面",TERMINATION_PLANE:"终止平面",PATTERN_REFERENCE:"阵列参考"};
+  const inputLabel:Record<string,string>={POSITION:"定位点",PROFILE:"轮廓",SECTION:"截面",SECTION_POINT:"截面点",AXIS:"轴",SUPPORT:"支撑",TOOL:"工具",RANGE_START:"范围起始",SEED:"种子",TOPOLOGY:"拓扑引用",STAGE:"输入阶段",NEUTRAL_PLANE:"中性面",TERMINATION_PLANE:"终止平面",TERMINATION_SURFACE:"终止曲面",OPPOSITE_PLANE:"第二侧平面",OPPOSITE_SURFACE:"第二侧曲面",PROFILE_FACE:"轮廓面",EXTRUSION_DIRECTION:"拉伸方向",PATTERN_REFERENCE:"阵列参考"};
   const displayName=node.kind==="APPLICATIONS"?"应用":node.inputRole&&node.kind!=="KINEMATICS_GROUP"?`${inputLabel[node.inputRole]??"输入"}${["SECTION","SECTION_POINT"].includes(node.inputRole)?` ${1+(node.inputOrder??0)}`:""} · ${node.name}`:node.name===node.entityId?engineeringLabel(node.entityType??node.kind,"引用对象已丢失"):node.name;
   const currentSelection=structureSelection(node,view);
   const contribution=currentSelection?.geometryKey?view.artifacts?.[currentSelection.geometryKey]?.visualization?.featureContributions?.[node.entityId??""]:undefined;

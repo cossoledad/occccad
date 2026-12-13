@@ -244,8 +244,11 @@ func TestAutomationCurrentPartCommandInputs(t *testing.T) {
 		}
 		properties := schema["properties"].(map[string]any)
 		values := properties["extent"].(map[string]any)["enum"].([]string)
-		if !slices.Contains(values, "TO_PLANE") || !slices.Contains(values, "TO_NEXT") || !slices.Contains(values, "TO_SURFACE") {
+		if !slices.Contains(values, "TO_PLANE") || !slices.Contains(values, "TO_NEXT") || !slices.Contains(values, "TO_LAST") || !slices.Contains(values, "TO_SURFACE") {
 			t.Fatal("stale extent schema", name, values)
+		}
+		if !reflect.DeepEqual(properties["oppositeExtent"].(map[string]any)["enum"], []string{"FINITE", "THROUGH_ALL", "TO_NEXT", "TO_LAST", "TO_PLANE", "TO_SURFACE"}) {
+			t.Fatal("stale opposite limit schema", name)
 		}
 		if name == "workspace.Feature" {
 			if !slices.Contains(values, "BLIND") || !slices.Contains(properties["type"].(map[string]any)["enum"].([]string), "HOLE") {

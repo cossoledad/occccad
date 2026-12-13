@@ -3938,6 +3938,65 @@ TEST(GeometryExchange, ToPlaneRejectsInvalidDirectionAndNonPositiveRegionDistanc
     }
 }
 
+TEST(GeometryExchange, ExtrusionIndependentLimitsKeepCapsAndDraftHistory) {
+    OcctKernel kernel;
+    ProfilePadSpec pad;
+    pad.feature_id = "extrusion";
+    pad.body_id = "body";
+    pad.profile_feature_id = "profile";
+    pad.regions = {rectangular_region("region", -10, -10, 10, 10)};
+    pad.extrusion_direction = {3, 0, 4};
+    pad.pad_length = 10;
+    pad.extent = "FINITE";
+    const auto oblique = kernel.evaluateProfilePadsWithHistory({pad});
+    const auto bounds = kernel.getBoundingBox(oblique.geometry_id);
+    EXPECT_NEAR(bounds.max.z, 8, 1e-6);
+    EXPECT_NEAR(bounds.max.x, 16, 1e-6);
+    EXPECT_NEAR(kernel.getVolume(oblique.geometry_id), 3200, 1e-6);
+    EXPECT_TRUE(oblique.feature_results.back().topology_history_complete);
+    pad.extrusion_direction = {1, 0, 0};
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({pad}), std::exception);
+
+    pad.extrusion_direction = {0, 0, 1};
+    pad.extent = "TO_PLANE";
+    pad.termination_origin = {0, 0, 9};
+    pad.termination_normal = {0.1, 0, 1};
+    pad.end_offset = 1;
+    pad.opposite_extent = "TO_PLANE";
+    pad.opposite_origin = {0, 0, -5};
+    pad.opposite_normal = {0, 0.1, 1};
+    pad.opposite_offset = -1;
+    const auto paired = kernel.evaluateProfilePadsWithHistory({pad});
+    EXPECT_NEAR(kernel.getVolume(paired.geometry_id), 5600, 1e-6);
+    const auto span = kernel.getBoundingBox(paired.geometry_id);
+    EXPECT_NEAR(span.max.z, 11, 1e-6);
+    EXPECT_NEAR(span.min.z, -5, 1e-6);
+    const auto& result = paired.feature_results.back();
+    EXPECT_TRUE(result.topology_history_complete);
+    int starts = 0, ends = 0, faces = 0;
+    for (const auto& output : result.semantic_outputs) {
+        if (output.topology_type != PersistentTopologyType::face) continue;
+        ++faces;
+        starts += output.semantic_ref.output_slot.rfind("START_CAP/", 0) == 0;
+        ends += output.semantic_ref.output_slot.rfind("END_CAP/", 0) == 0;
+    }
+    EXPECT_EQ(starts, 1);
+    EXPECT_EQ(ends, 1);
+    EXPECT_EQ(faces, 6);
+    pad.opposite_origin = {0, 0, 4};
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({pad}), std::exception);
+
+    pad.extent = "FINITE";
+    pad.opposite_extent.clear();
+    pad.opposite_offset = pad.end_offset = 0;
+    pad.extrusion_draft = std::atan(0.1);
+    const auto drafted = kernel.evaluateProfilePadsWithHistory({pad});
+    EXPECT_NEAR(kernel.getVolume(drafted.geometry_id), (400.0 + 360 + 324) * 10 / 3, 1e-6);
+    EXPECT_TRUE(drafted.feature_results.back().topology_history_complete);
+    pad.extrusion_draft = 2;
+    EXPECT_THROW(kernel.evaluateProfilePadsWithHistory({pad}), std::exception);
+}
+
 TEST(GeometryExchange, ExtrudeOffsetsAndNextTerminationUseEntireExactProfile) {
     OcctKernel kernel;ProfilePadSpec stock;stock.feature_id="stock";stock.body_id="body";
     stock.profile_feature_id="stock-profile";stock.regions={rectangular_region("stock-region",-10,-10,10,10)};stock.pad_length=20;

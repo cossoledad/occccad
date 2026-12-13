@@ -767,6 +767,7 @@ func markRetiredReferenceFailures(m *PartModel, graph *modelcore.DependencyGraph
 			}
 			f.Sketch.Support.DiagnosticCode = "INPUT_REFERENCE_MISSING"
 			f.Sketch.Support.Diagnostic = f.Diagnostic
+			invalidateSketchProjections(f.Sketch, "INPUT_REFERENCE_MISSING", f.Diagnostic)
 		}
 	}
 	return blocked

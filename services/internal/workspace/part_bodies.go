@@ -81,8 +81,8 @@ func bodyModel(m PartModel, id string) PartModel {
 			for _, section := range f.Sections {
 				needed[section.SketchID] = true
 			}
-			if f.Profile != "" {
-				needed[f.Profile] = true
+			for _, p := range sketchProfileInputs(f) {
+				needed[p.SketchID] = true
 			}
 			if axis := strings.Split(f.AxisEntityID, ":"); len(axis) == 3 && axis[0] == "SKETCH_LINE" {
 				needed[axis[1]] = true
@@ -596,19 +596,20 @@ func onlyBodyFailures(model PartModel) bool {
 	return len(issues) == 0
 }
 
-// Independent commands can regenerate a Part with existing localized issues.
-// A newly failed or blocked definition must still pass the command's own gate.
+// Classify failures by stable dependency identity, independently of how the
+// tree groups them. A new blocker or a change of status is never inherited.
 func inheritedPartFailures(before, after PartModel) bool {
-	if !onlyBodyFailures(after) && !onlySuppressionFailures(after) {
-		return false
-	}
-	prior := partIssueNodes(before)
-	for key, status := range partIssueNodes(after) {
+	return issuesCoveredBy(partIssueNodes(before), after)
+}
+
+func issuesCoveredBy(prior map[modelcore.DependencyKey]string, after PartModel) bool {
+	issues := partIssueNodes(after)
+	for key, status := range issues {
 		if prior[key] != status {
 			return false
 		}
 	}
-	return true
+	return len(issues) > 0
 }
 
 // Restore definition edges for this classification only. Suppression removes

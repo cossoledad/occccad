@@ -525,6 +525,11 @@ type LoftSection struct {
 	SeamEntityID           string                           `json:"seamEntityId,omitempty"`
 	SeamAngle              float64                          `json:"seamAngle,omitempty"`
 }
+type SketchProfileInput struct {
+	SketchID         string                  `json:"sketchId"`
+	ProfileSelection *ProfileRegionSelection `json:"profileSelection,omitempty"`
+}
+
 type ProfileRegionSelection struct {
 	Mode      string   `json:"mode"` // WHOLE_SKETCH or REGIONS; nil selection preserves legacy whole-sketch input.
 	RegionIDs []string `json:"regionIds,omitempty"`
@@ -561,6 +566,16 @@ type Feature struct {
 	TerminationPlaneID string                  `json:"terminationPlaneId,omitempty"`
 	ThinWall           *ThinWallDefinition     `json:"thinWall,omitempty"`
 	TerminationSurface *FeatureSelection       `json:"terminationSurface,omitempty"`
+	ExtrusionVector    *[3]float64             `json:"extrusionVector,omitempty"`
+	ExtrusionDraft     *float64                `json:"extrusionDraft,omitempty"`
+	OppositePlaneID    string                  `json:"oppositePlaneId,omitempty"`
+	OppositePlane      *FeatureSelection       `json:"oppositePlane,omitempty"`
+	OppositeSurface    *FeatureSelection       `json:"oppositeSurface,omitempty"`
+	ExtrusionDirection *GeometricInput         `json:"extrusionDirection,omitempty"`
+	ProfileFace        *FeatureSelection       `json:"profileFace,omitempty"`
+	AdditionalProfiles []SketchProfileInput    `json:"additionalProfiles,omitempty"`
+	OppositeExtent     string                  `json:"oppositeExtent,omitempty"`
+	OppositeOffset     float64                 `json:"oppositeOffset,omitempty"`
 	StartOffset        float64                 `json:"startOffset,omitempty"`
 	EndOffset          float64                 `json:"endOffset,omitempty"`
 	TerminationPlane   *FeatureSelection       `json:"terminationPlane,omitempty"`
@@ -1296,6 +1311,16 @@ type CommandRequest struct {
 	TerminationPlaneID         string                       `json:"terminationPlaneId,omitempty"`
 	ThinWall                   *ThinWallDefinition          `json:"thinWall,omitempty"`
 	TerminationSurface         *FeatureSelection            `json:"terminationSurface,omitempty"`
+	ExtrusionVector            *[3]float64                  `json:"extrusionVector,omitempty"`
+	ExtrusionDraft             *float64                     `json:"extrusionDraft,omitempty"`
+	OppositePlaneID            string                       `json:"oppositePlaneId,omitempty"`
+	OppositePlane              *FeatureSelection            `json:"oppositePlane,omitempty"`
+	OppositeSurface            *FeatureSelection            `json:"oppositeSurface,omitempty"`
+	ExtrusionDirection         *GeometricInput              `json:"extrusionDirection,omitempty"`
+	ProfileFace                *FeatureSelection            `json:"profileFace,omitempty"`
+	AdditionalProfiles         []SketchProfileInput         `json:"additionalProfiles,omitempty"`
+	OppositeExtent             string                       `json:"oppositeExtent,omitempty"`
+	OppositeOffset             float64                      `json:"oppositeOffset,omitempty"`
 	StartOffset                float64                      `json:"startOffset,omitempty"`
 	EndOffset                  float64                      `json:"endOffset,omitempty"`
 	TerminationPlane           *FeatureSelection            `json:"terminationPlane,omitempty"`

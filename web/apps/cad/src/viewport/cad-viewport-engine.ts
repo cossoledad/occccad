@@ -1393,7 +1393,7 @@ export class CadViewportEngine {
       const featureReference = projectionReference || this.featureSelection && !this.featureSelection.localSketchId &&
         (entry.ownerDocumentId ?? entry.documentId) === this.featureSelection.documentId &&
         (entry.occurrencePath ?? "") === (this.featureSelection.occurrencePath ?? "") &&
-        (this.featureSelection.role === "plane" && entry.kind === "plane" || ["axis","direction"].includes(this.featureSelection.role) && ["axis","axis-system"].includes(entry.kind??"") || this.featureSelection.role === "point" && ["axis-system","datum-point","reference-point"].includes(entry.kind??""));
+        (["plane","direction"].includes(this.featureSelection.role) && entry.kind === "plane" || ["axis","direction"].includes(this.featureSelection.role) && ["axis","axis-system"].includes(entry.kind??"") || this.featureSelection.role === "point" && ["axis-system","datum-point","reference-point"].includes(entry.kind??""));
       if(object.userData.patternCenterMarker){ object.visible=this.featureSelection?.role==="point"&&!this.featureSelection.localSketchId;return; }
       if (category) object.visible = (this.referenceVisibility[category] || !!featureReference) &&
         !(root === this.helpers && this.sketchPlane && !featureReference) && (address ? semanticVisible !== false : hidden !== false);

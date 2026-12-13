@@ -265,6 +265,16 @@ func (service *Service) resolveSelectionAgainstGeometry(ctx context.Context, doc
 	return resolveBetweenNamingViews(selection, source, target, geometryKey, finiteElement), digest, nil
 }
 
+// Keep the stable source selection for repair, but no geometry resolved
+// against the previous support may participate in display or evaluation.
+func invalidateSketchProjections(sketch *SketchFeature, code, diagnostic string) {
+	for i := range sketch.ExternalGeometry {
+		e := &sketch.ExternalGeometry[i]
+		e.Status, e.DiagnosticCode, e.Diagnostic = "UNRESOLVED_EXTERNAL", code, diagnostic
+		e.Snapshot, e.DependencySnapshot, e.ResolvedSourceDigest = nil, nil, ""
+	}
+}
+
 func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID, requestID string, model *PartModel) error {
 	// Validate real dependency cycles before evaluating any geometry prefix.
 	var graph *modelcore.DependencyGraph
@@ -297,13 +307,7 @@ func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID,
 	failSupport := func(feature *Feature, code, diagnostic string) {
 		support := &feature.Sketch.Support
 		support.Status, support.DiagnosticCode, support.Diagnostic = "FAILED_SUPPORT", code, diagnostic
-		for i := range feature.Sketch.ExternalGeometry {
-			e := &feature.Sketch.ExternalGeometry[i]
-			e.Status, e.DiagnosticCode, e.Diagnostic = "UNRESOLVED_EXTERNAL", "UPSTREAM_SUPPORT_FAILED", diagnostic
-			e.Snapshot = nil
-			e.DependencySnapshot = nil
-			e.ResolvedSourceDigest = ""
-		}
+		invalidateSketchProjections(feature.Sketch, "UPSTREAM_SUPPORT_FAILED", diagnostic)
 		blockDownstream(feature.ID)
 	}
 	// The existing graph orders real datum/projection/sketch preparation.
@@ -336,11 +340,7 @@ func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID,
 		if blocked[feature.ID] {
 			support.Status = "BLOCKED"
 			support.DiagnosticCode, support.Diagnostic = "UPSTREAM_INPUT_FAILED", "an upstream sketch input failed"
-			for i := range feature.Sketch.ExternalGeometry {
-				feature.Sketch.ExternalGeometry[i].Status = "UNRESOLVED_EXTERNAL"
-				feature.Sketch.ExternalGeometry[i].DiagnosticCode = "UPSTREAM_BLOCKED"
-				feature.Sketch.ExternalGeometry[i].Snapshot = nil
-			}
+			invalidateSketchProjections(feature.Sketch, "UPSTREAM_BLOCKED", support.Diagnostic)
 			continue
 		}
 		if feature.Suppressed {
@@ -409,13 +409,7 @@ func (service *Service) resolveAndSolveSketches(ctx context.Context, documentID,
 			if len(matches) > 0 && modelFailure {
 				support.Status, support.DiagnosticCode, support.Diagnostic = "BLOCKED", "SUPPORT_UPSTREAM_FAILED", err.Error()
 				blockDownstream(matches[len(matches)-1][1])
-				for i := range feature.Sketch.ExternalGeometry {
-					e := &feature.Sketch.ExternalGeometry[i]
-					e.Status, e.DiagnosticCode = "UNRESOLVED_EXTERNAL", "UPSTREAM_BLOCKED"
-					e.Snapshot = nil
-					e.DependencySnapshot = nil
-					e.ResolvedSourceDigest = ""
-				}
+				invalidateSketchProjections(feature.Sketch, "UPSTREAM_BLOCKED", support.Diagnostic)
 				continue
 			}
 			return err

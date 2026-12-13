@@ -19,15 +19,18 @@ func (s *Service) protectInterruptedHoles(ctx context.Context, command modelcore
 		return nil // compensation already restores the recorded sketch.model
 	}
 	consumers := map[string]map[string]bool{}
-	for _, f := range after.Features {
-		if f.ProfileSelection == nil || f.ProfileSelection.Mode != "REGIONS" {
-			continue
-		}
-		if consumers[f.Profile] == nil {
-			consumers[f.Profile] = map[string]bool{}
-		}
-		for _, id := range f.ProfileSelection.RegionIDs {
-			consumers[f.Profile][id] = true
+	for _, feature := range after.Features {
+		for _, p := range sketchProfileInputs(feature) {
+			f := profileFeature(feature, p)
+			if f.ProfileSelection == nil || f.ProfileSelection.Mode != "REGIONS" {
+				continue
+			}
+			if consumers[f.Profile] == nil {
+				consumers[f.Profile] = map[string]bool{}
+			}
+			for _, id := range f.ProfileSelection.RegionIDs {
+				consumers[f.Profile][id] = true
+			}
 		}
 	}
 	previous := map[string]Feature{}

@@ -892,13 +892,34 @@ AssociatedTrim trim_rib_to_material(const TopoDS_Shape& prism, const TopoDS_Shap
     return {chosen, map_named_shapes(names, cut, chosen), std::move(caps)};
 }
 
+// Keep the support frame fixed. An oblique sweep changes the ray, not
+// the plane in which the profile and all its holes were defined.
+gp_Vec extrusion_ray(const ProfilePadSpec& spec, const ProfileFrame& frame) {
+    const auto& v = spec.extrusion_direction;
+    gp_Vec ray(v.x, v.y, v.z);
+    if (v.x == 0 && v.y == 0 && v.z == 0) ray = gp_Vec(frame.normal);
+    if (!std::isfinite(ray.Magnitude()) || ray.Magnitude() < 1e-12)
+        throw std::invalid_argument("EXTRUSION_DIRECTION_INVALID");
+    ray.Normalize();
+    if (std::abs(ray.Dot(gp_Vec(frame.normal))) < 1e-8)
+        throw std::invalid_argument("EXTRUSION_DIRECTION_IN_PROFILE");
+    return spec.reversed ? ray.Reversed() : ray;
+}
+
+// Exact face and edges from a single frozen, named B-Rep. The edge vector
+// pairs with temporary curve descriptions, never with persistent ordinals.
+struct FaceProfile {
+    TopoDS_Face face;
+    gp_Pnt origin;
+    std::vector<TopoDS_Edge> edges;
+};
 ToolBuild make_profile_tool(const ProfilePadSpec& spec,
-        const TopoDS_Shape& termination_shape={}, const std::vector<NamedShape>& termination_names={}) {
+        const TopoDS_Shape& termination_shape={}, const std::vector<NamedShape>& termination_names={}, const FaceProfile* exact=nullptr) {
     if (spec.regions.empty())
         throw std::invalid_argument("solid feature requires at least one profile region");
     const std::string generator = spec.generator.empty() ? "LINEAR_EXTRUDE" : spec.generator;
     if (generator == "LINEAR_EXTRUDE") {
-        if(spec.extent!="TO_PLANE"&&spec.extent!="TO_NEXT"&&spec.extent!="TO_SURFACE") validate_positive(spec.pad_length, "extrude length");
+        if(spec.extent!="TO_PLANE"&&spec.extent!="TO_NEXT" && spec.extent!="TO_LAST"&&spec.extent!="TO_SURFACE") validate_positive(spec.pad_length, "extrude length");
     } else if (generator == "REVOLVE") {
         validate_positive(spec.revolve_angle, "revolve angle");
         if (spec.revolve_angle > 2.0 * 3.14159265358979323846 + 1.0e-12)
@@ -940,10 +961,21 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
     };
     for (const auto& region : spec.regions) {
         std::vector<std::pair<const ProfileCurveSpec*, TopoDS_Edge>> profile_edges;
+        auto local = frame;
+        if (gp_Vec(region.source_normal.x, region.source_normal.y, region.source_normal.z).Magnitude() > 0) {
+            ProfilePadSpec source;
+            source.plane_origin = region.source_origin;
+            source.plane_normal = region.source_normal;
+            source.plane_u_direction = region.source_u;
+            local = profile_frame(source);
+            if (!local.normal.IsParallel(frame.normal, 1e-9) ||
+                std::abs(gp_Vec(frame.origin, local.origin).Dot(gp_Vec(frame.normal))) > 1e-7)
+                throw std::invalid_argument("EXTRUSION_PROFILES_NOT_COPLANAR");
+        }
         const auto build_wire = [&](const ProfileLoopSpec& loop) {
             BRepBuilderAPI_MakeWire wire;
             for (const auto& curve : loop.curves) {
-                auto edge = make_profile_edge(curve, frame);
+                auto edge = make_profile_edge(curve, local);
                 wire.Add(edge);
                 if (!wire.IsDone()) throw std::invalid_argument("PROFILE_WIRE_INVALID");
                 profile_edges.emplace_back(&curve, wire.Edge());
@@ -952,19 +984,31 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
                 throw std::runtime_error("profile wire construction failed: " + loop.id);
             return wire.Wire();
         };
-        // Keep the declared sketch frame as the face parameter orientation;
-        // automatic plane inference can flip it for a reversed closed curve and
-        // thereby turn the formally oriented hole into a second outer wire.
-        BRepBuilderAPI_MakeFace face_builder(
-            gp_Pln(gp_Ax3(frame.origin, frame.normal, frame.u_direction)),
-            build_wire(region.outer), true);
-        for (const auto& hole : region.holes)
-            face_builder.Add(build_wire(hole));
-        face_builder.Build();
-        if (!face_builder.IsDone() || !BRepCheck_Analyzer(face_builder.Face()).IsValid())
-            throw std::runtime_error("profile face is invalid: " + region.id);
+        TopoDS_Face profile_face;
+        if (exact) {
+            gp_Trsf shift;
+            shift.SetTranslation(gp_Vec(exact->origin, frame.origin));
+            const TopLoc_Location location(shift);
+            profile_face = TopoDS::Face(exact->face.Moved(location));
+            for (std::size_t n = 0; n < exact->edges.size(); ++n)
+                profile_edges.emplace_back(&region.outer.curves.at(n),
+                                           TopoDS::Edge(exact->edges[n].Moved(location)));
+        } else {
+            // Keep the declared sketch frame as the face parameter orientation;
+            // automatic plane inference can flip it for a reversed closed curve and
+            // thereby turn the formally oriented hole into a second outer wire.
+            BRepBuilderAPI_MakeFace face_builder(
+                gp_Pln(gp_Ax3(local.origin, local.normal, local.u_direction)),
+                build_wire(region.outer), true);
+            for (const auto& hole : region.holes)
+                face_builder.Add(build_wire(hole));
+            face_builder.Build();
+            if (!face_builder.IsDone() || !BRepCheck_Analyzer(face_builder.Face()).IsValid())
+                throw std::runtime_error("profile face is invalid: " + region.id);
+            profile_face = face_builder.Face();
+        }
         std::vector<TopoDS_Edge> face_edges;
-        for (TopExp_Explorer edge(face_builder.Face(), TopAbs_EDGE); edge.More(); edge.Next())
+        for (TopExp_Explorer edge(profile_face, TopAbs_EDGE); edge.More(); edge.Next())
             face_edges.push_back(TopoDS::Edge(edge.Current()));
         if (face_edges.size() != profile_edges.size())
             throw std::runtime_error("profile face boundary identity mismatch: " + region.id);
@@ -1068,10 +1112,10 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
         };
         TopoDS_Shape generated;
         if (generator == "LINEAR_EXTRUDE") {
-            gp_Vec direction(frame.normal);if(spec.reversed)direction.Reverse();
+            gp_Vec direction = extrusion_ray(spec, frame);
             double length=spec.pad_length;
             gp_Pln termination;
-            const bool associated=spec.extent=="TO_NEXT"||spec.extent=="TO_SURFACE";
+            const bool associated=spec.extent=="TO_NEXT" || spec.extent=="TO_LAST"||spec.extent=="TO_SURFACE";
             TopoDS_Shape stop=termination_shape;auto stop_names=termination_names;
             if(associated) {
                 if(stop.IsNull()||stop_names.empty())throw std::invalid_argument("ASSOCIATED_TERMINATION_TARGET_MISSING");
@@ -1080,7 +1124,7 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
                 if(box.IsVoid()||box.IsOpen())throw std::invalid_argument("ASSOCIATED_TERMINATION_UNBOUNDED_SOURCE");
                 const auto bounds=to_bbox(box);double high=0;
                 for(double x:{bounds.min.x,bounds.max.x})for(double y:{bounds.min.y,bounds.max.y})for(double z:{bounds.min.z,bounds.max.z})
-                    high=std::max(high,gp_Vec(frame.origin,gp_Pnt(x,y,z)).Dot(direction));
+                    high=std::max(high,gp_Vec(frame.origin,gp_Pnt(x,y,z)).Dot(gp_Vec(frame.normal)) / direction.Dot(gp_Vec(frame.normal)));
                 length=high+std::abs(spec.end_offset)+std::max(1.0,high*.01);
                 if(high<=1e-7)throw std::invalid_argument("ASSOCIATED_TERMINATION_TARGET_BEHIND");
                 if(spec.extent=="TO_SURFACE") {
@@ -1105,7 +1149,7 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
                 // Tight OCCT bounds of the exact face in the target frame bound
                 // the linear ray-plane distance over every selected region.
                 gp_Trsf to_target;to_target.SetTransformation(termination.Position());
-                BRepBuilderAPI_Transform transformed(face_builder.Face(),to_target,Standard_True);
+                BRepBuilderAPI_Transform transformed(profile_face,to_target,Standard_True);
                 Bnd_Box bounds;BRepBndLib::AddOptimal(transformed.Shape(),bounds,Standard_False,Standard_False);
                 double xmin,ymin,zmin,xmax,ymax,zmax;bounds.Get(xmin,ymin,zmin,xmax,ymax,zmax);
                 const double first=-zmin/denominator,last=-zmax/denominator;
@@ -1118,7 +1162,7 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
                 if(!std::isfinite(length))throw std::invalid_argument("TO_PLANE_DISTANCE_INVALID");
             }
             direction.Multiply(length);
-            BRepPrimAPI_MakePrism prism(face_builder.Face(), direction);
+            BRepPrimAPI_MakePrism prism(profile_face, direction);
             prism.Build();
             if (!prism.IsDone())
                 throw std::runtime_error("profile prism failed: " + region.id);
@@ -1127,6 +1171,18 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
             name_sweep(prism);
             if(associated) {
                 const std::vector<NamedShape> region_names(result.named.begin()+first_named,result.named.end());
+                if (spec.extent == "TO_LAST") {
+                    // Find the cell connected to the far cap, then re-cut
+                    // only at its material boundary to retain intervening gaps.
+                    auto exterior = trim_associated_prism(generated, prism.LastShape(), prism.FirstShape(),
+                                                          region_names, stop, stop_names);
+                    BRep_Builder builder;
+                    TopoDS_Compound last;
+                    builder.MakeCompound(last);
+                    for (const auto& cap : exterior.caps) builder.Add(last, cap.shape);
+                    stop = last;
+                    stop_names = std::move(exterior.caps);
+                }
                 auto trimmed = spec.rib
                     ? trim_rib_to_material(generated, prism.FirstShape(), prism.LastShape(), region_names, stop, stop_names)
                     : trim_associated_prism(generated, prism.FirstShape(), prism.LastShape(), region_names, stop, stop_names);
@@ -1196,7 +1252,7 @@ ToolBuild make_profile_tool(const ProfilePadSpec& spec,
             gp_Dir direction(gp_Vec(start, end));
             if (spec.reversed)
                 direction.Reverse();
-            BRepPrimAPI_MakeRevol revolve(face_builder.Face(), gp_Ax1(start, direction),
+            BRepPrimAPI_MakeRevol revolve(profile_face, gp_Ax1(start, direction),
                                           spec.revolve_angle, Standard_True);
             revolve.Build();
             if (!revolve.IsDone())
@@ -2510,7 +2566,7 @@ std::vector<LoftSectionSpec> resolve_loft_sections(const std::vector<LoftSection
     return result;
 }
 
-std::vector<NamedShape> frozen_loft_supports(const ProfilePadSpec& spec) {
+std::vector<NamedShape> frozen_loft_supports(const ProfilePadSpec& spec, bool with_edges = false) {
     std::vector<NamedShape> out;
     if(spec.tools.size()>32)throw std::invalid_argument("LOFT_SUPPORT_BUDGET");
     for(const auto& source:spec.tools) {
@@ -2524,6 +2580,7 @@ std::vector<NamedShape> frozen_loft_supports(const ProfilePadSpec& spec) {
             SemanticTopologyRef ref{item.feature_id,item.output_slot,item.source_ids};
             if(!item.local_id||item.local_id>static_cast<std::uint64_t>(count)||!locators.insert({static_cast<int>(item.type),item.local_id}).second||!refs.insert(ref_key(ref)).second)throw std::invalid_argument("LOFT_SUPPORT_NAMING_INVALID");
             if(item.type==TopologyType::FACE)out.push_back({ref,faces(static_cast<int>(item.local_id))});
+            if(with_edges && item.type==TopologyType::EDGE)out.push_back({ref,edges(static_cast<int>(item.local_id))});
         }
     }
     return out;
@@ -3043,7 +3100,7 @@ bool material_range_start(const ProfilePadSpec& spec) {
         return spec.extent=="BLIND" && spec.body_operation=="REMOVE";
     return (spec.generator=="LINEAR_EXTRUDE" || spec.generator=="REVOLVE" || spec.generator=="LOFT" || spec.generator=="SWEEP") &&
         (spec.body_operation=="ADD" || spec.body_operation=="NEW_BODY" || spec.body_operation=="REMOVE") &&
-        (spec.extent.empty() || spec.extent=="FINITE" || spec.extent=="SYMMETRIC" || spec.extent=="TWO_SIDED");
+        (spec.opposite_extent.empty() || spec.opposite_extent=="FINITE") && (spec.extent.empty() || spec.extent=="FINITE" || spec.extent=="SYMMETRIC" || spec.extent=="TWO_SIDED");
 }
 
 ToolBuild private_stage(const ToolBuild& source) {
@@ -4004,16 +4061,57 @@ ToolBuild make_hole_tool(const ProfilePadSpec& spec, const TopoDS_Shape& target,
     return tool;
 }
 
-ToolBuild build_generator_tool(const ProfilePadSpec& spec,const TopoDS_Shape& input_shape,const std::vector<NamedShape>& input_named,const PartRuntimeOptions* runtime) {
+FaceProfile prepare_face_profile(ProfilePadSpec& spec) {
+    const auto names = frozen_loft_supports(spec, true);
+    const SemanticTopologyRef target{spec.profile_face.feature_id, spec.profile_face.output_slot,
+                                     spec.profile_face.source_ids};
+    FaceProfile result;
+    for (const auto& n : names) {
+        if (n.shape.ShapeType() != TopAbs_FACE || !same_ref(n.ref, target)) continue;
+        if (!result.face.IsNull()) throw std::invalid_argument("PROFILE_FACE_AMBIGUOUS");
+        result.face = TopoDS::Face(n.shape);
+    }
+    if (result.face.IsNull()) throw std::invalid_argument("PROFILE_FACE_UNRESOLVED");
+    BRepAdaptor_Surface surface(result.face);
+    if (surface.GetType() != GeomAbs_Plane) throw std::invalid_argument("PROFILE_FACE_NOT_PLANAR");
+    const auto plane = surface.Plane();
+    result.origin = plane.Location();
+    auto normal = plane.Axis().Direction();
+    if (result.face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    const auto u = plane.XAxis().Direction();
+    spec.plane_origin = {result.origin.X(), result.origin.Y(), result.origin.Z()};
+    spec.plane_normal = {normal.X(), normal.Y(), normal.Z()};
+    spec.plane_u_direction = {u.X(), u.Y(), u.Z()};
+    ProfileRegionSpec region;
+    region.id = "face/" + make_geometry_id(ref_key(target)).substr(7);
+    spec.profile_origins.push_back({region.id, {spec.profile_face}});
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(result.face, TopAbs_EDGE, edges);
+    if (edges.IsEmpty() || edges.Extent() > 4096) throw std::invalid_argument("PROFILE_FACE_EDGE_BUDGET");
+    for (const auto& n : names) {
+        if (n.shape.ShapeType() != TopAbs_EDGE || !edges.Contains(n.shape)) continue;
+        ProfileCurveSpec curve;
+        curve.entity_id = "edge/" + make_geometry_id(ref_key(n.ref)).substr(7);
+        const FeatureTopologyRef source{n.ref.feature_id, n.ref.output_slot, n.ref.source_ids};
+        for (const auto* suffix : {"", "/START", "/END"})
+            spec.profile_origins.push_back({curve.entity_id + suffix, {source}});
+        region.outer.curves.push_back(std::move(curve));
+        result.edges.push_back(TopoDS::Edge(n.shape));
+    }
+    if (result.edges.size() != static_cast<std::size_t>(edges.Extent()))
+        throw std::invalid_argument("PROFILE_FACE_BOUNDARY_UNRESOLVED");
+    spec.regions.push_back(std::move(region));
+    return result;
+}
+
+ToolBuild build_generator_side(const ProfilePadSpec& spec,const TopoDS_Shape& input_shape,const std::vector<NamedShape>& input_named,const PartRuntimeOptions* runtime, bool directional, const FaceProfile* exact) {
  if(spec.generator=="SWEEP")return make_sweep_tool(spec,runtime);
  if(spec.generator=="LOFT")return make_loft_tool(spec,runtime);
  if(spec.generator=="HOLE")return make_hole_tool(spec,input_shape,gp_Trsf(),true);
                 auto generator_spec = spec;
                 if (spec.generator == "LINEAR_EXTRUDE" || spec.generator.empty()) {
                     auto frame = profile_frame(spec);
-                    gp_Vec axis(frame.normal);
-                    if (spec.reversed)
-                        axis.Reverse();
+                    const auto axis = extrusion_ray(spec, frame);
                     double start = spec.start_offset, length = spec.pad_length;
                     if (spec.extent == "SYMMETRIC")
                         start -= length / 2;
@@ -4031,15 +4129,20 @@ ToolBuild build_generator_tool(const ProfilePadSpec& spec,const TopoDS_Shape& in
                         for (double x : {bounds.min.x, bounds.max.x})
                             for (double y : {bounds.min.y, bounds.max.y})
                                 for (double z : {bounds.min.z, bounds.max.z}) {
-                                    double projection =
-                                        gp_Vec(frame.origin, gp_Pnt(x, y, z)).Dot(axis);
+                                    double projection = gp_Vec(frame.origin, gp_Pnt(x, y, z)).Dot(gp_Vec(frame.normal)) /
+                                                        axis.Dot(gp_Vec(frame.normal));
                                     low = std::min(low, projection);
                                     high = std::max(high, projection);
                                 }
                         const double margin = std::max(1e-5, (high - low) * 1e-6);
-                        start += low - margin;
-                        length = high - low + 2 * margin;
-                    } else if (!spec.extent.empty() && spec.extent != "FINITE" && spec.extent != "TO_PLANE" && spec.extent!="TO_NEXT" && spec.extent!="TO_SURFACE")
+                        if (directional) {
+                            length = high - start + margin;
+                            if (length <= margin) throw std::invalid_argument("THROUGH_ALL_TARGET_BEHIND");
+                        } else {
+                            start += low - margin;
+                            length = high - low + 2 * margin;
+                        }
+                    } else if (!spec.extent.empty() && spec.extent != "FINITE" && spec.extent != "TO_PLANE" && spec.extent!="TO_NEXT" && spec.extent!="TO_LAST" && spec.extent!="TO_SURFACE")
                         throw std::invalid_argument("INVALID_EXTRUDE_EXTENT");
                     auto origin = frame.origin.Translated(axis.Multiplied(start));
                     generator_spec.plane_origin = {origin.X(), origin.Y(), origin.Z()};
@@ -4048,13 +4151,18 @@ ToolBuild build_generator_tool(const ProfilePadSpec& spec,const TopoDS_Shape& in
                     generator_spec.plane_u_direction = {
                         frame.u_direction.X(), frame.u_direction.Y(), frame.u_direction.Z()};
                     generator_spec.pad_length = length;
+                    for (auto& region : generator_spec.regions) {
+                        region.source_origin.x += axis.X() * start;
+                        region.source_origin.y += axis.Y() * start;
+                        region.source_origin.z += axis.Z() * start;
+                    }
                 }
                 TopoDS_Shape stop;std::vector<NamedShape> stop_names;
-                if(spec.extent=="TO_NEXT") {
+                if(spec.extent=="TO_NEXT" || spec.extent=="TO_LAST") {
                     if(input_shape.IsNull())throw std::invalid_argument("TO_NEXT_REQUIRES_TARGET_BODY");
                     stop=input_shape;for(const auto& named:input_named)if(named.shape.ShapeType()==TopAbs_FACE)stop_names.push_back(named);
                 } else if(spec.extent=="TO_SURFACE") {
-                    if(spec.tools.size()!=1)throw std::invalid_argument("TO_SURFACE_SOURCE_REQUIRED");
+                    if(spec.tools.empty())throw std::invalid_argument("TO_SURFACE_SOURCE_REQUIRED");
                     const auto refs=frozen_loft_supports(spec);std::size_t found=0;
                     for(const auto& named:refs)if(same_ref(named.ref,{spec.termination_surface.feature_id,spec.termination_surface.output_slot,spec.termination_surface.source_ids})){stop=named.shape;stop_names.push_back(named);++found;}
                     if(found!=1)throw std::invalid_argument("TO_SURFACE_REFERENCE_UNRESOLVED");
@@ -4069,7 +4177,124 @@ ToolBuild build_generator_tool(const ProfilePadSpec& spec,const TopoDS_Shape& in
                         generator_spec.termination_normal={normal.X(),normal.Y(),normal.Z()};
                     }
                 }
-                return make_profile_tool(generator_spec,stop,stop_names);
+                return make_profile_tool(generator_spec,stop,stop_names,exact);
+}
+
+ToolBuild build_generator_tool(const ProfilePadSpec& spec, const TopoDS_Shape& stock,
+                               const std::vector<NamedShape>& stock_names,
+                               const PartRuntimeOptions* runtime, const FaceProfile* exact = nullptr) {
+    if (!spec.profile_face.feature_id.empty() && !exact) {
+        if (spec.generator != "LINEAR_EXTRUDE" || !spec.regions.empty() || !spec.profile_origins.empty() || spec.rib)
+            throw std::invalid_argument("PROFILE_FACE_CONFLICT");
+        auto prepared = spec;
+        const auto face = prepare_face_profile(prepared);
+        return build_generator_tool(prepared, stock, stock_names, runtime, &face);
+    }
+    const bool both = !spec.opposite_extent.empty();
+    if (!both && spec.opposite_offset != 0)
+        throw std::invalid_argument("OPPOSITE_OFFSET_REQUIRES_TARGET");
+    if (!both && spec.extrusion_draft == 0)
+        return build_generator_side(spec, stock, stock_names, runtime, false, exact);
+    if (spec.generator != "LINEAR_EXTRUDE" || spec.rib)
+        throw std::invalid_argument("LINEAR_EXTRUSION_REQUIRED");
+    if (!std::isfinite(spec.extrusion_draft) ||
+        std::abs(spec.extrusion_draft) >= 1.5707963267948966)
+        throw std::invalid_argument("EXTRUSION_DRAFT_INVALID");
+    auto tool = build_generator_side(spec, stock, stock_names, runtime, both, exact);
+    if (both) {
+        const bool associative = spec.opposite_extent == "TO_PLANE" || spec.opposite_extent == "TO_SURFACE" ||
+                                 spec.opposite_extent == "TO_NEXT" || spec.opposite_extent == "TO_LAST";
+        if (spec.extent == "SYMMETRIC" || spec.extent == "TWO_SIDED" ||
+            (!associative && spec.opposite_extent != "FINITE" && spec.opposite_extent != "THROUGH_ALL") ||
+            (!associative && spec.opposite_offset != 0) || !std::isfinite(spec.opposite_offset))
+            throw std::invalid_argument("OPPOSITE_LIMIT_INVALID");
+        auto back = spec;
+        back.extent = spec.opposite_extent;
+        back.pad_length = spec.second_length;
+        back.reversed = !spec.reversed;
+        back.start_offset = -spec.start_offset;
+        back.end_offset = spec.opposite_offset;
+        back.termination_surface = spec.opposite_surface;
+        back.termination_origin = spec.opposite_origin;
+        back.termination_normal = spec.opposite_normal;
+        auto other = build_generator_side(back, stock, stock_names, runtime, true, exact);
+        // The two inner caps are construction faces. Only the outer limit
+        // of the reverse extrusion supplies the final start cap and rim.
+        auto inner = [](const auto& ref) { return ref.output_slot.rfind("START_", 0) == 0; };
+        auto reverse_role = [](auto& ref) {
+            if (ref.output_slot.rfind("END_", 0) == 0)
+                ref.output_slot.replace(0, 4, "START_");
+        };
+        tool.named.erase(std::remove_if(tool.named.begin(), tool.named.end(),
+                                        [&](const auto& n) { return inner(n.ref); }),
+                         tool.named.end());
+        tool.generated.erase(std::remove_if(tool.generated.begin(), tool.generated.end(),
+                                            [&](const auto& n) { return inner(n.result); }),
+                             tool.generated.end());
+        for (auto& n : other.named) {
+            if (inner(n.ref))
+                continue;
+            reverse_role(n.ref);
+            tool.named.push_back(std::move(n));
+        }
+        for (auto& n : other.generated) {
+            if (n.result.output_slot.rfind("END_", 0) != 0)
+                continue;
+            reverse_role(n.result);
+            tool.generated.push_back(std::move(n));
+        }
+        BRepAlgoAPI_Fuse join;
+        TopTools_ListOfShape left, right;
+        left.Append(tool.shape);
+        right.Append(other.shape);
+        join.SetArguments(left);
+        join.SetTools(right);
+        join.SetNonDestructive(Standard_True);
+        join.Build();
+        if (!join.IsDone() || join.Shape().IsNull())
+            throw std::invalid_argument("EXTRUSION_LIMIT_JOIN_FAILED");
+        auto names = map_named_shapes(tool.named, join, join.Shape());
+        auto joined = unify_faces(join.Shape(), names, spec.feature_id, nullptr, true);
+        tool.shape = joined.shape;
+        tool.named = std::move(joined.named);
+        tool.generated.insert(tool.generated.end(), joined.derived.begin(), joined.derived.end());
+    }
+    if (spec.extrusion_draft != 0) {
+        const auto frame = profile_frame(spec);
+        const auto ray = extrusion_ray(spec, frame);
+        const gp_Pln neutral(frame.origin.Translated(ray.Multiplied(spec.start_offset)),
+                             frame.normal);
+        const char* stage = "EXTRUSION_DRAFT_FACE_FAILED";
+        try {
+            BRepOffsetAPI_DraftAngle taper(tool.shape);
+            TopTools_IndexedMapOfShape sides;
+            for (const auto& n : tool.named) {
+                if (n.ref.output_slot.rfind("SIDE_FROM_PROFILE_EDGE/", 0) != 0 ||
+                    n.shape.ShapeType() != TopAbs_FACE || sides.Contains(n.shape))
+                    continue;
+                const auto face = TopoDS::Face(n.shape);
+                taper.Add(face, gp_Dir(ray), spec.extrusion_draft, neutral);
+                if (!taper.AddDone())
+                    throw std::invalid_argument("EXTRUSION_DRAFT_FACE_FAILED");
+                sides.Add(face);
+                for (const auto& connected : taper.ModifiedFaces())
+                    sides.Add(connected);
+            }
+            if (sides.IsEmpty())
+                throw std::invalid_argument("EXTRUSION_DRAFT_SIDES_MISSING");
+            stage = "EXTRUSION_DRAFT_BUILD_FAILED";
+            taper.Build();
+            if (!taper.IsDone() || taper.Shape().IsNull() ||
+                !BRepCheck_Analyzer(taper.Shape()).IsValid())
+                throw std::invalid_argument("EXTRUSION_DRAFT_FAILED");
+            stage = "EXTRUSION_DRAFT_HISTORY_FAILED";
+            tool.named = map_named_shapes(tool.named, taper, taper.Shape());
+            tool.shape = taper.Shape();
+        } catch (const Standard_Failure&) {
+            throw std::invalid_argument(stage);
+        }
+    }
+    return tool;
 }
 
 bool reexecution_generator(const std::string& type) {
@@ -4080,6 +4305,13 @@ ProfilePadSpec reexecution_definition(const ProfilePadSpec& source,const Profile
  out.feature_id=pattern.feature_id+"/reexecution/"+std::to_string(member.slot)+"/"+source.feature_id;
  const auto point=[&](const Vec3& value){const auto p=gp_Pnt(value.x,value.y,value.z).Transformed(transform);return Vec3{p.X(),p.Y(),p.Z()};};
  const auto direction=[&](const Vec3& value,bool normal){gp_Vec d(value.x,value.y,value.z);d.Transform(transform);if(normal&&reflection)d.Reverse();return Vec3{d.X(),d.Y(),d.Z()};};
+ if (!source.profile_face.feature_id.empty()) throw std::invalid_argument("PROFILE_FACE_REEXECUTION_UNSUPPORTED");
+ for(auto& region:out.regions) {
+     region.source_origin=point(region.source_origin);
+     region.source_normal=direction(region.source_normal,true);
+     region.source_u=direction(region.source_u,false);
+ }
+ out.extrusion_direction=direction(source.extrusion_direction,true);
  const auto frame=profile_frame(source);out.plane_origin=point({frame.origin.X(),frame.origin.Y(),frame.origin.Z()});out.plane_normal=direction({frame.normal.X(),frame.normal.Y(),frame.normal.Z()},true);out.plane_u_direction=direction({frame.u_direction.X(),frame.u_direction.Y(),frame.u_direction.Z()},false);
  if(reflection&&(source.generator=="LINEAR_EXTRUDE"||source.generator=="REVOLVE"||source.generator=="HOLE"))out.reversed=!out.reversed;
  for(auto& p:out.hole_positions){p.origin=point(p.origin);p.normal=direction(p.normal,true);p.u_direction=direction(p.u_direction,false);}
@@ -5724,13 +5956,17 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
         check_cancel();
         const auto exact_started=std::chrono::steady_clock::now();
         try {
-            if(spec.extent=="TO_PLANE"||spec.extent=="TO_NEXT"||spec.extent=="TO_SURFACE") {
+            if ((!spec.opposite_extent.empty() || spec.opposite_offset != 0 || spec.extrusion_draft != 0 ||
+                 spec.extrusion_direction.x != 0 || spec.extrusion_direction.y != 0 || spec.extrusion_direction.z != 0) &&
+                (spec.generator != "LINEAR_EXTRUDE" || spec.rib))
+                throw std::invalid_argument("LINEAR_EXTRUSION_REQUIRED");
+            if(spec.extent=="TO_PLANE"||spec.extent=="TO_NEXT" || spec.extent=="TO_LAST"||spec.extent=="TO_SURFACE") {
                 if(spec.generator!="LINEAR_EXTRUDE" && spec.generator!="HOLE" && !spec.generator.empty())throw std::invalid_argument("TO_PLANE_REQUIRES_LINEAR_EXTRUDE");
                 if(spec.body_operation!="ADD" && spec.body_operation!="NEW_BODY" && spec.body_operation!="REMOVE")throw std::invalid_argument("TO_PLANE_OPERATION_UNSUPPORTED");
             }
             if(!std::isfinite(spec.start_offset)||!std::isfinite(spec.end_offset))throw std::invalid_argument("EXTRUDE_OFFSET_INVALID");
             if((spec.start_offset!=0||spec.end_offset!=0)&&(spec.generator!="LINEAR_EXTRUDE"&&!spec.generator.empty()))throw std::invalid_argument("EXTRUDE_OFFSET_REQUIRES_LINEAR_EXTRUDE");
-            if(spec.end_offset!=0&&spec.extent!="TO_PLANE"&&spec.extent!="TO_NEXT"&&spec.extent!="TO_SURFACE")throw std::invalid_argument("END_OFFSET_REQUIRES_ASSOCIATED_TERMINATION");
+            if(spec.end_offset!=0&&spec.extent!="TO_PLANE"&&spec.extent!="TO_NEXT" && spec.extent!="TO_LAST"&&spec.extent!="TO_SURFACE")throw std::invalid_argument("END_OFFSET_REQUIRES_ASSOCIATED_TERMINATION");
             if(spec.start_offset!=0&&spec.extent=="THROUGH_ALL")throw std::invalid_argument("THROUGH_ALL_START_OFFSET_UNSUPPORTED");
             const auto input_shape = result;
             const auto input_id = result_id;
@@ -5936,7 +6172,7 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
             }
             topology_history_complete = topology_history_complete && tool.topology_history_complete;
             const bool reusable_tool = !modifier && !split_owner && !split_output && spec.generator!="BOOLEAN" && !pattern_output &&
-                spec.extent!="TO_PLANE" && spec.extent!="TO_NEXT" && spec.extent!="TO_SURFACE" && (spec.extent!="THROUGH_ALL" || spec.generator=="HOLE") &&
+                (spec.opposite_extent.empty() || spec.opposite_extent=="FINITE") && spec.extent!="TO_PLANE" && spec.extent!="TO_NEXT" && spec.extent!="TO_LAST" && spec.extent!="TO_SURFACE" && (spec.extent!="THROUGH_ALL" || spec.generator=="HOLE") &&
                 (spec.generator!="HOLE" || spec.extent=="BLIND" || spec.extent=="THROUGH_ALL") && !tool.shape.IsNull();
             if (required_pattern_tools.count(spec.feature_id) && !reusable_tool)
                 throw std::invalid_argument("PATTERN_INDEPENDENT_TOOL_UNAVAILABLE");

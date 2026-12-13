@@ -55,6 +55,21 @@ func featureInputs(f Feature) []featureInput {
 		}
 	}
 	add("PROFILE", f.Profile, "", f.ProfileMemberSlot)
+	for _, p := range f.AdditionalProfiles {
+		add("PROFILE", p.SketchID, "", nil)
+	}
+	if f.OppositePlaneID != "" {
+		out = append(out, featureInput{Role: "OPPOSITE_PLANE", EntityKind: "PLANE", FeatureID: f.OppositePlaneID})
+	}
+	for _, item := range []struct {
+		role string
+		pick *FeatureSelection
+	}{{"OPPOSITE_PLANE", f.OppositePlane}, {"OPPOSITE_SURFACE", f.OppositeSurface}, {"PROFILE_FACE", f.ProfileFace}} {
+		if p := item.pick; p != nil {
+			add(item.role, p.Selection.Anchor.FeatureID, "", nil)
+			add("STAGE", p.SourceFeatureID, "", nil)
+		}
+	}
 	if f.Sweep != nil {
 		if f.Sweep.Path.Geometry != nil {
 			add("SWEEP_PATH", geometryInputFeatureID(*f.Sweep.Path.Geometry), "", nil)

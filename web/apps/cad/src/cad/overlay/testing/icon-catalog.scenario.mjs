@@ -6,6 +6,17 @@ try{
  const {compileIconCatalog}=await server.ssrLoadModule('/src/cad/overlay/icon-catalog.ts');
  const {treeNodeIcon}=await server.ssrLoadModule('/src/features/workbench/tree-node-descriptors.tsx');
  const {treeData}=await server.ssrLoadModule('/src/features/workbench/workbench-tree-model.tsx');
+ for(const [diagnostic,label] of Object.entries({
+  INPUT_REFERENCE_MISSING:'输入已删除，请重新指定',UNRESOLVED_EXTERNAL:'外部投影失效，请重连或移除投影',
+  PROFILE_HOLE_OPEN:'内孔未闭合，请修复草图',PROFILE_REGION_MISSING:'轮廓已变化，请重选区域',
+  PROFILE_REGION_AMBIGUOUS:'轮廓已变化，请重选区域',TO_PLANE_TARGET_UNRESOLVED:'终止平面失效，请重新指定',
+  OTHER:'计算失败'
+ })) {
+  for(const evaluationStatus of ['FAILED','BLOCKED']){
+   const icon=treeNodeIcon({kind:'FEATURE',evaluationStatus,diagnostic:'feature: '+diagnostic});
+   assert.equal(icon.props.children[1].props['aria-label'],'状态 '+(evaluationStatus==='BLOCKED'?'上游失败':label));
+  }
+ }
  validateCatalog(builtinCatalog);
  const {SKETCH_CONSTRAINT_DEFINITIONS}=await server.ssrLoadModule('/src/cad/sketch/sketch-constraint-definition.ts');
  const key=icon=>icon.props.children[0].props.children.props.name;

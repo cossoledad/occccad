@@ -3,6 +3,7 @@
 package control
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"reflect"
@@ -341,12 +342,16 @@ func TestSketchSupportUpstreamGeometryFailureThroughRouter(t *testing.T) {
 	})
 	apply(workspace.CommandRequest{Type: "CREATE_SKETCH", TargetKind: "FACE", VersionID: view.Document.VersionID, GeometryKey: face.GeometryKey, TopologyID: face.LocalID})
 	sketch := view.Part.Features[len(view.Part.Features)-1]
+	apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch.ID, Operations: []workspace.SketchOperation{{Type: "ADD_EXTERNAL_GEOMETRY", ExternalID: "projection", SourceVersionID: view.Document.VersionID, DatumReference: &workspace.DatumReference{Kind: "AXIS_SYSTEM", EntityID: view.Part.AxisSystems[0].ID, Axis: "X"}}}})
 	broken := fillet
 	broken.Length = 1000
 	apply(workspace.CommandRequest{Type: "EDIT_FEATURE", TargetID: fillet.ID, ExpectedFeatureDigest: findP6FeatureDigest(t, view.StructureTree, fillet.ID), Feature: &broken})
 	for _, f := range view.Part.Features {
 		if f.ID == fillet.ID && f.EvaluationStatus != "FAILED" {
 			t.Fatal("actual source not failed")
+		}
+		if f.ID == sketch.ID && (len(f.Sketch.ExternalGeometry) != 1 || f.Sketch.ExternalGeometry[0].Status != "UNRESOLVED_EXTERNAL" || f.Sketch.ExternalGeometry[0].Snapshot != nil) {
+			t.Fatal("expected an unresolved projection without stale geometry")
 		}
 		if f.ID == sketch.ID && (f.EvaluationStatus != "BLOCKED" || f.Sketch.Support.Status != "BLOCKED" || !strings.Contains(f.Sketch.Support.Diagnostic, fillet.ID)) {
 			t.Fatal("upstream failure misreported as missing support", f)
@@ -417,5 +422,87 @@ func TestSketchSupportUpstreamGeometryFailureThroughRouter(t *testing.T) {
 	apply(draw)
 	if math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, view))-1000) > 1e-6 {
 		t.Fatal("independent sketch edit failed to regenerate the new Body")
+	}
+
+	// Neither consumer is the failed Body owning the shared sketch.
+	extrude.PreviewID = ""
+	extrude.RequestID += "-another"
+	extrude.Length = 3
+	apply(extrude)
+	head := view.Document.VersionID
+	draw.PreviewID = ""
+	draw.RequestID += "-third"
+	draw.Operations = []workspace.SketchOperation{{Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: 70, Y: 30}, Second: &workspace.SketchPoint2{X: 80, Y: 40}}}
+	for _, ctx := range []context.Context{t.Context(), workspace.WithColdEvaluation(t.Context())} {
+		draw.RequestID += "-run"
+		preview, err = service.PreviewCommand(ctx, view.Document.ID, draw)
+		if err != nil || preview.Artifact == nil || len(preview.OutputArtifacts) != 1 || preview.BaseVersionID != head {
+			t.Fatal("expected exactly two consumer previews", err)
+		}
+		outputs := map[string]float64{}
+		for _, a := range []*workspace.Artifact{preview.Artifact, preview.OutputArtifacts[0]} {
+			outputs[a.BodyID] = measuredArtifactVolume(t, a)
+		}
+		if math.Abs(outputs[view.Part.Bodies[1].ID]-1500) > 1e-6 || math.Abs(outputs[view.Part.Bodies[2].ID]-900) > 1e-6 {
+			t.Fatal("wrong consumer outputs", outputs)
+		}
+	}
+	if current, err := service.GetDocument(t.Context(), view.Document.ID, p6Actor); err != nil || current.Document.VersionID != head {
+		t.Fatal("preview wrote Head", err)
+	}
+	draw.PreviewID = preview.PreviewID
+	apply(draw)
+	if view.Part.Bodies[0].GeometryKey != "" || math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, view))-900) > 1e-6 {
+		t.Fatal("commit diverged from preview")
+	}
+	after := view.Part.Features[len(view.Part.Features)-2]
+	input, err := service.GetFeatureInput(t.Context(), view.Document.ID, workspace.FeatureInputRequest{VersionID: view.Document.VersionID, AfterFeatureID: after.ID, BodyID: after.BodyID})
+	if err != nil || input.Artifact.GeometryKey == "" {
+		t.Fatal("independent insertion stage", err)
+	}
+	insert := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-insert", Type: "CREATE_SKETCH", BodyID: after.BodyID, AfterFeatureID: after.ID, VersionID: view.Document.VersionID, GeometryKey: input.Artifact.GeometryKey, Plane: "XY"}
+	preview, err = service.PreviewCommand(t.Context(), view.Document.ID, insert)
+	if err != nil || preview.Artifact == nil || preview.Artifact.BodyID != after.BodyID {
+		t.Fatal("independent insertion preview", err)
+	}
+	insert.PreviewID = preview.PreviewID
+	apply(insert)
+	if view.Part.Bodies[0].GeometryKey != "" || view.Part.Bodies[1].GeometryKey == "" || view.Part.Bodies[2].GeometryKey == "" {
+		t.Fatal("insertion confused independent and failed bodies")
+	}
+
+	// A shared edit invalidates one explicit set, while both whole-sketch
+	// consumers still have exact material. Report the loss beside their previews.
+	apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: free.ID, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: "extra", Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{X: 100, Y: 30}, Radius: 3}}}})
+	extrude.RequestID += "-explicit"
+	extrude.ProfileSelection = &workspace.ProfileRegionSelection{Mode: "REGIONS", RegionIDs: view.SketchAnalyses[free.ID].RegionIDs}
+	apply(extrude)
+	explicit := view.Part.Features[len(view.Part.Features)-1]
+	draw.PreviewID = ""
+	draw.RequestID += "-partial"
+	draw.AnalyzeSketchPreview = true
+	draw.Operations = []workspace.SketchOperation{{Type: "DELETE_ENTITIES", EntityIDs: []string{"extra"}}}
+	preview, err = service.PreviewCommand(t.Context(), view.Document.ID, draw)
+	if err != nil || len(preview.RepairRequired) != 1 || preview.RepairRequired[0].FeatureID != explicit.ID || preview.Artifact == nil || len(preview.OutputArtifacts) != 1 {
+		t.Fatal("expected two healthy consumers and one missing region", err, preview.RepairRequired)
+	}
+	draw.PreviewID = preview.PreviewID
+	apply(draw)
+	if view.Part.Bodies[3].GeometryKey != "" || view.Part.Features[len(view.Part.Features)-1].EvaluationStatus != "FAILED" {
+		t.Fatal("missing region retained material")
+	}
+	for _, a := range []*workspace.Artifact{preview.Artifact, preview.OutputArtifacts[0]} {
+		found := false
+		for _, body := range view.Part.Bodies {
+			if body.ID == a.BodyID && body.GeometryKey != "" {
+				found = true
+				if math.Abs(measuredArtifactVolume(t, a)-measuredArtifactVolume(t, view.Artifacts[body.GeometryKey])) > 1e-6 {
+					t.Fatal("mixed preview volume diverged")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("healthy consumer lost on commit")
+		}
 	}
 }

@@ -93,4 +93,16 @@ func TestPartTreeLocalizesOnlyBodyIssues(t *testing.T) {
 	if v.StructureTree.Health != health["v"] {
 		t.Fatal("Part-level failure disappeared")
 	}
+	previous = clonePartModel(m)
+	m.Features = append(m.Features, Feature{ID: "independent", Type: "SKETCH", BodyID: m.ActiveBodyID})
+	if !inheritedPartFailures(previous, m) {
+		t.Fatal("unchanged datum failure blocked independent work")
+	}
+	m.DatumPoints[len(m.DatumPoints)-1].EvaluationStatus = "BLOCKED"
+	if inheritedPartFailures(previous, m) {
+		t.Fatal("change of failure status was ignored")
+	}
+	if inheritedPartFailures(previous, newPartModel()) {
+		t.Fatal("error without a failed definition was ignored")
+	}
 }

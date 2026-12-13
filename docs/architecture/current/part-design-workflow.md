@@ -31,7 +31,7 @@ Body、几何图形集、Feature 和用户参考元素共用属性、组织及�
 
 模型和不可变 Revision 是业务真相，B-Rep、Naming、Visual 是派生制品。预览不写历史，只有匹配当前 Revision、Root/Variant、occurrence 和意图的权威候选可提交；取消与迟到结果不能恢复旧候选。写入沿 Domain Command、ChangeSet/CAS 与补偿历史执行。
 
-上游变化可留下可检查的 FAILED/BLOCKED 定义。依赖查看给出实际消费者；健康历史仅供对照，修复在当前合法输入上替换/移除引用，保留 Feature、Body、参数及历史位置。旧成功显示只供导航。
+上游变化可留下可检查的 FAILED/BLOCKED 定义。依赖查看给出实际消费者；健康历史仅供对照，修复在当前合法输入上替换/移除引用，保留 Feature、Body、参数及历史位置。视区只显示当前版本的有效结果。局部故障收在对应 Body，独立实体可继续建模。历史对照需要显式进入。
 
 历史创建使用冻结前缀和实际 Body 阶段。直接 READY 的 Product ContextVariant 编辑还需验证独立默认构型及受影响 occurrence；深层、PINNED、非 READY 和跨 Body 创建的边界见对应领域页。
 

@@ -2865,30 +2865,6 @@ func (service *Service) applyDomainMutation(ctx context.Context, documentID stri
 	return nil
 }
 
-func firstUnresolvedExternal(model PartModel) (SketchExternalGeometry, bool) {
-	for _, feature := range model.Features {
-		if feature.Sketch == nil {
-			continue
-		}
-		for _, external := range feature.Sketch.ExternalGeometry {
-			if external.Status != "CONNECTED" || external.Snapshot == nil {
-				return external, true
-			}
-		}
-	}
-	return SketchExternalGeometry{}, false
-}
-
-func unresolvedExternalRevisionOutcome(model PartModel) (geometryKey, revisionState, evaluationStatus string, unresolved bool) {
-	if _, unresolved = firstUnresolvedExternal(model); !unresolved {
-		return "", "", "", false
-	}
-	// A dependency snapshot key identifies the upstream prefix used for
-	// resolution; it is not the final shape of this Revision. Persisting it as
-	// the Revision artifact would violate model/visualization provenance.
-	return "", "FAILED", "FAILED", true
-}
-
 func assemblyConstraintSolveIntent(command modelcore.DomainCommand, model ProductModel) *geometry.AssemblySolveIntent {
 	var first, second string
 	switch command.TypeURI {

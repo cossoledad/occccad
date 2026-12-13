@@ -98,6 +98,9 @@ func ensureFeatureParameters(model *PartModel) {
 		for _, p := range append(extrudeParameters(feature), thinWallParameters(feature)...) {
 			add(feature.ID, p.slot, p.label, "mm", p.value, modelcore.LengthDimension, false)
 		}
+		if feature.ExtrusionDraft != nil {
+			add(feature.ID, "extrusionDraft", "Extrusion draft", "deg", *feature.ExtrusionDraft, modelcore.AngleDimension, false)
+		}
 		if featureHasDrivingLength(feature) {
 			add(feature.ID, "length", "Length", "mm", feature.Length, modelcore.LengthDimension, false)
 		}
@@ -109,7 +112,7 @@ func ensureFeatureParameters(model *PartModel) {
 		}
 		if feature.Type == "REVOLVE" && feature.Extent == "TWO_SIDED" {
 			add(feature.ID, "angle2", "Second angle", "deg", feature.Angle2, modelcore.AngleDimension, false)
-		} else if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
+		} else if hasSecondLength(feature) || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
 			add(feature.ID, "length2", "Second length", "mm", feature.Length2, modelcore.LengthDimension, false)
 		}
 		if feature.Sketch != nil {
@@ -521,11 +524,20 @@ func validateAndResolvePartParameters(model *PartModel) error {
 		}
 		for _, p := range extrudeParameters(*feature) {
 			v := values["parameter:"+feature.ID+":"+p.slot].SIValue * 1000
-			if p.slot == "startOffset" {
+			if p.slot == "oppositeOffset" {
+				feature.OppositeOffset = v
+			} else if p.slot == "startOffset" {
 				feature.StartOffset = v
 			} else {
 				feature.EndOffset = v
 			}
+		}
+		if feature.ExtrusionDraft != nil {
+			v, e := quantityInDisplayUnit(values["parameter:"+feature.ID+":extrusionDraft"], "deg")
+			if e != nil || !(v > -90 && v < 90) {
+				return fmt.Errorf("%w: EXTRUSION_DRAFT_INVALID", ErrValidation)
+			}
+			feature.ExtrusionDraft = &v
 		}
 		if featureHasDrivingLength(*feature) {
 			feature.Length = values["parameter:"+feature.ID+":length"].SIValue * 1000
@@ -550,7 +562,7 @@ func validateAndResolvePartParameters(model *PartModel) error {
 			if err != nil || !positiveFinite(feature.Angle2) || feature.Angle+feature.Angle2 > 360+1e-10 {
 				return fmt.Errorf("%w: REVOLVE_SECOND_ANGLE_INVALID", ErrValidation)
 			}
-		} else if feature.Extent == "TWO_SIDED" || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
+		} else if hasSecondLength(*feature) || feature.ChamferMode == "TWO_DISTANCES" || feature.FilletMode == "VARIABLE_MIDPOINT" {
 			feature.Length2 = values["parameter:"+feature.ID+":length2"].SIValue * 1000
 			if !positiveFinite(feature.Length2) {
 				return fmt.Errorf("%w: invalid second length", ErrValidation)
@@ -700,7 +712,7 @@ func validatePartStructure(model PartModel) error {
 		}
 		if isSolidGenerator(feature.Type) {
 			profile, exists := features[feature.Profile]
-			if !exists || !strings.Contains(strings.ToUpper(profile.Type), "SKETCH") {
+			if feature.ProfileFace == nil && (!exists || !strings.Contains(strings.ToUpper(profile.Type), "SKETCH")) {
 				return fmt.Errorf("%w: solid feature %s requires an earlier sketch profile %s", ErrValidation, feature.ID, feature.Profile)
 			}
 			operation := strings.ToUpper(feature.Operation)
@@ -711,6 +723,11 @@ func validatePartStructure(model PartModel) error {
 		if feature.Pattern != nil && feature.Pattern.Kind == "MIRROR" && feature.Pattern.MirrorPlaneID != "" {
 			if _, exists := datums[feature.Pattern.MirrorPlaneID]; !exists {
 				return fmt.Errorf("%w: mirror datum plane missing", ErrValidation)
+			}
+		}
+		if feature.OppositePlaneID != "" {
+			if _, ok := datums[feature.OppositePlaneID]; !ok {
+				return fmt.Errorf("%w: opposite datum plane missing", ErrValidation)
 			}
 		}
 		if feature.Extent == "TO_PLANE" && feature.TerminationPlaneID != "" {
@@ -958,7 +975,9 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 			continue
 		}
 		if isSolidGenerator(feature.Type) {
-			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("profile:" + feature.Profile), Target: key, Kind: modelcore.ReadGeometry})
+			for _, input := range sketchProfileInputs(feature) {
+				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("profile:" + input.SketchID), Target: key, Kind: modelcore.ReadGeometry})
+			}
 			if bodyTipFeatureID != "" {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("feature:" + bodyTipFeatureID), Target: key, Kind: modelcore.ReadGeometry})
 			}
@@ -1115,8 +1134,13 @@ func buildPartGraph(model PartModel) (*modelcore.DependencyGraph, error) {
 				edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("datum:" + p.MirrorPlaneID), Target: key, Kind: modelcore.ReadGeometry})
 			}
 		}
-		if feature.TerminationSurface != nil {
-			p := feature.TerminationSurface
+		if feature.OppositePlaneID != "" {
+			edges = append(edges, modelcore.DependencyEdge{Source: modelcore.DependencyKey("datum:" + feature.OppositePlaneID), Target: key, Kind: modelcore.ReadGeometry})
+		}
+		for _, p := range []*FeatureSelection{feature.TerminationSurface, feature.OppositeSurface, feature.OppositePlane, feature.ProfileFace} {
+			if p == nil {
+				continue
+			}
 			source := p.SourceFeatureID
 			if tip := bodyTips[p.Selection.SourceBodyID]; tip != "" {
 				source = tip

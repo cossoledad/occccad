@@ -682,6 +682,8 @@ message ProfileLoop {
 }
 
 message ProfileRegion {
+    // Present for additional coplanar sketches. Exact curves stay in their source coordinates.
+    SketchProjectionFrame source_frame = 4;
     string id = 1;
     ProfileLoop outer = 2;
     repeated ProfileLoop holes = 3;
@@ -777,7 +779,7 @@ message ProfilePadSpec {
     string profile_feature_id = 17;
     repeated BodyToolInput tools = 18;
     // HOLE uses BLIND, directional THROUGH_ALL or TO_PLANE from its start plane.
-    string extent = 19; // FINITE | TWO_SIDED | SYMMETRIC | THROUGH_ALL (REMOVE only) | TO_PLANE | TO_NEXT | TO_SURFACE
+    string extent = 19; // FINITE | TWO_SIDED | SYMMETRIC | THROUGH_ALL (REMOVE only) | TO_PLANE | TO_NEXT | TO_LAST | TO_SURFACE
     double second_length = 20;
     repeated SemanticTopologyRef selections = 21;
     Vec3 neutral_origin = 22;
@@ -822,6 +824,15 @@ message ProfilePadSpec {
     // Subset of selections. When present, second_length is the radius of these
     // edges, not the midpoint radius of a single variable-radius fillet.
     repeated SemanticTopologyRef secondary_fillet_edges = 56;
+    // Linear extrusion only. Distances follow the normalized, directed ray.
+    Vec3 extrusion_direction = 57;
+    double extrusion_draft = 58; // signed radians, neutral at the profile
+    string opposite_extent = 59;
+    Vec3 opposite_origin = 60;
+    Vec3 opposite_normal = 61;
+    double opposite_offset = 62;
+    SemanticTopologyRef opposite_surface = 63;
+    SemanticTopologyRef profile_face = 64;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
 
 

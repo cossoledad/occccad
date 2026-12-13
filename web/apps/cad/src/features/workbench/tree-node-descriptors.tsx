@@ -82,6 +82,16 @@ const geometryKinds=new Set('LINE CIRCLE ARC SPLINE POINT_ON_CURVE EXTRACT BOUND
 const geometryKind=(type:string)=>geometryKinds.has(type)?'geometry.'+type.toLowerCase().replaceAll('_','-'):undefined;
 const glyphs:Record<string,string>={GROUND:'ground',REVOLUTE:'joint-revolute',PRISMATIC:'joint-prismatic',CYLINDRICAL:'joint-cylindrical',PLANAR:'joint-planar',RIGID:'joint-rigid',SPHERICAL:'joint-spherical',ELLIPSE:'ellipse',ELLIPTICAL_ARC:'elliptical-arc',CONCENTRIC:'concentric',COLLINEAR:'parallel',MIDPOINT:'midpoint',POINT_ON_OBJECT:'point-on-object',MAJOR_RADIUS:'radius',MINOR_RADIUS:'radius',POINT:'point',SKETCH:'sketch',SOLID_PATTERN:'pattern',SKETCH_PATTERN:'pattern',COINCIDENT:'coincident',PARALLEL:'parallel',PERPENDICULAR:'perpendicular',TANGENT:'tangent',FIXED:'fixed',EQUAL:'equal',HORIZONTAL:'horizontal',VERTICAL:'vertical',ANGLE:'angle',RADIUS:'radius',DIAMETER:'diameter',DISTANCE:'distance',LENGTH:'length',SYMMETRY:'symmetry',IMPORT_BODY:'import',IMPORTED:'import'};
 
+function featureFailureLabel(diagnostic = "") {
+ if (diagnostic.includes("INPUT_REFERENCE_MISSING")) return "输入已删除，请重新指定";
+ if (diagnostic.includes("UNRESOLVED_EXTERNAL")) return "外部投影失效，请重连或移除投影";
+ if (diagnostic.includes("PROFILE_HOLE_OPEN")) return "内孔未闭合，请修复草图";
+ if (/PROFILE_REGION_(MISSING|AMBIGUOUS)/.test(diagnostic)) return "轮廓已变化，请重选区域";
+ if (diagnostic.includes("TO_PLANE_TARGET_UNRESOLVED")) return "终止平面失效，请重新指定";
+ if (diagnostic.includes("FILLET_BOUNDARY_CORNER_CLOSURE_NO_MATERIAL")) return "圆角超出可用材料，请减小半径或调整选边";
+ return "计算失败";
+}
+
 export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'diagnostic'|'evaluationStatus'|'operation'|'entityType'|'suppressed'|'connectionStatus'|'currencyStatus'>,hint?:string,feature?:Pick<Feature,'geometry'|'sketch'>):ReactNode {
  const type=feature?.geometry?.kind??node.entityType??node.kind;
  const command=featureCommands[type]??geometryKind(type);
@@ -92,7 +102,7 @@ export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'di
  const name=node.kind==='SPATIAL_ANALYSIS'?(type==='SECTION'?'section':type==='STATIC_INTERFERENCE'?'interference':'measurement'):assembly?assemblyGlyph:['PAD','LINEAR_EXTRUDE'].includes(type)&&node.operation==='REMOVE'?'pocket':glyph;
  const typeIcon=<CadIcon name={name}/>;
  let label='',color='',badge:ReactNode;
- if(!node.suppressed && feature?.sketch?.support.status==="FAILED_SUPPORT"){label="草图支撑丢失";color='var(--color-danger)';badge=<ExclamationCircleOutlined/>;}
+ if(!node.suppressed && feature?.sketch?.support.status==="FAILED_SUPPORT"){label=feature.sketch.support.diagnosticCode==="INPUT_REFERENCE_MISSING"?"输入已删除，请重新指定":"草图支撑丢失";color='var(--color-danger)';badge=<ExclamationCircleOutlined/>;}
  else if(node.health && node.health.severity !== 'NORMAL'){
   const error = node.health.severity === 'ERROR';
   label = [error ? '错误' : '警告', node.health.message].filter(Boolean).join(' · ');
@@ -102,7 +112,7 @@ export function treeNodeIcon(node:Pick<DocumentStructureNode,'kind'|'health'|'di
  else if(node.kind==='SPATIAL_ANALYSIS'||node.kind==='MEASUREMENT'){const status=node.currencyStatus??node.evaluationStatus;label=status==='CURRENT'?'已更新':status==='BROKEN'?'来源不可用':status==='UNKNOWN'?'状态暂不可用':status==='MISSING'?'尚无结果':'待更新';color=status==='CURRENT'?'var(--color-success)':status==='BROKEN'?'var(--color-danger)':'var(--color-warning)';badge=status==='CURRENT'?<CheckCircleOutlined/>:status==='BROKEN'?<CloseCircleOutlined/>:<SyncOutlined/>}
  else if(node.suppressed){label='已抑制';color='var(--color-text-secondary)';badge=<PauseCircleOutlined/>}
  else if(node.evaluationStatus==='FAILED'||node.evaluationStatus==='BLOCKED'){label=node.evaluationStatus==='BLOCKED'?'上游失败':
-  node.diagnostic?.includes("FILLET_BOUNDARY_CORNER_CLOSURE_NO_MATERIAL")?"圆角超出可用材料，请减小半径或调整选边":"计算失败";color='var(--color-danger)';badge=<ExclamationCircleOutlined/>}
+  featureFailureLabel(node.diagnostic);color='var(--color-danger)';badge=<ExclamationCircleOutlined/>}
  else if(assembly){const status=assemblyStatusFromDiagnostic(node.evaluationStatus??node.diagnostic),detail=ASSEMBLY_CONSTRAINT_STATUS[status];label=detail.label;color=detail.color;badge=status==='VERIFIED'?<CheckCircleOutlined/>:status==='BROKEN'?<CloseCircleOutlined/>:status==='IMPOSSIBLE'?<ExclamationCircleOutlined/>:<SyncOutlined/>}
  else if(['CONFLICTING','OVER_CONSTRAINED','INCONSISTENT'].includes(node.diagnostic??'')){label='约束冲突';color='var(--color-danger)';badge=<ExclamationCircleOutlined/>}
  else if(node.diagnostic==='REDUNDANT'){label='约束冗余';color='var(--color-warning)';badge=<InfoCircleOutlined/>}

@@ -161,19 +161,13 @@ func evaluatePartDocument(ctx context.Context, service *Service, input documentE
 							return err
 						}
 					}
-					if feature.ID == edit.FeatureID && feature.Extent == "TO_PLANE" && !feature.Suppressed {
-						if _, _, err := service.resolveReferencedPlane(ctx, prepared.requestID+"/validate-termination", model, feature.ID, feature.TerminationPlaneID, feature.TerminationPlane); err != nil {
+					if feature.ID == edit.FeatureID && linearExtrudeFeature(feature) && !feature.Suppressed {
+						if err := service.extrusionReferences(ctx, prepared.requestID+"/validate-extrusion", model, feature, &geometry.ProfilePad{}); err != nil {
 							return err
 						}
 					}
-					if feature.ID == edit.FeatureID && feature.Extent == "TO_SURFACE" && !feature.Suppressed {
-						if _, _, err := service.resolveTerminationSurface(ctx, prepared.requestID+"/validate-termination", model, feature); err != nil {
-							return err
-						}
-					}
-
-					if feature.ID == edit.FeatureID && isSolidGenerator(feature.Type) && (feature.ThinWall != nil || feature.ProfileSelection != nil && feature.ProfileSelection.Mode == "REGIONS") && !feature.Suppressed {
-						if _, _, err := service.featureProfileRegions(ctx, model, feature, prepared.requestID+"/validate-profile"); err != nil {
+					if feature.ID == edit.FeatureID && isSolidGenerator(feature.Type) && (len(feature.AdditionalProfiles) > 0 || feature.ThinWall != nil || feature.ProfileSelection != nil && feature.ProfileSelection.Mode == "REGIONS") && !feature.Suppressed {
+						if _, _, _, err := service.generatorProfileRegions(ctx, model, feature, prepared.requestID+"/validate-profile"); err != nil {
 							return err
 						}
 					}
@@ -187,7 +181,11 @@ func evaluatePartDocument(ctx context.Context, service *Service, input documentE
 			}
 			finishGeometry := perf.Start(ctx, "geometry-evaluate")
 			if requiresOrderedEvaluation(prepared.command) {
-				err = service.evaluateOrderedBodies(ctx, documentID, prepared.requestID, &model, orderMutationBlocker(prepared.command))
+				err = service.evaluateOrderMutation(ctx, documentID, prepared.requestID, &model, beforeModel, prepared, changes.ImpactSeeds)
+				if err != nil {
+					finishGeometry()
+					return err
+				}
 			} else {
 				err = service.evaluatePartBodies(ctx, prepared.requestID, &model)
 			}
@@ -235,7 +233,7 @@ func evaluatePartDocument(ctx context.Context, service *Service, input documentE
 				return err
 			}
 			if requiresOrderedEvaluation(prepared.command) {
-				err = service.evaluateOrderedBodies(ctx, documentID, prepared.requestID+"/accepted-context", &projection, orderMutationBlocker(prepared.command))
+				err = service.evaluateOrderedBodies(ctx, documentID, prepared.requestID+"/accepted-context", &projection, orderMutationBlocker(prepared.command), nil)
 			} else {
 				err = service.evaluatePartBodies(ctx, prepared.requestID+"/accepted-context", &projection)
 			}

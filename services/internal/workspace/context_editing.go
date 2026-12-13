@@ -216,7 +216,7 @@ func (s *Service) validateContextPartOccurrences(ctx context.Context, documentID
 		}
 		var err error
 		if requiresOrderedEvaluation(c) {
-			err = s.evaluateOrderedBodies(ctx, documentID, r.RequestID+"/context/"+instance.ID, &projection, orderMutationBlocker(c))
+			err = s.evaluateOrderedBodies(ctx, documentID, r.RequestID+"/context/"+instance.ID, &projection, orderMutationBlocker(c), nil)
 		} else {
 			err = s.evaluatePartBodies(ctx, r.RequestID+"/context/"+instance.ID, &projection)
 		}
@@ -249,7 +249,7 @@ func (s *Service) validateContextInsertionPreview(ctx context.Context, documentI
 	if err := s.resolvePartPublications(ctx, documentID, r.RequestID+"/definition", p.headRevision, &base); err != nil {
 		return err
 	}
-	if err := s.evaluateOrderedBodies(ctx, documentID, r.RequestID+"/definition", &base, orderMutationBlocker(p.command)); err != nil {
+	if err := s.evaluateOrderedBodies(ctx, documentID, r.RequestID+"/definition", &base, orderMutationBlocker(p.command), nil); err != nil {
 		return err
 	}
 	root, err := s.GetDocument(ctx, p.contextRootID)

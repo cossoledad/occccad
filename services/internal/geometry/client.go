@@ -49,10 +49,12 @@ type ProfileLoop struct {
 	ID     string
 	Curves []ProfileCurve
 }
+type ProfileFrame struct{ Origin, Normal, U [3]float64 }
 type ProfileRegion struct {
-	ID    string
-	Outer ProfileLoop
-	Holes []ProfileLoop
+	SourceFrame *ProfileFrame
+	ID          string
+	Outer       ProfileLoop
+	Holes       []ProfileLoop
 }
 type BodyToolInput struct {
 	BRep, Naming      ArtifactReference
@@ -118,7 +120,10 @@ type ProfilePad struct {
 	AdditionalPatternSources                            []PatternSource
 	TerminationOrigin, TerminationNormal                [3]float64
 	StartOffset, EndOffset                              float64
-	TerminationSurface                                  *modelcore.SemanticTopologyRef
+	ExtrusionDirection, OppositeOrigin, OppositeNormal  [3]float64
+	ExtrusionDraft, OppositeOffset                      float64
+	OppositeExtent                                      string
+	TerminationSurface, OppositeSurface, ProfileFace    *modelcore.SemanticTopologyRef
 	ProfileOrigins                                      []ProfileOrigin
 	SweepPath                                           *SweepPath
 	PatternPath                                         *workerv1.GeometryFeatureInput
@@ -204,12 +209,29 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		}
 		value.TerminationOrigin = &workerv1.Vec3{X: pad.TerminationOrigin[0], Y: pad.TerminationOrigin[1], Z: pad.TerminationOrigin[2]}
 		value.StartOffset, value.EndOffset = pad.StartOffset, pad.EndOffset
+		vector3 := func(v [3]float64) *workerv1.Vec3 { return &workerv1.Vec3{X: v[0], Y: v[1], Z: v[2]} }
+		if pad.ExtrusionDirection != [3]float64{} {
+			value.ExtrusionDirection = vector3(pad.ExtrusionDirection)
+		}
+		value.ExtrusionDraft = pad.ExtrusionDraft
+		if pad.OppositeExtent != "" {
+			value.OppositeExtent = pad.OppositeExtent
+			value.OppositeOrigin = vector3(pad.OppositeOrigin)
+			value.OppositeNormal = vector3(pad.OppositeNormal)
+			value.OppositeOffset = pad.OppositeOffset
+		}
 		for _, origin := range pad.ProfileOrigins {
 			p := &workerv1.ProfileOrigin{DerivedId: origin.DerivedID}
 			for _, ref := range origin.Sources {
 				p.Sources = append(p.Sources, &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs})
 			}
 			value.ProfileOrigins = append(value.ProfileOrigins, p)
+		}
+		if ref := pad.OppositeSurface; ref != nil {
+			value.OppositeSurface = &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs}
+		}
+		if ref := pad.ProfileFace; ref != nil {
+			value.ProfileFace = &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs}
 		}
 		if ref := pad.TerminationSurface; ref != nil {
 			value.TerminationSurface = &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs}
@@ -234,6 +256,9 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 		}
 		for _, region := range pad.Regions {
 			item := &workerv1.ProfileRegion{Id: region.ID, Outer: loopProto(region.Outer)}
+			if f := region.SourceFrame; f != nil {
+				item.SourceFrame = &workerv1.SketchProjectionFrame{Origin: vector3(f.Origin), Normal: vector3(f.Normal), XDirection: vector3(f.U)}
+			}
 			for _, hole := range region.Holes {
 				item.Holes = append(item.Holes, loopProto(hole))
 			}

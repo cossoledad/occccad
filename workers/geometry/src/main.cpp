@@ -1892,6 +1892,13 @@ public:
                 pad.termination_origin = {input.termination_origin().x(), input.termination_origin().y(), input.termination_origin().z()};
                 pad.termination_normal = {input.termination_normal().x(), input.termination_normal().y(), input.termination_normal().z()};
                 pad.start_offset = input.start_offset(); pad.end_offset = input.end_offset();
+                const auto vector3 = [](const worker_api::Vec3& v) { return occccad::kernel::Vec3{v.x(),v.y(),v.z()}; };
+                pad.extrusion_direction = vector3(input.extrusion_direction());
+                pad.extrusion_draft = input.extrusion_draft();
+                pad.opposite_extent = input.opposite_extent();
+                pad.opposite_origin = vector3(input.opposite_origin());
+                pad.opposite_normal = vector3(input.opposite_normal());
+                pad.opposite_offset = input.opposite_offset();
                 for(const auto& value:input.profile_origins()) {
                     occccad::kernel::ProfileOrigin origin;origin.derived_id=value.derived_id();
                     for(const auto& source:value.sources())origin.sources.push_back({source.feature_id(),source.output_slot(),{source.source_ids().begin(),source.source_ids().end()}});
@@ -1903,7 +1910,9 @@ public:
  path.plane_origin={p.plane_origin().x(),p.plane_origin().y(),p.plane_origin().z()};path.plane_normal={p.plane_normal().x(),p.plane_normal().y(),p.plane_normal().z()};path.plane_u_direction={p.plane_u_direction().x(),p.plane_u_direction().y(),p.plane_u_direction().z()};
  for(const auto& c:p.curves())path.curves.push_back(exact_sketch_curve(c));
  }
- pad.termination_surface = {input.termination_surface().feature_id(), input.termination_surface().output_slot(), {input.termination_surface().source_ids().begin(), input.termination_surface().source_ids().end()}};
+                pad.termination_surface = {input.termination_surface().feature_id(), input.termination_surface().output_slot(), {input.termination_surface().source_ids().begin(), input.termination_surface().source_ids().end()}};
+                pad.opposite_surface = {input.opposite_surface().feature_id(), input.opposite_surface().output_slot(), {input.opposite_surface().source_ids().begin(), input.opposite_surface().source_ids().end()}};
+                pad.profile_face = {input.profile_face().feature_id(), input.profile_face().output_slot(), {input.profile_face().source_ids().begin(), input.profile_face().source_ids().end()}};
                 pad.extent = input.extent();
                 pad.second_length = input.second_length();
                 pad.rib = input.rib();
@@ -1918,6 +1927,12 @@ public:
                 for (const auto& region_input : input.regions()) {
                     occccad::kernel::ProfileRegionSpec region;
                     region.id = region_input.id();
+                    if (region_input.has_source_frame()) {
+                        const auto& frame = region_input.source_frame();
+                        region.source_origin = vector3(frame.origin());
+                        region.source_normal = vector3(frame.normal());
+                        region.source_u = vector3(frame.x_direction());
+                    }
                     region.outer = read_loop(region_input.outer());
                     for (const auto& hole : region_input.holes())
                         region.holes.push_back(read_loop(hole));

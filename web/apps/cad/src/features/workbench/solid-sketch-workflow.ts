@@ -3,8 +3,8 @@ import type {DocumentView,Feature} from '../../types';
 import type {DisplayLengthUnit} from '../../state/ui-preferences';
 import type {FeatureInsertionContext} from './historical-creation';
 
-export type SolidQuantitySlot='length'|'filletRadius2'|'length2'|'startOffset'|'endOffset'|'thin:thickness'|'thin:thickness2'|'angle'|'angle2'|'diameter'|'depth'|'recessDiameter'|'recessDepth'|'countersinkAngle'|'drillTipAngle'|'thread:majorDiameter'|'thread:pitch'|'thread:depth'|'loft:startMagnitude'|'loft:endMagnitude';
-export type SolidFeatureDraft={inputRole?:"PROFILE"|"SWEEP_PATH"|"HOLE_GROUP"|"LOFT_SECTION";feature:Feature;quantities:Record<SolidQuantitySlot,string>;unit:DisplayLengthUnit;intentId:string};
+export type SolidQuantitySlot='length'|'filletRadius2'|'length2'|'startOffset'|'endOffset'|'oppositeOffset'|'extrusionDraft'|'thin:thickness'|'thin:thickness2'|'angle'|'angle2'|'diameter'|'depth'|'recessDiameter'|'recessDepth'|'countersinkAngle'|'drillTipAngle'|'thread:majorDiameter'|'thread:pitch'|'thread:depth'|'loft:startMagnitude'|'loft:endMagnitude';
+export type SolidFeatureDraft={vectorText?:string;inputRole?:"PROFILE"|"SWEEP_PATH"|"HOLE_GROUP"|"LOFT_SECTION";feature:Feature;quantities:Record<SolidQuantitySlot,string>;unit:DisplayLengthUnit;intentId:string};
 export type SolidSketchWorkflow={documentId:string;rootDocumentId:string;occurrencePath?:string;draft:SolidFeatureDraft;insertion?:FeatureInsertionContext;inputInsertion?:FeatureInsertionContext;sketchId?:string;created?:boolean};
 
 /** The owning occurrence survives its own revisions; a different occurrence

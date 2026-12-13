@@ -53,7 +53,18 @@ func TestToPlaneDatumLifecycleThroughRouter(t *testing.T) {
 				return workspace.SketchOperation{Type: "ADD_ENTITY", Entity: &workspace.SketchEntity{ID: id, Kind: "CIRCLE", Role: "PROFILE", Center: &workspace.SketchPoint2{X: x}, Radius: r}}
 			}
 			apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{circle("outer", 0, 4), circle("hole", 0, 2), {Type: "ADD_RECTANGLE", First: &workspace.SketchPoint2{X: 8, Y: -2}, Second: &workspace.SketchPoint2{X: 12, Y: 2}}}})
-			ids := append([]string(nil), view.SketchAnalyses[sketch].RegionIDs...)
+			var ids []string
+			var hole string
+			for _, r := range view.SketchAnalyses[sketch].RegionViews {
+				if r.Interior {
+					hole = r.ID
+				} else {
+					ids = append(ids, r.ID)
+				}
+			}
+			if len(ids) != 2 || hole == "" {
+				t.Fatal("expected an annulus, hole interior and rectangle")
+			}
 			create := workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-preview", Type: "CREATE_SOLID_FEATURE", SketchID: sketch, Generator: "LINEAR_EXTRUDE", Operation: operation, Extent: "TO_PLANE", TerminationPlaneID: plane.ID, Reversed: remove, ProfileSelection: &workspace.ProfileRegionSelection{Mode: "REGIONS", RegionIDs: ids}}
 
 			// Invalid geometry remains an atomic preview rejection, not a stale candidate.
@@ -67,6 +78,18 @@ func TestToPlaneDatumLifecycleThroughRouter(t *testing.T) {
 				if _, e := service.PreviewCommand(t.Context(), view.Document.ID, invalid); e == nil || !strings.Contains(e.Error(), "TO_PLANE_") {
 					t.Fatal("invalid extent accepted", name, e)
 				}
+			}
+			// Selecting the void too is an explicit request for a filled disk.
+			all := create
+			all.RequestID += "-include-hole"
+			all.ProfileSelection = &workspace.ProfileRegionSelection{Mode: "REGIONS", RegionIDs: append(append([]string(nil), ids...), hole)}
+			filled, e := service.PreviewCommand(t.Context(), view.Document.ID, all)
+			full := 160*math.Pi + 160
+			if remove {
+				full = 48000 - full
+			}
+			if e != nil || filled.Artifact == nil || math.Abs(measuredArtifactVolume(t, filled.Artifact)-full) > 1e-5 {
+				t.Fatal("explicit inner cell was not filled", e)
 			}
 			head := view.Document.VersionID
 			preview, e := service.PreviewCommand(t.Context(), view.Document.ID, create)
@@ -108,8 +131,13 @@ func TestToPlaneDatumLifecycleThroughRouter(t *testing.T) {
 				t.Fatal("wrong parallel result", measuredArtifactVolume(t, stage()))
 			}
 
-			if _, e := service.ApplyCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-delete-plane", Type: "DELETE_NODE", TargetKind: "DATUM_PLANE", TargetID: plane.ID}); e == nil {
-				t.Fatal("referenced termination datum deleted")
+			apply(workspace.CommandRequest{Type: "DELETE_NODE", TargetKind: "DATUM_PLANE", TargetID: plane.ID})
+			if f := saved(feature.ID); f.EvaluationStatus != "FAILED" || f.TerminationPlaneID != plane.ID || !strings.Contains(f.Diagnostic, "INPUT_REFERENCE_MISSING") {
+				t.Fatal("lost deleted datum identity or failure", f.EvaluationStatus, f.Diagnostic)
+			}
+			apply(workspace.CommandRequest{Type: "UNDO"})
+			if saved(feature.ID).EvaluationStatus != "" || math.Abs(measuredArtifactVolume(t, stage())-want(120*math.Pi+160)) > 1e-5 {
+				t.Fatal("undo did not recover termination")
 			}
 			cap := findP7TopologyPick(t, service, view, "FACE", func(_ workspace.TopologyElementProperties, s modelcore.PersistentSelection) bool {
 				return s.Anchor.FeatureID == feature.ID && strings.HasPrefix(s.Anchor.OutputSlot, "END_CAP/")
@@ -282,8 +310,22 @@ func TestToPlaneFaceRepairThroughRouter(t *testing.T) {
 		t.Fatal("face move did not update termination")
 	}
 	for _, id := range []string{base.ID, tip.ID} {
-		if _, e := service.ApplyCommand(t.Context(), view.Document.ID, workspace.CommandRequest{ActorID: p6Actor, RequestID: view.Document.ID + "-delete-" + id, Type: "DELETE_NODE", TargetKind: "FEATURE", TargetID: id}); e == nil {
-			t.Fatal("target source deletion accepted")
+		apply(workspace.CommandRequest{Type: "DELETE_NODE", TargetKind: "FEATURE", TargetID: id})
+		lost := saved(feature.ID)
+		// Deleting the face origin removes its material. Deleting only the
+		// later stage leaves that exact face resolvable on the surviving prefix.
+		if id == base.ID && lost.EvaluationStatus != "FAILED" {
+			t.Fatal("missing face origin was not reported")
+		}
+		if id == tip.ID && (lost.EvaluationStatus != "" || math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, view))-192) > 1e-6) {
+			t.Fatal("surviving origin failed to resolve")
+		}
+		if lost.TerminationPlane == nil || lost.TerminationPlane.SourceFeatureID != tip.ID || lost.TerminationPlane.Selection.Anchor.FeatureID != base.ID {
+			t.Fatal("deleted target must retain the saved anchor and stage", id, lost.EvaluationStatus, lost.Diagnostic)
+		}
+		apply(workspace.CommandRequest{Type: "UNDO"})
+		if saved(feature.ID).EvaluationStatus != "" || math.Abs(measuredArtifactVolume(t, activeBodyArtifact(t, view))-192) > 1e-6 {
+			t.Fatal("undo failed to restore target", id)
 		}
 	}
 	suppressed := true
@@ -304,6 +346,14 @@ func TestToPlaneFaceRepairThroughRouter(t *testing.T) {
 	upstream, e := service.GetFeatureInput(t.Context(), view.Document.ID, workspace.FeatureInputRequest{VersionID: failedHead, FeatureID: feature.ID, BodyID: base.BodyID})
 	if e != nil || upstream.SourceFeatureID != tip.ID {
 		t.Fatal("upstream unavailable", e)
+	}
+	if input.TerminationPick.GeometryKey != upstream.Artifact.GeometryKey {
+		t.Fatal("original target and reselection must share a single display stage")
+	}
+	for _, a := range input.Artifacts {
+		if a.Representations["VISUAL"].ObjectID == "" {
+			t.Fatal("feature input returned an exact-only artifact to the viewport", a.GeometryKey)
+		}
 	}
 	for local := uint64(1); local <= p6TopologyCount(t, upstream.Artifact.Topology, "faces"); local++ {
 		bound, e := service.GetFeatureInput(t.Context(), view.Document.ID, workspace.FeatureInputRequest{VersionID: failedHead, FeatureID: feature.ID, BodyID: base.BodyID, GeometryKey: upstream.Artifact.GeometryKey, Kind: "FACE", LocalID: local})

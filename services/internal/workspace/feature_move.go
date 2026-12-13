@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -267,7 +268,7 @@ func applyMoveFeature(raw, payloadJSON json.RawMessage) (json.RawMessage, modelc
 	return next, set, err
 }
 
-func rejectOrderReferenceFailures(model PartModel, blocked func(Feature, string) error) error {
+func rejectOrderReferenceFailures(model PartModel, allowed map[modelcore.DependencyKey]string, blocked func(Feature, string) error) error {
 	for _, p := range model.Publications {
 		if p.Resolution.Status == "BROKEN_PUBLICATION" {
 			return blocked(Feature{ID: p.ID, Name: p.Name}, "publication: "+p.Resolution.Diagnostic)
@@ -277,13 +278,8 @@ func rejectOrderReferenceFailures(model PartModel, blocked func(Feature, string)
 		if f.Suppressed || f.Sketch == nil {
 			continue
 		}
-		if f.Sketch.Support.Status == "FAILED_SUPPORT" || f.Sketch.Support.Status == "BLOCKED" {
-			return blocked(f, f.Sketch.Support.DiagnosticCode+": "+f.Sketch.Support.Diagnostic)
-		}
-		for _, e := range f.Sketch.ExternalGeometry {
-			if e.Status != "CONNECTED" {
-				return blocked(f, e.DiagnosticCode+": "+e.Diagnostic)
-			}
+		if diagnostic := sketchInputFailure(f); diagnostic != "" && allowed[modelcore.DependencyKey("feature:"+f.ID)] == "" {
+			return blocked(f, diagnostic)
 		}
 	}
 	return nil
@@ -302,14 +298,36 @@ func orderEvaluationError(model PartModel, err error, blocked func(Feature, stri
 	}
 	return err
 }
-func (s *Service) evaluateOrderedBodies(ctx context.Context, documentID, requestID string, m *PartModel, blocked func(Feature, string) error) error {
+
+// Only standalone Part edits can carry existing failures outside their
+// dependency closure. Context variants and publications are validated in full.
+func (s *Service) evaluateOrderMutation(ctx context.Context, documentID, requestID string, m *PartModel, before PartModel, p preparedDomainMutation, seeds []modelcore.DependencyKey) error {
+	var allowed map[modelcore.DependencyKey]string
+	if p.contextRootID == "" && partHasFailedFeature(before) && len(seeds) > 0 {
+		graph, err := partImpactGraph(ctx, *m)
+		if err != nil {
+			return err
+		}
+		allowed = partIssueNodes(before)
+		for key := range partImpactSet(graph, seeds) {
+			delete(allowed, key)
+		}
+	}
+	return s.evaluateOrderedBodies(ctx, documentID, requestID, m, orderMutationBlocker(p.command), allowed)
+}
+
+func (s *Service) evaluateOrderedBodies(ctx context.Context, documentID, requestID string, m *PartModel, blocked func(Feature, string) error, allowed map[modelcore.DependencyKey]string) error {
 	if err := s.validateOrderHistoricalStages(ctx, documentID, *m, blocked); err != nil {
 		return err
 	}
-	if err := rejectOrderReferenceFailures(*m, blocked); err != nil {
+	if err := rejectOrderReferenceFailures(*m, allowed, blocked); err != nil {
 		return err
 	}
 	if err := s.evaluatePartBodies(ctx, requestID, m); err != nil {
+		var failed *solidEvaluationFailure
+		if len(allowed) > 0 && errors.As(err, &failed) && issuesCoveredBy(allowed, *m) {
+			return nil
+		}
 		return orderEvaluationError(*m, err, blocked)
 	}
 	return nil
@@ -329,7 +347,10 @@ func (s *Service) validateOrderHistoricalStages(ctx context.Context, documentID 
 			continue
 		}
 		picks := append(append([]FeatureSelection(nil), f.Selections...), loftBoundaryPicks(f)...)
-		for _, p := range []*FeatureSelection{f.NeutralPlane, f.TerminationPlane, f.TerminationSurface} {
+		if d := f.ExtrusionDirection; d != nil && d.Selection != nil && d.Selection.Selection.SourceResult == nil {
+			picks = append(picks, *d.Selection)
+		}
+		for _, p := range []*FeatureSelection{f.NeutralPlane, f.TerminationPlane, f.TerminationSurface, f.OppositePlane, f.OppositeSurface, f.ProfileFace} {
 			if p != nil {
 				picks = append(picks, *p)
 			}

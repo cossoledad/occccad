@@ -37,7 +37,7 @@ func replicationSource(f Feature, prior ...map[string]Feature) ReplicationSource
 			c.Diagnostic = "PATTERN_REEXECUTION_UNSUPPORTED"
 		}
 	case "PAD", "LINEAR_EXTRUDE", "REVOLVE", "LOFT", "SWEEP":
-		c.Tool = (f.Extent == "" || f.Extent == "FINITE" || f.Extent == "SYMMETRIC" || f.Extent == "TWO_SIDED") && (f.Operation == "ADD" || f.Operation == "REMOVE" || f.Operation == "NEW_BODY" || f.Operation == "")
+		c.Tool = (f.OppositeExtent == "" || f.OppositeExtent == "FINITE") && (f.Extent == "" || f.Extent == "FINITE" || f.Extent == "SYMMETRIC" || f.Extent == "TWO_SIDED") && (f.Operation == "ADD" || f.Operation == "REMOVE" || f.Operation == "NEW_BODY" || f.Operation == "")
 		c.RangeStart = c.Tool
 		if !c.Tool {
 			c.Diagnostic = "PATTERN_REEXECUTION_UNSUPPORTED"
@@ -52,6 +52,9 @@ func replicationSource(f Feature, prior ...map[string]Feature) ReplicationSource
 		if f.Type == "HOLE" {
 			kind := holeKind(f)
 			c.Reexecution = f.Operation == "REMOVE" && (f.Extent == "BLIND" || f.Extent == "THROUGH_ALL" || f.Extent == "TO_PLANE") && (kind == "SIMPLE" || kind == "COUNTERBORE" || kind == "COUNTERSINK") && validateHoleDimensions(f) == nil
+		}
+		if f.ProfileFace != nil {
+			c.Reexecution = false
 		}
 		if c.Reexecution {
 			c.Diagnostic = ""

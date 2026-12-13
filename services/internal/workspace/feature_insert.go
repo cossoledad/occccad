@@ -244,7 +244,12 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 			return err
 		}
 	}
-	references := []*FeatureSelection{p.Feature.NeutralPlane, p.Feature.TerminationPlane, p.Feature.TerminationSurface}
+	references := []*FeatureSelection{p.Feature.NeutralPlane, p.Feature.TerminationPlane, p.Feature.TerminationSurface, p.Feature.OppositePlane, p.Feature.OppositeSurface, p.Feature.ProfileFace}
+	var direction *FeatureSelection
+	if d := p.Feature.ExtrusionDirection; d != nil && d.Selection != nil && d.Selection.Selection.SourceResult == nil {
+		direction = d.Selection
+		references = append(references, direction)
+	}
 	if p.Feature.Pattern != nil {
 		references = append(references, p.Feature.Pattern.MirrorPlane)
 	}
@@ -260,7 +265,11 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 		if err != nil {
 			return err
 		}
-		if pick.Selection.SourceDocumentID != documentID || pick.SourceVersionID != head || pick.SourceFeatureID != stage || pick.Selection.ExpectedType != modelcore.PersistentTopologyFace {
+		expected := modelcore.PersistentTopologyFace
+		if pick == direction && pick.Selection.ExpectedType == modelcore.PersistentTopologyEdge {
+			expected = modelcore.PersistentTopologyEdge
+		}
+		if pick.Selection.SourceDocumentID != documentID || pick.SourceVersionID != head || pick.SourceFeatureID != stage || pick.Selection.ExpectedType != expected {
 			return insertionBlocked(p.Feature, "reference plane must belong to its exact upstream insertion stage")
 		}
 		resolution, err := s.resolveFeaturePick(ctx, *pick, planeKey)
@@ -268,7 +277,10 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 			return err
 		}
 		geometryType := "PLANE"
-		if pick == p.Feature.TerminationSurface || p.Feature.Type == "LOFT" {
+		if expected == modelcore.PersistentTopologyEdge {
+			geometryType = "LINE"
+		}
+		if pick == p.Feature.TerminationSurface || pick == p.Feature.OppositeSurface || p.Feature.Type == "LOFT" {
 			geometryType = ""
 		}
 		state, err := featureInputResolution(resolution, geometryType)
@@ -283,7 +295,7 @@ func (s *Service) validateInsertionSource(ctx context.Context, documentID, head 
 			if e != nil {
 				return e
 			}
-			if e = validateProjection(*pick, displayKey, true); e != nil {
+			if e = validateProjection(*pick, displayKey, geometryType == "PLANE"); e != nil {
 				return e
 			}
 		}
@@ -348,7 +360,7 @@ func (s *Service) insertionInput(ctx context.Context, documentID string, request
 	if request.LocalID == 0 && request.Kind == "" && request.GeometryKey == "" {
 		return result, nil
 	}
-	if request.LocalID == 0 || (request.Kind != "EDGE" && request.Kind != "FACE") || request.ReferenceBodyID != "" && request.Kind != "FACE" || request.GeometryKey != key {
+	if request.LocalID == 0 || (request.Kind != "EDGE" && request.Kind != "FACE") || request.GeometryKey != key {
 		return FeatureInput{}, fmt.Errorf("%w: INSERT_STAGE_PICK_OUTSIDE_INPUT", ErrValidation)
 	}
 	manifest, _, err := s.topologyManifestForGeometryKey(ctx, key)
@@ -361,8 +373,10 @@ func (s *Service) insertionInput(ctx context.Context, documentID string, request
 		return FeatureInput{}, fmt.Errorf("%w: insertion topology unavailable", ErrValidation)
 	}
 	pick := FeatureSelection{SourceVersionID: request.VersionID, SourceFeatureID: stage, Selection: modelcore.PersistentSelection{SchemaVersion: modelcore.TopologyNamingSchemaVersion, SourceDocumentID: documentID, SourceBodyID: body, Anchor: semanticRef(output.GetSemanticRef()), ExpectedType: kind, Selector: modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}, CreationEvidence: selectionEvidence(output.GetEvidence())}}
-	if request.ReferenceBodyID != "" && pick.Selection.CreationEvidence.GeometryType != "PLANE" {
-		return FeatureInput{}, fmt.Errorf("%w: insertion reference must be a planar face", ErrValidation)
+	// Roles are checked against the immutable stage on submission. Direction
+	// references can use a line and termination surfaces may be nonplanar.
+	if request.ReferenceBodyID != "" && kind == modelcore.PersistentTopologyEdge && pick.Selection.CreationEvidence.GeometryType != "LINE" {
+		return FeatureInput{}, fmt.Errorf("%w: insertion direction must be linear", ErrValidation)
 	}
 	if err := pick.Selection.Validate(); err != nil {
 		return FeatureInput{}, err

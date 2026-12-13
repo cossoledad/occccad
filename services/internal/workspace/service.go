@@ -32,7 +32,7 @@ import (
 
 const geometryValidationPolicy = "occccad.geometry.brep-valid.v1"
 
-const evaluatorVersion = "part-sketch-profile-v106-occt-fb4a17b508257b7fd375ead67d019146"
+const evaluatorVersion = "part-sketch-profile-v108-occt-fb4a17b508257b7fd375ead67d019146"
 
 // Representation changes qualify newly evaluated artifacts independently of
 // the semantic Naming policy, exact shape identity and dependency manifest.
@@ -2057,15 +2057,7 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 		case "SKETCH", "SKETCH_PATTERN":
 			sketches[feature.ID] = feature
 		case "PAD", "LINEAR_EXTRUDE", "REVOLVE", "SWEEP":
-			var sketch Feature
-			var regions []geometry.ProfileRegion
-			var origins []geometry.ProfileOrigin
-			var err error
-			if feature.ThinWall != nil {
-				sketch, regions, origins, err = service.thinProfileRegions(ctx, fullModel, feature, reqID+"/profile/"+feature.ID)
-			} else {
-				sketch, regions, err = service.featureProfileRegions(ctx, fullModel, feature, reqID+"/profile/"+feature.ID)
-			}
+			sketch, regions, origins, err := service.generatorProfileRegions(ctx, fullModel, feature, reqID+"/profile/"+feature.ID)
 			if err != nil {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
 			}
@@ -2123,32 +2115,19 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 				}
 				extent = "FINITE"
 			}
-			var endOrigin, endNormal [3]float64
-			if feature.Extent == "TO_PLANE" {
-				endOrigin, endNormal, err = service.resolveReferencedPlane(ctx, reqID, fullModel, feature.ID, feature.TerminationPlaneID, feature.TerminationPlane)
-				if err != nil {
-					if !errors.Is(err, ErrValidation) {
-						return "", err
-					}
-					return "", fmt.Errorf("FEATURE_FAILED[%s]: TO_PLANE_TARGET_UNRESOLVED: %w", feature.ID, err)
-				}
-			}
-			var endSurface *modelcore.SemanticTopologyRef
-			var terminationTools []geometry.BodyToolInput
-			if feature.Extent == "TO_SURFACE" {
-				endSurface, terminationTools, err = service.resolveTerminationSurface(ctx, reqID, fullModel, feature)
-				if err != nil {
-					return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
-				}
-			}
-			solidFeatures = append(solidFeatures, geometry.ProfilePad{FeatureID: feature.ID, BodyID: feature.BodyID,
+			pad := geometry.ProfilePad{FeatureID: feature.ID, BodyID: feature.BodyID,
 				InputFeatureID: bodyTipFeatureID, ProfileFeatureID: sketch.ID, Rib: feature.ThinWall != nil && feature.ThinWall.Rib,
-				StartOffset: feature.StartOffset, EndOffset: feature.EndOffset, TerminationSurface: endSurface, Tools: terminationTools, ProfileOrigins: origins, SweepPath: sweepPath,
-				TerminationOrigin: endOrigin, TerminationNormal: endNormal,
+				ExtrusionDraft: extrusionDraftDegrees(feature) * math.Pi / 180, OppositeExtent: feature.OppositeExtent, OppositeOffset: feature.OppositeOffset,
+				StartOffset: feature.StartOffset, EndOffset: feature.EndOffset, ProfileOrigins: origins, SweepPath: sweepPath,
+
 				Regions: regions, Length: feature.Length, Extent: extent, Length2: feature.Length2,
 				Plane: plane, BodyOperation: operation, Generator: generator, RevolveAngle: angle,
 				AxisStart: axisStart, AxisEnd: axisEnd, Reversed: feature.Reversed,
-				PlaneOrigin: planeOrigin, PlaneNormal: planeNormal, PlaneUDirection: planeU})
+				PlaneOrigin: planeOrigin, PlaneNormal: planeNormal, PlaneUDirection: planeU}
+			if err := service.extrusionReferences(ctx, reqID, fullModel, feature, &pad); err != nil {
+				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
+			}
+			solidFeatures = append(solidFeatures, pad)
 			bodyTipFeatureID = feature.ID
 		}
 	}

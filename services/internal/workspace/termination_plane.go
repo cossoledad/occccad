@@ -9,7 +9,7 @@ import (
 // Qualify creation picks with the actual immutable Body tip. A face's semantic
 // anchor can originate much earlier and must never stand in for that stage.
 func (s *Service) qualifyTerminationPlane(ctx context.Context, documentID string, f *Feature) error {
-	for _, target := range []**FeatureSelection{&f.TerminationPlane, &f.TerminationSurface} {
+	for _, target := range []**FeatureSelection{&f.TerminationPlane, &f.TerminationSurface, &f.OppositePlane, &f.OppositeSurface, &f.ProfileFace} {
 		p := *target
 		if p == nil {
 			continue
@@ -71,7 +71,9 @@ func (s *Service) featurePlaneInput(ctx context.Context, r FeatureInputRequest, 
 	var artifacts []Artifact
 	if sourceBody != bodyID {
 		var err error
-		key, err = s.evaluateBodyPrefix(ctx, "plane-input/"+r.VersionID+"/"+model.Features[index].ID, prefix, sourceBody)
+		// Use the same display stage as explicit reselection. The exact-only
+		// evaluation can have a different key and no viewport representation.
+		key, err = s.featureStageInModel(ctx, prefix, r.VersionID, stage, sourceBody, true)
 		if err != nil {
 			return nil, nil, featureInputStageError(prefix, stage, err)
 		}
@@ -92,7 +94,7 @@ func (s *Service) featurePlaneInput(ctx context.Context, r FeatureInputRequest, 
 		return nil, nil, err
 	}
 	geometryType := "PLANE"
-	if model.Features[index].TerminationSurface == pick || model.Features[index].Type == "LOFT" {
+	if model.Features[index].TerminationSurface == pick || model.Features[index].OppositeSurface == pick || model.Features[index].Type == "LOFT" {
 		geometryType = ""
 	}
 	input, err := featureInputResolution(resolution, geometryType)

@@ -31,21 +31,29 @@ export function booleanDefinitionReady(target: string | undefined, operation: Fe
 }
 // Unchanged text must preserve the original Quantity/expression, including digits
 // beyond the display precision. A changed value uses the shared unit parser.
-export function solidParameterEdit(slot: "length" | "filletRadius2" | "length2" | "startOffset" | "endOffset" | "thin:thickness" | "thin:thickness2" | "angle" | "angle2" | "diameter" | "depth" | "recessDiameter" | "recessDepth" | "countersinkAngle" | "drillTipAngle" | "thread:majorDiameter" | "thread:pitch" | "thread:depth" | "loft:startMagnitude" | "loft:endMagnitude", text: string, initialText: string, unit: string): {
+export function extrusionVector(text: string): [number,number,number] {
+    const fields=text.trim().replace(/\s*[,，;；]\s*/g,",").split(/,|\s+/);
+    const v=fields.map(Number);
+    if(v.length!==3 || fields.some(part=>!part) || !v.every(Number.isFinite) || !Number.isFinite(Math.hypot(...v)) || Math.hypot(...v)<1e-12)
+        throw new CommandInputError("请输入非零方向的三个分量");
+    return [v[0],v[1],v[2]];
+}
+
+export function solidParameterEdit(slot: "length" | "filletRadius2" | "length2" | "startOffset" | "endOffset" | "extrusionDraft" | "oppositeOffset" | "thin:thickness" | "thin:thickness2" | "angle" | "angle2" | "diameter" | "depth" | "recessDiameter" | "recessDepth" | "countersinkAngle" | "drillTipAngle" | "thread:majorDiameter" | "thread:pitch" | "thread:depth" | "loft:startMagnitude" | "loft:endMagnitude", text: string, initialText: string, unit: string): {
     value?: number;
     expression?: string;
 } {
     if (text === initialText)
         return {};
     if(slot==='loft:startMagnitude'||slot==='loft:endMagnitude') {const parsed=parseParameterSource(text,'1');if(parsed.kind==='EXPRESSION'){if(!parsed.expression)throw new CommandInputError('请输入影响系数或公式');return {expression:parsed.expression}};if(!['','1'].includes(parsed.unit)||!Number.isFinite(parsed.value)||parsed.value<.01||parsed.value>10)throw new CommandInputError('影响系数须为0.01至10的无量纲值');return {value:parsed.value};}
-    if(slot==='startOffset' ||slot==='endOffset') {
+    if(slot==='startOffset' ||slot==='endOffset'||slot==='oppositeOffset') {
         const parsed=parseParameterSource(text,unit);
         if(parsed.kind==='EXPRESSION'){if(!parsed.expression)throw new CommandInputError('请输入偏移或表达式');return {expression:parsed.expression};}
         const scale=({mm:1,cm:10,m:1000,in:25.4} as Record<string,number>)[parsed.unit];
         if(!scale||!Number.isFinite(parsed.value))throw new CommandInputError('请输入有限长度偏移');
         return {value:parsed.value*scale};
     }
-    if (slot !== "angle" && slot !== "angle2" && slot!=="countersinkAngle"&&slot!=="drillTipAngle") {
+    if (slot !== "extrusionDraft" && slot !== "angle" && slot !== "angle2" && slot!=="countersinkAngle"&&slot!=="drillTipAngle") {
         const result = linearExtrudeLengthInput(text, unit);
         return { value: result.length, expression: result.lengthExpression };
     }
@@ -58,6 +66,10 @@ export function solidParameterEdit(slot: "length" | "filletRadius2" | "length2" 
     if (!["deg", "rad"].includes(result.unit))
         throw new CommandInputError("角度仅支持 deg 或 rad");
     const value = result.value * (result.unit === "rad" ? 180 / Math.PI : 1);
+    if (slot === "extrusionDraft") {
+        if (!Number.isFinite(value) || Math.abs(value) >= 90) throw new CommandInputError("拔模角须在 −90° 与 90° 之间");
+        return {value};
+    }
     if (!Number.isFinite(value) || value <= 0)
         throw new CommandInputError("角度必须大于 0");
     return { value };

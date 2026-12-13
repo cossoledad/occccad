@@ -1,5 +1,5 @@
 import {ModifierRecovery} from "./modifier-recovery";
-import {defaultRegionIDs} from './profile-region-selection';
+import {changeAdditionalProfile,type AdditionalPick,changeRegionSelection, defaultRegionIDs, type RegionAction} from './profile-region-selection';
 import {isPad,lastPadLength,rememberCommittedPad,useCommandDefaultsOwner} from "./command-defaults";
 import {featureSuppressionCommand} from "./feature-suppression";
 import {acceptsGeometryReference,bindGeometryReference,bindGeometricInput} from './geometric-input-selection';
@@ -11,7 +11,7 @@ import {CommandInputError} from "../../cad/command/operation-failure";
 import {CommandField,CommandStatus,fieldErrorText} from "../../cad/overlay/command-form";
 
 import { PatternFeatureEditor } from "./pattern-feature-editor";
-import { Button, Input, Segmented, Select, Switch } from "antd";
+import { Button, Dropdown, Input, Segmented, Select, Switch } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { api } from "../../api/client";
@@ -22,7 +22,7 @@ import { parameterDisplayValue,parameterSourceText } from "./parameter-editor";
 import {ParameterReferenceInput} from './parameter-reference-input';
 import type {DisplayLengthUnit} from '../../state/ui-preferences';
 import type {SolidFeatureDraft,SolidQuantitySlot} from './solid-sketch-workflow';
-import { booleanInputStages, holePointReference, solidParameterEdit, solidFeatureNames, pickLoftSection } from "./solid-feature-model";
+import { extrusionVector, booleanInputStages, holePointReference, solidParameterEdit, solidFeatureNames, pickLoftSection } from "./solid-feature-model";
 import { selectedAxis, selectedSketch, sketchPick, profileSelectionIDs } from "./feature-picking";
 import { FeaturePickField } from "./feature-pick-field";
 import { useFeaturePreview } from "./use-feature-preview";
@@ -80,16 +80,26 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const acceptedSections=useRef<Feature["sections"]>(undefined);
     const [draft, setDraft] = useState<Feature>({ ...(resume?.feature??feature), profileSelection:(resume?.feature??feature).profileSelection??((resume?.feature??feature).thinWall?.input!=="CHAINS"&&!feature.id&&!modifier&&!loft&&!hole?{mode:"REGIONS",regionIds:[]}:undefined) });
     const terminating=!modifier&&!loft&&(draft.extent==="TO_PLANE"||draft.extent==="TO_SURFACE");
-    const associated=terminating||draft.extent==="TO_NEXT",surface=draft.extent==="TO_SURFACE";
+    const associated=terminating||draft.extent==="TO_NEXT"||draft.extent==="TO_LAST",surface=draft.extent==="TO_SURFACE";
     const linear=["PAD","LINEAR_EXTRUDE"].includes(feature.type);
+    const [faceMode,setFaceMode]=useState(!!draft.profileFace||linear&&!feature.id&&!insertion&&!resume&&!draft.thinWall&&initialFace&&!draft.profile);
+    const [directionMode,setDirectionMode]=useState(!!draft.extrusionDirection);
+    const [reversePicking,setReversePicking]=useState(false);
+    const [extraPick,setExtraPick]=useState<AdditionalPick>();
+    const oppositeTerminating=draft.oppositeExtent==="TO_PLANE"||draft.oppositeExtent==="TO_SURFACE";
+    const oppositeSelected=!!(draft.oppositePlane||draft.oppositeSurface||draft.oppositePlaneId);
+    const [oppositeResolution,setOppositeResolution]=useState<FeatureInputResolution>();
+    const [oppositeVisual,setOppositeVisual]=useState<SelectionItem>();
+    const [faceResolution,setFaceResolution]=useState<FeatureInputResolution>();
+    const [faceVisual,setFaceVisual]=useState<SelectionItem>();
     const thinChains=draft.thinWall?.input==="CHAINS";
     const rib=!!draft.thinWall?.rib;
     const editSweep=(patch:Partial<NonNullable<Feature["sweep"]>>)=>{if(draft.sweep)edit({sweep:{...draft.sweep,...patch}})};
-    const explicitRegions = !modifier&&!loft&&!hole&&!thinChains&&draft.profileSelection?.mode==="REGIONS";
+    const explicitRegions = !faceMode&&!modifier&&!loft&&!hole&&!thinChains&&draft.profileSelection?.mode==="REGIONS";
     const profileRole:FeaturePickRole=hole?"point":explicitRegions?"profile-region":"profile";
     const [regionReplacement,setRegionReplacement]=useState<string>();
     const [sectionReplacement,setSectionReplacement]=useState<number>();
-    const [role, setRoleState] = useState<FeaturePickRole|undefined>(draft.holeGroup||draft.mergeScope==="BODY"?undefined:splitBody?"plane":thinChains?"geometry":!feature.id&&!modifier&&!loft&&!hole||feature.profileSelection?.mode==="REGIONS"?"profile-region":pickRole), [seamIndex, setSeamIndex] = useState<number>();
+    const [role, setRoleState] = useState<FeaturePickRole|undefined>(faceMode?"face":draft.holeGroup||draft.mergeScope==="BODY"?undefined:splitBody?"plane":thinChains?"geometry":!feature.id&&!modifier&&!loft&&!hole||feature.profileSelection?.mode==="REGIONS"?"profile-region":pickRole), [seamIndex, setSeamIndex] = useState<number>();
     const [pointResolution,setPointResolution]=useState<FeatureInputResolution>();
     // The initial lookup describes the saved point, never a replacement picked meanwhile.
     const pointReplaced=useRef(!!resume&&JSON.stringify(feature.holeGroup)!==JSON.stringify(resume.feature.holeGroup));
@@ -108,9 +118,9 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const [loadingInput, setLoadingInput] = useState(!!insertion || !!feature.id);
     const persisted = (slot: string, fallback: number) => {
         const p = view.part?.parameters?.find(p => p.ownerFeatureId === feature.id && p.propertySlot === slot);
-        return p ? parameterSourceText(p, slot.startsWith("loft:")?"1":(slot === "angle"||slot==="angle2"||slot==="countersinkAngle"||slot==="drillTipAngle") ? "deg" : unit, true) : String((slot.startsWith("loft:")||slot === "angle"||slot==="angle2"||slot==="countersinkAngle"||slot==="drillTipAngle") ? fallback : fallback / (({ mm: 1, cm: 10, m: 1000, in: 25.4 } as Record<string, number>)[unit] ?? 1));
+        return p ? parameterSourceText(p, slot.startsWith("loft:")?"1":(slot==="extrusionDraft"||slot === "angle"||slot==="angle2"||slot==="countersinkAngle"||slot==="drillTipAngle") ? "deg" : unit, true) : String((slot.startsWith("loft:")||slot==="extrusionDraft"||slot === "angle"||slot==="angle2"||slot==="countersinkAngle"||slot==="drillTipAngle") ? fallback : fallback / (({ mm: 1, cm: 10, m: 1000, in: 25.4 } as Record<string, number>)[unit] ?? 1));
     };
-    const original = useRef({filletRadius2:feature.id&&feature.filletRadius2?persisted("filletRadius2",feature.filletRadius2):"","loft:startMagnitude":feature.id&&feature.loftStart?persisted("loft:startMagnitude",feature.loftStart.magnitude):"","loft:endMagnitude":feature.id&&feature.loftEnd?persisted("loft:endMagnitude",feature.loftEnd.magnitude):"",drillTipAngle:feature.id&&feature.drillTipAngle?persisted("drillTipAngle",feature.drillTipAngle):"","thread:majorDiameter":feature.id&&feature.thread?persisted("thread:majorDiameter",feature.thread.majorDiameter):"","thread:pitch":feature.id&&feature.thread?persisted("thread:pitch",feature.thread.pitch):"","thread:depth":feature.id&&feature.thread?persisted("thread:depth",feature.thread.depth):"",recessDiameter:feature.id&&feature.holeKind&&feature.holeKind!=="SIMPLE"?persisted("recessDiameter",feature.recessDiameter??10):"",recessDepth:feature.id&&feature.holeKind==="COUNTERBORE"?persisted("recessDepth",feature.recessDepth??3):"",countersinkAngle:feature.id&&feature.holeKind==="COUNTERSINK"?persisted("countersinkAngle",feature.countersinkAngle??90):"",diameter:feature.id?persisted("diameter",feature.diameter??5):"",depth:feature.id?persisted("depth",feature.depth??10):"", length: feature.id ? persisted("length", feature.length ?? 10) : "", length2: feature.id && feature.extent === "TWO_SIDED" ? persisted("length2", feature.length2 ?? 10) : "", angle2:feature.id&&feature.angle2?persisted("angle2",feature.angle2):"", angle: feature.id ? persisted("angle", feature.angle ?? 360) : "",startOffset:feature.id?persisted("startOffset",feature.startOffset??0):"",endOffset:feature.id?persisted("endOffset",feature.endOffset??0):"","thin:thickness":feature.id&&feature.thinWall?persisted("thin:thickness",feature.thinWall.thickness):"","thin:thickness2":feature.id&&feature.thinWall?.mode==="TWO_SIDED"?persisted("thin:thickness2",feature.thinWall.thickness2??1):"" });
+    const original = useRef({extrusionDraft:feature.extrusionDraft!==undefined?persisted("extrusionDraft",feature.extrusionDraft):"",oppositeOffset:feature.oppositeExtent?persisted("oppositeOffset",feature.oppositeOffset??0):"",filletRadius2:feature.id&&feature.filletRadius2?persisted("filletRadius2",feature.filletRadius2):"","loft:startMagnitude":feature.id&&feature.loftStart?persisted("loft:startMagnitude",feature.loftStart.magnitude):"","loft:endMagnitude":feature.id&&feature.loftEnd?persisted("loft:endMagnitude",feature.loftEnd.magnitude):"",drillTipAngle:feature.id&&feature.drillTipAngle?persisted("drillTipAngle",feature.drillTipAngle):"","thread:majorDiameter":feature.id&&feature.thread?persisted("thread:majorDiameter",feature.thread.majorDiameter):"","thread:pitch":feature.id&&feature.thread?persisted("thread:pitch",feature.thread.pitch):"","thread:depth":feature.id&&feature.thread?persisted("thread:depth",feature.thread.depth):"",recessDiameter:feature.id&&feature.holeKind&&feature.holeKind!=="SIMPLE"?persisted("recessDiameter",feature.recessDiameter??10):"",recessDepth:feature.id&&feature.holeKind==="COUNTERBORE"?persisted("recessDepth",feature.recessDepth??3):"",countersinkAngle:feature.id&&feature.holeKind==="COUNTERSINK"?persisted("countersinkAngle",feature.countersinkAngle??90):"",diameter:feature.id?persisted("diameter",feature.diameter??5):"",depth:feature.id?persisted("depth",feature.depth??10):"", length: feature.id ? persisted("length", feature.length ?? 10) : "", length2: feature.id && (feature.extent === "TWO_SIDED"||feature.oppositeExtent==="FINITE") ? persisted("length2", feature.length2 ?? 10) : "", angle2:feature.id&&feature.angle2?persisted("angle2",feature.angle2):"", angle: feature.id ? persisted("angle", feature.angle ?? 360) : "",startOffset:feature.id?persisted("startOffset",feature.startOffset??0):"",endOffset:feature.id?persisted("endOffset",feature.endOffset??0):"","thin:thickness":feature.id&&feature.thinWall?persisted("thin:thickness",feature.thinWall.thickness):"","thin:thickness2":feature.id&&feature.thinWall?.mode==="TWO_SIDED"?persisted("thin:thickness2",feature.thinWall.thickness2??1):"" });
     const initial=(slot:SolidQuantitySlot,fallback:number)=>resume?.quantities[slot]??persisted(slot,fallback);
     const [recessDiameter,setRecessDiameter]=useState(initial("recessDiameter",feature.recessDiameter??10)),[recessDepth,setRecessDepth]=useState(initial("recessDepth",feature.recessDepth??3)),[countersinkAngle,setCountersinkAngle]=useState(initial("countersinkAngle",feature.countersinkAngle??90));
     const [startMagnitude,setStartMagnitude]=useState(initial("loft:startMagnitude",feature.loftStart?.magnitude??1)),[endMagnitude,setEndMagnitude]=useState(initial("loft:endMagnitude",feature.loftEnd?.magnitude??1));
@@ -120,14 +130,20 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const [groupRadius,setGroupRadius]=useState(initial("filletRadius2",feature.filletRadius2??2));
     const [angle2,setAngle2]=useState(initial("angle2",feature.angle2??45));
     const [length, setLength] = useState(()=>initial("length", (!feature.id && isPad(feature) ? lastPadLength(defaultsOwner) : undefined) ?? feature.length ?? 10)), [second, setSecond] = useState(initial("length2", feature.length2 ?? 10)), [angle, setAngle] = useState(initial("angle", feature.angle ?? 360));
+    const [extrusionDraft,setExtrusionDraft]=useState(initial("extrusionDraft",feature.extrusionDraft??3));
+    const [oppositeOffset,setOppositeOffset]=useState(initial("oppositeOffset",feature.oppositeOffset??0));
+    const [advancedOpen,setAdvancedOpen]=useState(()=>!!(draft.extrusionDirection || draft.extrusionVector || draft.extrusionDraft!==undefined || draft.thinWall || draft.startOffset || boundSlot("startOffset")));
+    const [vectorText,setVectorText]=useState(()=>resume?.vectorText??(draft.extrusionVector??[0,0,1]).join(", "));
+    const oppositeAssociated=oppositeTerminating||draft.oppositeExtent==="TO_NEXT"||draft.oppositeExtent==="TO_LAST";
     const [startOffset,setStartOffset]=useState(initial("startOffset",feature.startOffset??0)),[endOffset,setEndOffset]=useState(initial("endOffset",feature.endOffset??0));
     const [thinThickness,setThinThickness]=useState(initial("thin:thickness",feature.thinWall?.thickness??1)),[thinSecond,setThinSecond]=useState(initial("thin:thickness2",feature.thinWall?.thickness2??1));
     const frozen=useRef(commandForView(view,{})),scopeKey=useRef(viewContextKey(view));
     const intent = useRef(intentRequestId??resume?.intentId??insertion?.intentId??randomUUID()), version = useRef(view.document.versionId), alive = useRef(true), queue = useRef(Promise.resolve());
     const pickOwner=useRef(new FeaturePickScope()),pickContext=JSON.stringify([viewContextKey(view),replacement,regionReplacement,seamIndex,sectionReplacement,draft.extent,draft.thinWall?.input,loftEnd,loftReplacement]);
     pickOwner.current.activate(role,pickContext);
-    const setRole=(next:FeaturePickRole|undefined)=>{pickOwner.current.cancel();pickOwner.current.activate(next,pickContext);setRoleState(next);setBinding(0)};
-    const cancelPick=()=>{if(!role)return false;pickOwner.current.cancel();setRoleState(undefined);setBinding(0);setReplacement(undefined);setRegionReplacement(undefined);setSectionReplacement(undefined);setSweepReplacement(undefined);setThinReplacement(undefined);setSweepPickingSketch(false);return true};
+    const setRole=(next:FeaturePickRole|undefined,reverse=false,extra?:AdditionalPick)=>{
+        setReversePicking(next==="plane"&&reverse);setExtraPick(extra);pickOwner.current.cancel();pickOwner.current.activate(next,pickContext);setRoleState(next);setBinding(0)};
+    const cancelPick=()=>{if(!role)return false;pickOwner.current.cancel();setRoleState(undefined);setReversePicking(false);setExtraPick(undefined);setBinding(0);setReplacement(undefined);setRegionReplacement(undefined);setSectionReplacement(undefined);setSweepReplacement(undefined);setThinReplacement(undefined);setSweepPickingSketch(false);return true};
     const callbacks = useRef({ onSelectionSession, onInputArtifact });
     callbacks.current = { onSelectionSession, onInputArtifact };
     const index = feature.id ? view.part!.features.findIndex(f => f.id === feature.id) : insertion ? view.part!.features.findIndex(f=>f.id===insertion.afterFeatureId)+1 : view.part!.features.length;
@@ -150,6 +166,11 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             setInputContext(context);
             if(loft){const rows=(end:'loftStart'|'loftEnd')=>(feature[end]?.supports??[]).map((definition,i)=>{const r=context[end==='loftStart'?'loftStartPicks':'loftEndPicks']?.[i]??{status:'SOURCE_UNAVAILABLE' as const};return {id:`original/${end}/${i}`,definition,resolution:r,visual:r.status==='RESOLVED'&&'localId' in r&&r.localId?{...occurrenceContext,kind:'face' as const,id:`loft-input:${end}:${i}`,documentId:view.document.id,bodyId:r.bodyId,geometryKey:r.geometryKey,topologyId:r.localId,versionId:version.current,occurrencePath,displayStageFeatureId:r.displayStageFeatureId}:undefined}});setLoftRows({loftStart:rows('loftStart'),loftEnd:rows('loftEnd')});}
             if(!pointReplaced.current)setPointResolution(context.pointPick);
+            for (const [p,resolve,visual] of [[context.oppositePick,setOppositeResolution,setOppositeVisual],[context.profileFacePick,setFaceResolution,setFaceVisual]] as const){
+                if(!p)continue;
+                resolve(p);
+                if(p.status==="RESOLVED"&&p.localId)visual({...occurrenceContext,kind:"face",id:`input:${p.geometryKey}:${p.localId}`,documentId:view.document.id,bodyId:p.bodyId,versionId:context.versionId,geometryKey:p.geometryKey,displayStageFeatureId:p.displayStageFeatureId,topologyId:p.localId,occurrencePath});
+            }
             if(context.terminationPick){const p=context.terminationPick;setTerminationResolution(p);if(p.status==="RESOLVED"&&p.localId)setTerminationVisual({...occurrenceContext,kind:"face",id:`input:termination:${p.localId}`,documentId:view.document.id,bodyId:p.bodyId,versionId:context.versionId,geometryKey:p.geometryKey,displayStageFeatureId:p.displayStageFeatureId,topologyId:p.localId,occurrencePath});}
             if (context.neutralPick) {
                 const p = context.neutralPick;
@@ -162,8 +183,9 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             setLoadingInput(false); });
         return () => { current = false; controller.abort(); };
     }, [inputAttempt]);
+    const needsSourceStages=terminating||oppositeTerminating||faceMode||directionMode||loft||planeModifier;
     useEffect(()=>{
-        if(!(feature.id||insertion)||!(terminating||loft||planeModifier)){setPlaneInputs([]);setPlaneErrors([]);return;}
+        if(!(feature.id||insertion)||!needsSourceStages){setPlaneInputs([]);setPlaneErrors([]);return;}
         const controller=new AbortController();let active=true;
         const sourceBodies=new Set(booleanInputStages(upstream).map(f=>f.bodyId));
         const bodies=view.part!.bodies.filter(b=>sourceBodies.has(b.id));
@@ -173,7 +195,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             setPlaneInputs(inputs);setPlaneErrors(errors);
         });
         return()=>{active=false;controller.abort()};
-    },[terminating,loft,planeLoadAttempt]);
+    },[needsSourceStages,planeLoadAttempt]);
     useEffect(()=>{
         if(!inputContext&&!planeInputs.length)return;
         const artifacts=[...(inputContext?(inputContext.artifacts??[inputContext.artifact]):[]),...planeInputs];
@@ -225,7 +247,9 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             setError(cause); }).finally(() => { if (alive.current && pickOwner.current.current(ticket))
             setBinding(n => Math.max(0,n - 1)); });
     };
-    const bindNeutralPlane = (selection: SelectionItem, termination=false) => {
+    const bindNeutralPlane = (selection: SelectionItem, termination=false, profile=false) => {
+        const isReverse=!profile && reversePicking;
+        const curved=!profile&&(isReverse?draft.oppositeExtent==="TO_SURFACE":termination&&draft.extent==="TO_SURFACE");
         const ticket=pickOwner.current.latest();
         if (selection.kind !== "face" || !selection.geometryKey) return;
         setBinding(1);
@@ -234,15 +258,21 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             let definition: NonNullable<Feature["selections"]>[number];
             if (feature.id || insertion) {
                 const result = await api.getFeatureInput(view.document.id, { ...frozen.current,versionId:version.current, featureId:feature.id||undefined,afterFeatureId:insertion?.afterFeatureId, bodyId:insertion?.bodyId??selection.bodyId,referenceBodyId:insertion?selection.bodyId:undefined, geometryKey:selection.geometryKey, kind:"FACE", localId:selection.topologyId });
-                if (!result.selection || !(termination&&current.current.draft.extent==="TO_SURFACE")&&result.selection.selection.creationEvidence.geometryType !== "PLANE") throw new CommandInputError(termination?"终止目标必须是平面":"中性平面必须是平面");
+                if (!result.selection || !curved&&result.selection.selection.creationEvidence.geometryType !== "PLANE") throw new CommandInputError(profile?"轮廓必须是平面":termination||isReverse?"终止目标必须是平面":"中性平面必须是平面");
                 definition = result.selection;
             } else {
                 const result = await api.getTopologyProperties(view.document.id, selection.geometryKey!, "FACE", selection.topologyId, version.current);
-                if (!(termination&&current.current.draft.extent==="TO_SURFACE")&&result.geometryType !== "PLANE" || !result.persistentSelection) throw new CommandInputError("请选择可绑定的实体平面");
+                if (!curved&&result.geometryType !== "PLANE" || !result.persistentSelection) throw new CommandInputError("请选择可绑定的实体平面");
                 definition = { selection:result.persistentSelection, sourceVersionId:version.current };
             }
             if (!alive.current || !current.current.validRevision || !pickOwner.current.current(ticket)) return;
-            if(termination){const extent=current.current.draft.extent;if(extent!=="TO_PLANE"&&extent!=="TO_SURFACE")return;edit({terminationPlaneId:undefined,terminationPlane:extent==="TO_PLANE"?definition:undefined,terminationSurface:extent==="TO_SURFACE"?definition:undefined});setTerminationResolution({status:"RESOLVED"});setTerminationLoadError(undefined);setTerminationVisual(selection);setRole(undefined);}
+            if(profile){
+                edit({profileFace:definition,profile:undefined,profileSelection:undefined,profileMemberSlot:undefined,additionalProfiles:undefined});
+                setFaceVisual(selection);setFaceResolution({status:"RESOLVED"});setRole(undefined);
+            }else if(isReverse){
+                edit({oppositePlaneId:undefined,oppositePlane:curved?undefined:definition,oppositeSurface:curved?definition:undefined});
+                setOppositeVisual(selection);setOppositeResolution({status:"RESOLVED"});setRole(undefined);
+            }else if(termination){const extent=current.current.draft.extent;if(extent!=="TO_PLANE"&&extent!=="TO_SURFACE")return;edit({terminationPlaneId:undefined,terminationPlane:extent==="TO_PLANE"?definition:undefined,terminationSurface:extent==="TO_SURFACE"?definition:undefined});setTerminationResolution({status:"RESOLVED"});setTerminationLoadError(undefined);setTerminationVisual(selection);setRole(undefined);}
             else {edit({neutralPlaneId:undefined, neutralPlane:definition}); setNeutralResolution({status:"RESOLVED"}); setNeutralVisual(selection); setRole(undefined);}
         }).catch(cause => { if (alive.current&&pickOwner.current.current(ticket)) setError(cause); }).finally(()=>{if(alive.current&&pickOwner.current.current(ticket))setBinding(n=>Math.max(0,n-1));});
     };
@@ -274,7 +304,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             if(thinReplacement){setThinReplacement(undefined);setRole(undefined)}return;
         }
         const spatialAxis = chosenRole === "axis" && (loft || draft.type === "REVOLVE" || draft.type === "DRAFT");
-        if (spatialAxis || hole && (!draft.holeGroup||chosenRole==="direction") && (chosenRole === "point" || chosenRole === "direction") || loft && chosenRole === "point") {
+        if (linear&&chosenRole==="direction" || spatialAxis || hole && (!draft.holeGroup||chosenRole==="direction") && (chosenRole === "point" || chosenRole === "direction") || loft && chosenRole === "point") {
             // Keep the compact datum/sketch axis identity used by existing models.
             const namedAxis = spatialAxis && draft.type!=="DRAFT" && selectedAxis(view,selection,upstream);
             if(namedAxis){
@@ -290,7 +320,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
                     else{edit({axisEntityId:undefined,axisReference:input});setAxisVisual(selection);}
                     setRole(undefined);return;
                 }
-                if(purpose === "direction"){edit({holeDirection:input});setRole(undefined);return;}
+                if(purpose === "direction"){edit(linear?{extrusionDirection:input,extrusionVector:undefined}:{holeDirection:input});setRole(undefined);return;}
                 let ref:SolidPointReference;
                 if(input.kind==="POINT" && input.point){
                     if(hole){
@@ -316,10 +346,30 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             };
             const ticket=pickOwner.current.capture();
             setBinding(n=>n+1);
-            void bindGeometryReference(view,selection,version.current,purpose,upstream).then(input=>{
+            const bindDirection=async():Promise<GeometricInput>=>{
+                if(linear&&(feature.id||insertion)&&(selection.kind==="face"||selection.kind==="edge")&&selection.geometryKey){
+                    const r=await api.getFeatureInput(view.document.id,{...frozen.current,versionId:version.current,featureId:feature.id||undefined,afterFeatureId:insertion?.afterFeatureId,bodyId:insertion?.bodyId??selection.bodyId,referenceBodyId:insertion?selection.bodyId:undefined,geometryKey:selection.geometryKey,kind:selection.kind.toUpperCase(),localId:selection.topologyId});
+                    if(!r.selection || r.selection.selection.creationEvidence.geometryType!==(selection.kind==="face"?"PLANE":"LINE"))throw new CommandInputError("请选择直线、轴或平面法向");
+                    return {kind:"TOPOLOGY",selection:r.selection};
+                }
+                return bindGeometryReference(view,selection,version.current,purpose,upstream);
+            };
+            void bindDirection().then(input=>{
                 if(alive.current && pickOwner.current.current(ticket))persist(input);
             }).catch(error=>{if(alive.current && pickOwner.current.current(ticket))setError(error)}).finally(()=>{if(alive.current && pickOwner.current.current(ticket))setBinding(n=>Math.max(0,n-1))});
             return;
+        }
+        if(faceMode&&chosenRole==="face"){bindNeutralPlane(selection,false,true);return;}
+        if(extraPick&&(chosenRole==="profile"||chosenRole==="profile-region")){
+            const region=selection.kind==="profile-region"?selection:undefined;
+            const id=region?.featureId??selectedSketch(view,selection,upstream)?.id;
+            if(!id||!upstream.some(s=>s.id===id&&s.sketch&&!s.suppressed))return;
+            if(region&&!profileRegionCandidates(view,upstream,id).some(c=>c.regions.some(r=>r.id===region.regionId)))return;
+            if(extraPick.regionId&&!region){setError("请在原草图中重新选择区域");return;}
+            const next=changeAdditionalProfile(draft,extraPick,id,region?.regionId);
+            if(!next){setError("请检查草图或区域是否重复，区域修复须在原草图中选择");return;}
+            edit({additionalProfiles:next});
+            setRole(undefined);return;
         }
         if(loft&&chosenRole==="face"){bindLoftSupport(selection,loftEnd);return;}
 
@@ -348,6 +398,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
         if(chosenRole === "profile-region" && selection.kind==="profile-region") {
             const candidate=profileRegionCandidates(view,upstream,draft.profile).find(c=>c.sketchId===selection.featureId);
             if(!candidate?.regions.some(r=>r.id===selection.regionId))return;
+            if(draft.additionalProfiles?.some(p=>p.sketchId===selection.featureId)){setError("该草图已在共面轮廓中");return;}
             const ids=draft.profileSelection?.regionIds??[];
             if(regionReplacement&&ids.includes(selection.regionId)&&regionReplacement!==selection.regionId){setError("该区域已在输入中，请选择其他区域或明确移除失效项");return;}
             const next=regionReplacement?ids.map(id=>id===regionReplacement?selection.regionId:id):ids.includes(selection.regionId)?ids.filter(id=>id!==selection.regionId):[...ids,selection.regionId];
@@ -358,6 +409,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             const sketch = selectedSketch(view, selection, upstream);
             if (!sketch)
                 return;
+            if(draft.additionalProfiles?.some(p=>p.sketchId===sketch.id)){setError("该草图已在共面轮廓中");return;}
             if (loft) {
                 if(sectionReplacement===undefined)setDraft(previous=>({...previous,sections:pickLoftSection(previous.sections??[],sketch)}));
                 else {if(draft.sections?.some((s,i)=>i!==sectionReplacement&&s.sketchId===sketch.id&&s.memberSlot===sketch.profileMemberSlot)){setError("该截面已在列表中");return;}edit({sections:draft.sections?.map((s,i)=>i===sectionReplacement?{sketchId:sketch.id,memberSlot:sketch.profileMemberSlot}:s)});setSectionReplacement(undefined);setRole(undefined);}
@@ -372,6 +424,11 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
         else if (chosenRole === "plane" && selection.kind === "plane") {
             const plane = view.part?.datumPlanes.find(p => p.id === selection.datumPlane?.id || p.id === selection.entityId || p.id === selection.id);
             if (plane) {
+                if(reversePicking){
+                    if(draft.oppositeExtent!=="TO_PLANE")return;
+                    edit({oppositePlaneId:plane.id,oppositePlane:undefined,oppositeSurface:undefined});
+                    setOppositeResolution({status:"RESOLVED"});setOppositeVisual(selection);setRole(undefined);return;
+                }
                 if(terminating){if(surface)return;edit({terminationPlaneId:plane.id,terminationPlane:undefined,terminationSurface:undefined});setTerminationResolution({status:"RESOLVED"});setTerminationLoadError(undefined);setTerminationVisual(selection);setRole(undefined);return;}
                 edit({ neutralPlaneId: plane.id, neutralPlane: undefined });
                 setNeutralResolution({status:"RESOLVED"});
@@ -418,18 +475,42 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
         highlights.push((axisVisual ?? restoredAxis)!);
     if(loft)for(const end of ["loftStart","loftEnd"] as const)highlights.push(...loftRows[end].flatMap(p=>p.visual?[p.visual]:[]));
     if (neutralVisual) highlights.push(neutralVisual);
+    if(faceMode&&faceVisual)highlights.push(faceVisual);
+    if(oppositeTerminating&&oppositeVisual)highlights.push(oppositeVisual);
+    if(draft.extrusionDirection)highlights.push(...geometryInputSelections(view,draft.extrusionDirection));
+    for(const p of draft.additionalProfiles??[]){
+        if(p.profileSelection?.mode==="REGIONS")highlights.push(...(p.profileSelection.regionIds??[]).map(id=>profileRegionPick(view,p.sketchId,id,occurrencePath)));
+        else highlights.push(sketchPick(view,p.sketchId,occurrencePath));
+    }
     if(terminating&&terminationVisual)highlights.push(terminationVisual);
     const contextSelections = feature.type === "REVOLVE" && role === "axis" ? highlights.filter(s => s.kind === "sketch"||s.kind==="profile-region") : [];
     const selections = contextSelections.length ? highlights.filter(s => s.kind !== "sketch"&&s.kind!=="profile-region") : highlights;
 
     const seamSection=seamIndex!==undefined?draft.sections?.[seamIndex]:undefined;
     const sketchIds = (thinChains||sweep&&role==="geometry")?upstream.filter(f=>f.sketch&&!f.suppressed).map(f=>f.id):hole ? upstream.filter(f=>f.type==="SKETCH"&&f.sketch&&!f.suppressed&&!["FAILED_SUPPORT","BLOCKED"].includes(f.sketch.support.status??"")).map(f=>f.id) : role === "seam" && seamSection ? seamSection.memberSlot!==undefined?profileSelectionIDs(view,upstream,seamSection.sketchId,seamSection.memberSlot):[seamSection.sketchId] : profileSelectionIDs(view,upstream);
-    const regionCandidates=!modifier&&!loft&&!hole?profileRegionCandidates(view,profileUpstream,explicitRegions?draft.profile:undefined):[];
+    const regionCandidates=!modifier&&!loft&&!hole?profileRegionCandidates(view,profileUpstream,extraPick?extraPick.regionId?extraPick.sketchId:undefined:explicitRegions?draft.profile:undefined):[];
     const regionIDs=draft.profileSelection?.regionIds??[];
-    const availableRegionIDs=regionCandidates.find(c=>c.sketchId===draft.profile)?.regions.map(r=>r.id)??[];
+    const availableRegions=(extraPick?profileRegionCandidates(view,upstream,draft.profile):regionCandidates).find(c=>c.sketchId===draft.profile)?.regions??[];
+    const availableRegionIDs=availableRegions.map(r=>r.id);
+    const hasInteriors=availableRegions.some(region=>region.interior);
+    const innerCount=availableRegions.filter(region=>region.interior && regionIDs.includes(region.id)).length;
     const profileAnalysis=draft.profile?view.sketchAnalyses?.[draft.profile]:undefined;
     const profileAnalysisError=explicitRegions&&draft.profile&&(!profileAnalysis?.geometryVerified||!profileAnalysis.regionIds?.length) ? profileAnalysis?.issues.map(issue=>issue.message).join("；")||"草图尚无可用的闭合区域" : undefined;
     const missingRegions=explicitRegions?regionIDs.filter(id=>!availableRegionIDs.includes(id)):[];
+    const changeRegions=(action:RegionAction)=>{
+      edit({profileSelection:{mode:"REGIONS",regionIds:changeRegionSelection(availableRegions,regionIDs,action)}});
+      setRegionReplacement(undefined);
+      setRole("profile-region");
+    };
+    const regionActions=explicitRegions && draft.profile && availableRegions.length>0 &&
+      <Dropdown trigger={["click"]} disabled={committing || missingRegions.length>0} menu={{items:[
+        {key:"material",label:hasInteriors?"全选材料区域（保留内孔）":"全选材料区域",onClick:()=>changeRegions("material")},
+        ...(hasInteriors?[{key:"all",label:"全选区域（包括内孔）",onClick:()=>changeRegions("all")}]:[]),
+        {key:"invert",label:"反选区域",onClick:()=>changeRegions("invert")},
+        {key:"clear",label:"清空区域",disabled:!regionIDs.length,onClick:()=>changeRegions("clear")}
+      ]}}>
+        <Button size="small" type="text" disabled={committing || missingRegions.length>0} aria-label="批量选择轮廓区域" title={missingRegions.length?"请先替换或移除失效区域":"批量选择轮廓区域"}>批量 ▾</Button>
+      </Dropdown>;
     const sketchIdsToken = JSON.stringify(sketchIds);
     let input: Record<string, unknown> | undefined, parameterError: string | undefined;
     const unresolved = picks.filter(p=>p.resolution.status!=="RESOLVED");
@@ -440,7 +521,14 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const splitStockKey=view.part?.bodies.find(b=>b.id===draft.bodyId)?.geometryKey;
     const splitStock=inputContext?.artifact??(splitStockKey?view.artifacts?.[splitStockKey]:undefined);
     const needsComponent=splitBody&&(splitStock?.topology.solids??0)>1;
-    const ready = (!needsComponent || picks.length===1) && (feature.type!=="REPLACE_FACE" || picks.length===1) && (!draft.filletMode || (draft.filletMode==="TWO_RADII"?picks.some(p=>p.definition.secondaryFillet)&&picks.some(p=>!p.definition.secondaryFillet):picks.length===1)) && (wholeFace || !draft.chamferMode || !!chamferSupport && edgeOrFacePicks.length>0) && loftBoundaryReady && sweepReady && (!(hole||modifier)&&draft.operation!=="NEW_BODY"?!!draft.bodyId:true) && (!terminating||!terminationLoadError&&!!(draft.terminationPlaneId||draft.terminationPlane||draft.terminationSurface)&&(!terminationResolution||terminationResolution.status==="RESOLVED")) && (!explicitRegions||regionIDs.length>0&&!missingRegions.length) && (!thinChains||!!draft.thinWall?.entityIds?.length) && validRevision && !loadingInput && !binding && !inputError && (!(modifier||hole) || !feature.id && !insertion || !!inputContext) && !unresolved.length && (!neutralResolution || neutralResolution.status==="RESOLVED") && (hole ? holeReady&&(!holeRefs.some(p=>!!p.geometry)||!!draft.holeDirection)&&(!draft.holeDirection||geometryInputAvailable(view,draft.holeDirection))&&!!draft.bodyId : loft ? (draft.sections?.length ?? 0) >= 2 && !!draft.sections?.some(s=>!s.point) && !draft.sections?.some((s,i)=>s.point&&i!==0&&i!==draft.sections!.length-1) : modifier ? (mergeFaces ? draft.mergeScope==="BODY" || picks.length>=2 : splitBody || picks.length > 0) && !!draft.bodyId && (!planeModifier || !!draft.neutralPlaneId || !!draft.neutralPlane) : !!draft.profile && (feature.type !== "REVOLVE" || !!draft.axisEntityId || !!draft.axisReference));
+    const extraMissing=(p:NonNullable<Feature["additionalProfiles"]>[number])=>{
+        const a=view.sketchAnalyses?.[p.sketchId];
+        return !upstream.some(s=>s.id===p.sketchId&&s.sketch&&!s.suppressed)||!a?.geometryVerified||
+            p.profileSelection?.mode==="REGIONS"&&(!p.profileSelection.regionIds?.length||p.profileSelection.regionIds.some(id=>!a.regionIds?.includes(id)));
+    };
+    const ready = (!directionMode||!!draft.extrusionDirection)&&(!faceMode||!!draft.profileFace&&(!faceResolution||faceResolution.status==="RESOLVED"))&&
+        (!oppositeTerminating||oppositeSelected&&(!oppositeResolution||oppositeResolution.status==="RESOLVED"))&&
+        !draft.additionalProfiles?.some(extraMissing)&&(!needsComponent || picks.length===1) && (feature.type!=="REPLACE_FACE" || picks.length===1) && (!draft.filletMode || (draft.filletMode==="TWO_RADII"?picks.some(p=>p.definition.secondaryFillet)&&picks.some(p=>!p.definition.secondaryFillet):picks.length===1)) && (wholeFace || !draft.chamferMode || !!chamferSupport && edgeOrFacePicks.length>0) && loftBoundaryReady && sweepReady && (!(hole||modifier)&&draft.operation!=="NEW_BODY"?!!draft.bodyId:true) && (!terminating||!terminationLoadError&&!!(draft.terminationPlaneId||draft.terminationPlane||draft.terminationSurface)&&(!terminationResolution||terminationResolution.status==="RESOLVED")) && (!explicitRegions||regionIDs.length>0&&!missingRegions.length) && (!thinChains||!!draft.thinWall?.entityIds?.length) && validRevision && !loadingInput && !binding && !inputError && (!(modifier||hole) || !feature.id && !insertion || !!inputContext) && !unresolved.length && (!neutralResolution || neutralResolution.status==="RESOLVED") && (hole ? holeReady&&(!holeRefs.some(p=>!!p.geometry)||!!draft.holeDirection)&&(!draft.holeDirection||geometryInputAvailable(view,draft.holeDirection))&&!!draft.bodyId : loft ? (draft.sections?.length ?? 0) >= 2 && !!draft.sections?.some(s=>!s.point) && !draft.sections?.some((s,i)=>s.point&&i!==0&&i!==draft.sections!.length-1) : modifier ? (mergeFaces ? draft.mergeScope==="BODY" || picks.length>=2 : splitBody || picks.length > 0) && !!draft.bodyId && (!planeModifier || !!draft.neutralPlaneId || !!draft.neutralPlane) : (faceMode||!!draft.profile) && (feature.type !== "REVOLVE" || !!draft.axisEntityId || !!draft.axisReference));
     try {
         const value = { ...draft,loftStart:draft.loftStart?{...draft.loftStart}:undefined,loftEnd:draft.loftEnd?{...draft.loftEnd}:undefined,thread:draft.thread?{...draft.thread}:undefined,thinWall:draft.thinWall?{...draft.thinWall}:undefined, selections: draft.mergeScope==="BODY" ? undefined : modifier ? picks.map(p => p.definition) : draft.selections }, expressions: Record<string, string> = {};
         const read = (slot: SolidQuantitySlot, text: string) => { const parsed = solidParameterEdit(slot, text, original.current[slot], unit); if (parsed.value !== undefined) {
@@ -476,12 +564,19 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
             }
         }
         if(value.loftStart)read("loft:startMagnitude",startMagnitude);if(value.loftEnd)read("loft:endMagnitude",endMagnitude);
+        if (linear && draft.extrusionVector) {
+            value.extrusionVector=extrusionVector(vectorText);
+        }
+        if (linear && draft.extrusionDraft!==undefined) read("extrusionDraft",extrusionDraft);
+        if (linear && draft.oppositeExtent==="FINITE") read("length2",second);
+        if (linear && draft.oppositeExtent!=="FINITE" && draft.extent!=="TWO_SIDED") delete value.length2;
+        if (linear && oppositeAssociated) read("oppositeOffset",oppositeOffset);else delete value.oppositeOffset;
         if(linear&&draft.extent!=="THROUGH_ALL")read("startOffset",startOffset);else delete value.startOffset;
         if(linear&&associated)read("endOffset",endOffset);else delete value.endOffset;
         if(value.thinWall){read("thin:thickness",thinThickness);if(value.thinWall.mode==="TWO_SIDED")read("thin:thickness2",thinSecond);else delete value.thinWall.thickness2;}
         const common = { ...frozen.current,requestId: intent.current, parameterExpressions: expressions };
         if (ready && (!insertion || !!inputContext))
-            input = feature.id ? { ...common, type: "EDIT_FEATURE", targetId: feature.id, expectedFeatureDigest: digest, feature: value } : modifier ? { ...common, type: "CREATE_MODIFY_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : loft||hole||sweep ? { ...common, type: "CREATE_SOLID_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : { ...common, type: "CREATE_SOLID_FEATURE", afterFeatureId:insertion?.afterFeatureId, versionId:insertion?.versionId, geometryKey:insertion?inputContext?.artifact.geometryKey:undefined, terminationPlaneId:value.terminationPlaneId,terminationPlane:value.terminationPlane,terminationSurface:value.terminationSurface,startOffset:value.startOffset,endOffset:value.endOffset,thinWall:value.thinWall,sketchId: value.profile, profileSelection:value.profileSelection, profileMemberSlot:value.profileMemberSlot, generator: value.type, bodyId: value.bodyId, operation: value.operation, length: linear?value.length??1:undefined, length2: linear&&value.extent==="TWO_SIDED"?value.length2:undefined, angle: angular?value.angle??360:undefined, angle2:value.angle2, extent: value.extent, axisEntityId: value.axisEntityId,axisReference:value.axisReference, reversed: value.reversed };
+            input = feature.id ? { ...common, type: "EDIT_FEATURE", targetId: feature.id, expectedFeatureDigest: digest, feature: value } : modifier ? { ...common, type: "CREATE_MODIFY_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : loft||hole||sweep ? { ...common, type: "CREATE_SOLID_FEATURE", feature: value,afterFeatureId:insertion?.afterFeatureId,versionId:insertion?.versionId,geometryKey:insertion?inputContext?.artifact.geometryKey:undefined } : { ...common, type: "CREATE_SOLID_FEATURE", afterFeatureId:insertion?.afterFeatureId, versionId:insertion?.versionId, geometryKey:insertion?inputContext?.artifact.geometryKey:undefined, profileFace:value.profileFace,additionalProfiles:value.additionalProfiles,oppositePlaneId:value.oppositePlaneId,oppositePlane:value.oppositePlane,oppositeSurface:value.oppositeSurface,extrusionDirection:value.extrusionDirection,extrusionVector:value.extrusionVector,extrusionDraft:value.extrusionDraft,oppositeExtent:value.oppositeExtent,oppositeOffset:value.oppositeOffset,terminationPlaneId:value.terminationPlaneId,terminationPlane:value.terminationPlane,terminationSurface:value.terminationSurface,startOffset:value.startOffset,endOffset:value.endOffset,thinWall:value.thinWall,sketchId: value.profile, profileSelection:value.profileSelection, profileMemberSlot:value.profileMemberSlot, generator: value.type, bodyId: value.bodyId, operation: value.operation, length: linear?value.length??1:undefined, length2: linear&&(value.extent==="TWO_SIDED"||value.oppositeExtent==="FINITE")?value.length2:undefined, angle: angular?value.angle??360:undefined, angle2:value.angle2, extent: value.extent, axisEntityId: value.axisEntityId,axisReference:value.axisReference, reversed: value.reversed };
     }
     catch (cause) {
         parameterError = fieldErrorText(cause);
@@ -502,14 +597,16 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     const highlightsToken=JSON.stringify([selections,contextSelections]);
     acceptedSections.current=preview.loftSections;
     useEffect(() => {
-        callbacks.current.onSelectionSession(role?{ seedEnabled:!feature.id&&!insertion&&!resume,seedSlot:role,seedMultiple:modifier||loft||!!draft.holePoints||role==='profile-region'||role==='geometry',...occurrenceContext,role,topologyPick:(loft&&role==='point'||hole&&role==='point')?'VERTEX':(role==='axis'||hole&&role==='direction'||sweep&&role==='geometry')?'EDGE':undefined,accept:(role==='axis'||hole&&(role==='direction'||role==='point')||loft&&role==='point')?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&acceptsGeometryReference(view,s,role==='axis'?'axis':role==='direction'?'direction':'point',upstream):sweep&&role==='geometry'?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&(s.kind==='edge'||s.kind==='visual'&&s.visualType==='CURVE'&&upstream.some(f=>f.id===s.featureId&&f.sketch)||upstream.some(f=>f.id===(s.result?.featureId??s.entityId??s.id)&&f.result?.domain==='WIRE_SET')):undefined,project:surface?s=>s.kind==='plane'?null:s:undefined,sketchPoints:hole?upstream.filter(f=>sketchIds.includes(f.id)).flatMap(f=>f.sketch?.entities.filter(e=>!e.sourceEntityId&&!e.suppressed).map(e=>({sketchId:f.id,entityId:e.id}))??[]):undefined,planeGeometryKeys:terminating||planeModifier?planeGeometryKeys:undefined, profileRegions:explicitRegions?regionCandidates:undefined, connectionLines:showConnections?preview.loftConnections:undefined, documentId: view.document.id, versionId: version.current, occurrencePath, bodyId: modifier ? draft.bodyId : undefined, geometryKey:modifier && (feature.id || insertion) ? inputContext?.artifact.geometryKey : undefined, sketchIds, contextSelections: contextSelections.map(s => ({ ...occurrenceContext, ...s })), selections: selections.map(s => ({ ...occurrenceContext, ...s })), onPick: s => pickRef.current(s) }:group||dynamicPath?{
+        callbacks.current.onSelectionSession(role?{ seedEnabled:!feature.id&&!insertion&&!resume,seedSlot:role,seedMultiple:modifier||loft||!!draft.holePoints||role==='profile-region'||role==='geometry',...occurrenceContext,role,topologyPick:(loft&&role==='point'||hole&&role==='point')?'VERTEX':(role==='axis'||hole&&role==='direction'||sweep&&role==='geometry')?'EDGE':undefined,accept:(linear&&role==='direction'||role==='axis'||hole&&(role==='direction'||role==='point')||loft&&role==='point')?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&acceptsGeometryReference(view,s,role==='axis'?'axis':role==='direction'?'direction':'point',upstream):sweep&&role==='geometry'?s=>(s.ownerDocumentId??s.documentId)===view.document.id&&(s.occurrencePath??'')===(occurrencePath??'')&&(!s.versionId||s.versionId===version.current)&&(s.kind==='edge'||s.kind==='visual'&&s.visualType==='CURVE'&&upstream.some(f=>f.id===s.featureId&&f.sketch)||upstream.some(f=>f.id===(s.result?.featureId??s.entityId??s.id)&&f.result?.domain==='WIRE_SET')):undefined,project:role==="plane"&&(reversePicking?draft.oppositeExtent==="TO_SURFACE":surface)?s=>s.kind==='plane'?null:s:undefined,sketchPoints:hole?upstream.filter(f=>sketchIds.includes(f.id)).flatMap(f=>f.sketch?.entities.filter(e=>!e.sourceEntityId&&!e.suppressed).map(e=>({sketchId:f.id,entityId:e.id}))??[]):undefined,planeGeometryKeys:needsSourceStages?planeGeometryKeys:undefined, profileRegions:explicitRegions||extraPick?regionCandidates:undefined, connectionLines:showConnections?preview.loftConnections:undefined, documentId: view.document.id, versionId: version.current, occurrencePath, bodyId: modifier ? draft.bodyId : undefined, geometryKey:modifier && (feature.id || insertion) ? inputContext?.artifact.geometryKey : undefined, sketchIds, contextSelections: contextSelections.map(s => ({ ...occurrenceContext, ...s })), selections: selections.map(s => ({ ...occurrenceContext, ...s })), onPick: s => pickRef.current(s) }:group||dynamicPath?{
           ...occurrenceContext,role:group?"point":"geometry",documentId:view.document.id,versionId:version.current,occurrencePath,
           sketchIds:[group?.sketchId??dynamicPath!],selections:selections.map(s=>({...occurrenceContext,...s})),accept:()=>false,onPick:()=>{}
         }:undefined);
-    }, [role, group?.sketchId,dynamicPath, highlightsToken, sketchIdsToken, draft.bodyId,inputContext?.artifact.geometryKey,showConnections,JSON.stringify(preview.loftConnections),explicitRegions,draft.profile,terminating,surface,JSON.stringify(planeGeometryKeys)]);
+    }, [role,reversePicking,draft.oppositeExtent,JSON.stringify(extraPick), group?.sketchId,dynamicPath, highlightsToken, sketchIdsToken, draft.bodyId,inputContext?.artifact.geometryKey,showConnections,JSON.stringify(preview.loftConnections),explicitRegions,draft.profile,terminating,surface,JSON.stringify(planeGeometryKeys)]);
     const apply = async () => { if (!input || !preview.ready || committing)
         {feedback.reportValidation();return;} setCommitting(true); try {
-        const updated = await onApply({ ...input, previewId: (await preview.ensure()).previewId });
+        const candidate = await preview.ensure();
+        if (!candidate.artifact) throw new Error("未生成实体预览，请检查轮廓和上游输入");
+        const updated = await onApply({ ...input, previewId: candidate.previewId });
         if (isPad(draft) && updated?.part) rememberCommittedPad(defaultsOwner,view,updated,feature.id);
         onClose();
     }
@@ -518,7 +615,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
         setCommitting(false);
     } };
     const name = (id?: string) => upstream.find(f => f.id === id)?.name ?? (id?"引用草图已丢失":"未选择");
-    const sketchDraft=():SolidFeatureDraft=>({feature:draft,unit,intentId:intent.current,quantities:{filletRadius2:groupRadius,"loft:startMagnitude":startMagnitude,"loft:endMagnitude":endMagnitude,drillTipAngle:tipAngle,"thread:majorDiameter":threadDiameter,"thread:pitch":threadPitch,"thread:depth":threadDepth,length,length2:second,startOffset,endOffset,"thin:thickness":thinThickness,"thin:thickness2":thinSecond,angle,angle2,diameter,depth,recessDiameter,recessDepth,countersinkAngle}});
+    const sketchDraft=():SolidFeatureDraft=>({feature:draft,vectorText,unit,intentId:intent.current,quantities:{extrusionDraft,oppositeOffset,filletRadius2:groupRadius,"loft:startMagnitude":startMagnitude,"loft:endMagnitude":endMagnitude,drillTipAngle:tipAngle,"thread:majorDiameter":threadDiameter,"thread:pitch":threadPitch,"thread:depth":threadDepth,length,length2:second,startOffset,endOffset,"thin:thickness":thinThickness,"thin:thickness2":thinSecond,angle,angle2,diameter,depth,recessDiameter,recessDepth,countersinkAngle}});
     const chainMode=(follow:import('../../types').ChainFollow|undefined,ids:string[],onChange:(value?:import('../../types').ChainFollow)=>void)=>
         <CommandField label="线链范围" width="content">
           <Segmented value={follow??"EXACT"} options={[{value:"EXACT",label:"逐条"},{value:"CONTINUOUS",label:"连续链",disabled:ids.length!==1},{value:"TANGENT",label:"相切链",disabled:ids.length!==1}]}
@@ -551,10 +648,48 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
    </div>}
    {rib&&chainField}
    {thinChains&&chainMode(draft.thinWall?.follow,draft.thinWall?.entityIds??[],follow=>editThin({follow}))}
-   {!rib && !modifier && !loft && !hole && <FeaturePickField mode={explicitRegions?"multiple":"single"} label="轮廓" value={draft.profile ? name(draft.profile) : explicitRegions?"选择闭合区域":"选择草图"} selected={!!draft.profile} selections={highlights.filter(s=>s.kind==='sketch'||s.kind==='profile-region')} items={explicitRegions?regionIDs.map((id,i)=>({key:id,actionLabel:`区域 ${i+1}`,value:`${name(draft.profile!)} / 区域 ${i+1}`,state:availableRegionIDs.includes(id)?'RESOLVED':'MISSING',error:!availableRegionIDs.includes(id),detail:availableRegionIDs.includes(id)?profileAnalysis?.regionViews?.some(r=>r.id===id&&r.interior)?'内区 · 与周围区域合选会填孔':profileAnalysis?.regionViews?.find(r=>r.id===id)?.holes?.length?'保留内孔':undefined:profileAnalysisError?'上游草图不可用':'区域已失效',active:role==='profile-region'&&regionReplacement===id,selections:highlights.filter(s=>s.kind==='profile-region'&&s.regionId===id),onActivate:()=>{setRegionReplacement(id);setRole('profile-region')},onClear:()=>{edit({profileSelection:{mode:'REGIONS',regionIds:regionIDs.filter(r=>r!==id)}});setRegionReplacement(undefined)}})):undefined} active={role === profileRole&&!regionReplacement} onActivate={() => {setSweepPickingSketch(false);setRole(profileRole)}} onClear={draft.profile ? () => {edit({ profile: undefined,profileMemberSlot:undefined,profileSelection:explicitRegions?{mode:"REGIONS",regionIds:[]}:draft.profileSelection });setRegionReplacement(undefined);} : undefined} actions={explicitRegions&&draft.profile&&availableRegionIDs.length>0?<Button size="small" type="text" aria-label="全选轮廓区域" onClick={()=>{edit({profileSelection:{mode:"REGIONS",regionIds:[...availableRegionIDs]}});setRegionReplacement(undefined);}}>全选</Button>:undefined}/>}
+   {faceMode&&<FeaturePickField label="轮廓面" active={role==="face"} selected={!!draft.profileFace}
+      value={faceResolution&&faceResolution.status!=="RESOLVED"?inputStatusText(faceResolution):draft.profileFace?"已选平面 · 保留内孔":"选择实体平面"}
+      selections={faceVisual?[faceVisual]:[]} disabled={loadingInput||!!binding} onActivate={()=>setRole("face")}
+      onClear={draft.profileFace?()=>{edit({profileFace:undefined});setFaceResolution(undefined);setFaceVisual(undefined);setRole("face")}:undefined}/>}
+   {!faceMode && !rib && !modifier && !loft && !hole && <FeaturePickField mode={explicitRegions?"multiple":"single"} label="轮廓" value={draft.profile ? name(draft.profile) : explicitRegions?"选择闭合区域":"选择草图"} selected={!!draft.profile} selections={highlights.filter(s=>s.kind==='sketch'||s.kind==='profile-region'&&s.featureId===draft.profile)} items={explicitRegions?regionIDs.map((id,i)=>({key:id,actionLabel:`区域 ${i+1}`,value:`${name(draft.profile!)} / 区域 ${i+1}`,state:availableRegionIDs.includes(id)?'RESOLVED':'MISSING',error:!availableRegionIDs.includes(id),detail:availableRegionIDs.includes(id)?profileAnalysis?.regionViews?.some(r=>r.id===id&&r.interior)?'内区 · 与周围区域合选会填孔':profileAnalysis?.regionViews?.find(r=>r.id===id)?.holes?.length?'保留内孔':undefined:profileAnalysisError?'上游草图不可用':'区域已失效',active:role==='profile-region'&&regionReplacement===id,selections:highlights.filter(s=>s.kind==='profile-region'&&s.featureId===draft.profile&&s.regionId===id),onActivate:()=>{setRegionReplacement(id);setRole('profile-region')},onClear:()=>{edit({profileSelection:{mode:'REGIONS',regionIds:regionIDs.filter(r=>r!==id)}});setRegionReplacement(undefined)}})):undefined} active={role === profileRole&&!regionReplacement&&!extraPick} onActivate={() => {setSweepPickingSketch(false);setRole(profileRole)}} onClear={draft.profile ? () => {edit({ profile: undefined,profileMemberSlot:undefined,profileSelection:explicitRegions?{mode:"REGIONS",regionIds:[]}:draft.profileSelection });setRegionReplacement(undefined);} : undefined} actions={regionActions}
+     detail={explicitRegions&&innerCount>0 ? <span role="status">已选 {innerCount} 个内区，与周围区域合选会填孔</span> : undefined}/>}
    {!modifier&&!loft&&!hole&&<>
-    {onSketch&&<CommandField label="输入草图" width="content">{draft.profile&&<Button size="small" disabled={!upstream.some(f=>f.id===draft.profile&&f.sketch)||committing||!!binding} onClick={()=>onSketch(sketchDraft(),draft.profile)}>编辑草图</Button>}{<Button size="small" disabled={committing||!!binding} onClick={()=>onSketch(sketchDraft())}>新建草图</Button>}</CommandField>}
-    {!rib&&<CommandField  label={<>轮廓范围</>} width="content"><Segmented value={explicitRegions?"REGIONS":"WHOLE_SKETCH"} options={[{value:"REGIONS",label:"选定区域"},{value:"WHOLE_SKETCH",label:"整张草图"}]} onChange={mode=>{edit({profileSelection:mode==="REGIONS"?{mode:"REGIONS",regionIds:[]}:{mode:"WHOLE_SKETCH"}});setRegionReplacement(undefined);setRole(mode==="REGIONS"?"profile-region":"profile");}}/></CommandField>}
+    {!faceMode&&onSketch&&<CommandField label="输入草图" width="content">{draft.profile&&<Button size="small" disabled={!upstream.some(f=>f.id===draft.profile&&f.sketch)||committing||!!binding} onClick={()=>onSketch(sketchDraft(),draft.profile)}>编辑草图</Button>}{<Button size="small" disabled={committing||!!binding} onClick={()=>onSketch(sketchDraft())}>新建草图</Button>}</CommandField>}
+    {!rib&&<CommandField label="轮廓范围" width="content">
+      <Segmented value={faceMode?"FACE":explicitRegions?"REGIONS":"WHOLE_SKETCH"}
+        options={[{value:"REGIONS",label:"选定区域"},{value:"WHOLE_SKETCH",label:"整张草图"},...(linear&&!draft.thinWall?[{value:"FACE",label:"实体面"}]:[])]}
+        onChange={mode=>{
+            const face=mode==="FACE";
+            setFaceMode(face);setFaceVisual(undefined);setFaceResolution(undefined);setRegionReplacement(undefined);
+            edit({profileFace:undefined,...(face?{profile:undefined,profileMemberSlot:undefined,additionalProfiles:undefined}:{}),
+                profileSelection:face?undefined:mode==="REGIONS"?{mode:"REGIONS",regionIds:[]}:{mode:"WHOLE_SKETCH"}});
+            setRole(face?"face":mode==="REGIONS"?"profile-region":"profile");
+        }}/>
+    </CommandField>}
+    {linear&&!faceMode&&!draft.thinWall&&draft.profileMemberSlot===undefined&&<>
+       {(draft.additionalProfiles??[]).map(p=>{
+           const ids=p.profileSelection?.regionIds;
+           const remove=()=>{edit({additionalProfiles:draft.additionalProfiles?.filter(r=>r!==p)});setRole(undefined)};
+           const active=extraPick?.sketchId===p.sketchId;
+           return <FeaturePickField key={p.sketchId} label={name(p.sketchId)} value={ids?"选定区域":"整张草图"} selected
+             active={active&&!extraPick?.regionId} error={extraMissing(p)?"草图或区域已失效，请重选":undefined}
+             selections={highlights.filter(s=>s.kind==="sketch"&&s.id===p.sketchId||s.kind==="profile-region"&&s.featureId===p.sketchId)}
+             onActivate={()=>setRole("profile-region",false,{sketchId:p.sketchId})} onClear={remove}
+             items={ids?.map((id,i)=>({
+                 key:id,value:`区域 ${i+1}`,error:!view.sketchAnalyses?.[p.sketchId]?.regionIds?.includes(id),
+                 active:active&&extraPick?.regionId===id,
+                 selections:highlights.filter(s=>s.kind==="profile-region"&&s.featureId===p.sketchId&&s.regionId===id),
+                 onActivate:()=>setRole("profile-region",false,{sketchId:p.sketchId,regionId:id}),
+                 onClear:()=>{edit({additionalProfiles:changeAdditionalProfile(draft,{sketchId:p.sketchId},p.sketchId,id)});setRole(undefined)}
+             }))}/>;
+       })}
+       {draft.profile&&<CommandField label="共面轮廓" width="content">
+          <Button size="small" disabled={(draft.additionalProfiles?.length??0)>=31}
+            onClick={()=>extraPick?setRole(undefined):setRole("profile-region",false,{})}>{extraPick?"取消选取":"添加草图或区域"}</Button>
+       </CommandField>}
+    </>}
+
 
    </>}
    {sweep&&draft.sweep&&<>
@@ -646,7 +781,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     actions:draft.filletMode==="TWO_RADII"?<Button size="small" aria-label={`切换边 ${i+1} 的半径组`} aria-pressed={!!p.definition.secondaryFillet} onClick={()=>setPicks(all=>all.map(item=>item.id===p.id?{...item,definition:{...item.definition,secondaryFillet:item.definition.secondaryFillet?undefined:true}}:item))}>{p.definition.secondaryFillet?"B":"A"}</Button>:undefined,
     value:`${view.part?.features.find(f=>f.id===p.definition.sourceFeatureId)?.name??'上游几何'} / ${pickRole==='edge'?'边':'面'} ${i+1}`,state:p.resolution.status,error:p.resolution.status!=='RESOLVED',detail:p.resolution.status==='RESOLVED'?undefined:inputStatusText(p.resolution),active:role===pickRole&&replacement===p.id,selections:p.visual?[p.visual]:[],onActivate:()=>{setReplacement(p.id);setRole(pickRole)},onClear:()=>{setPicks(previous=>previous.filter(item=>item.id!==p.id));setReplacement(undefined)}}))}/>}
    {terminating&&<>
-    <FeaturePickField label={surface?"终止曲面":"终止平面"} value={terminationLoadError?"原目标解析受阻，请重新选择":terminationResolution&&terminationResolution.status!=="RESOLVED"?inputStatusText(terminationResolution):draft.terminationSurface?"已选择上游实体曲面":draft.terminationPlane?"已选择上游实体平面":view.part?.datumPlanes.find(p=>p.id===draft.terminationPlaneId)?.name??"选择基准平面或上游实体平面"} selected={!!(draft.terminationPlane||draft.terminationPlaneId||draft.terminationSurface)} selections={terminationVisual?[terminationVisual]:[]} active={role==="plane"} disabled={loadingInput||!!binding} onActivate={()=>setRole("plane")} onClear={draft.terminationPlane||draft.terminationPlaneId||draft.terminationSurface?()=>{edit({terminationPlane:undefined,terminationPlaneId:undefined,terminationSurface:undefined});setTerminationResolution(undefined);setTerminationLoadError(undefined);setTerminationVisual(undefined);}:undefined}/>
+    <FeaturePickField label={surface?"终止曲面":"终止平面"} value={terminationLoadError?"原目标解析受阻，请重新选择":terminationResolution&&terminationResolution.status!=="RESOLVED"?inputStatusText(terminationResolution):draft.terminationSurface?"已选择上游实体曲面":draft.terminationPlane?"已选择上游实体平面":view.part?.datumPlanes.find(p=>p.id===draft.terminationPlaneId)?.name??(surface?"选择上游实体曲面":"选择基准平面或上游实体平面")} selected={!!(draft.terminationPlane||draft.terminationPlaneId||draft.terminationSurface)} selections={terminationVisual?[terminationVisual]:[]} active={role==="plane"&&!reversePicking} disabled={loadingInput||!!binding} onActivate={()=>setRole("plane")} onClear={draft.terminationPlane||draft.terminationPlaneId||draft.terminationSurface?()=>{edit({terminationPlane:undefined,terminationPlaneId:undefined,terminationSurface:undefined});setTerminationResolution(undefined);setTerminationLoadError(undefined);setTerminationVisual(undefined);}:undefined}/>
    </>}
    {planeModifier && <>
     <FeaturePickField label={feature.type==="REPLACE_FACE"?"替换目标":feature.type==="DRAFT"?"中性平面":"分割平面"} value={neutralResolution && neutralResolution.status!=="RESOLVED" ? inputStatusText(neutralResolution) : draft.neutralPlane ? "已选择实体平面" : view.part?.datumPlanes.find(p => p.id === draft.neutralPlaneId)?.name ?? "选择基准面或实体平面"} selected={!!(draft.neutralPlane||draft.neutralPlaneId)} selections={neutralVisual?[neutralVisual]:[]} active={role === "plane"} disabled={loadingInput || !!inputError || !!binding} onActivate={() => {setReplacement(undefined);setRole("plane");}} onClear={(draft.neutralPlane || draft.neutralPlaneId) && !binding ? ()=>{edit({neutralPlane:undefined,neutralPlaneId:undefined});setNeutralVisual(undefined);setNeutralResolution(undefined);} : undefined}/>
@@ -685,7 +820,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     <CommandField  label={<>截面连接</>} width="content"><Segmented value={draft.ruled ? "ruled" : "smooth"} options={[{ value: "smooth", label: "平滑" }, { value: "ruled", label: "直纹" }]} onChange={v => edit({ ruled: v === "ruled",...(v==='ruled'?{loftStart:undefined,loftEnd:undefined}:{}) })}/></CommandField>
    </>}
    {!modifier && !hole && <>
-    {!rib&&<CommandField  label={<>操作</>} width="content"><Segmented value={draft.operation} options={[...(!feature.id&&!insertion ? [{ value: "NEW_BODY", label: "新实体" }] : []), { value: "ADD", label: "添加" }, { value: "REMOVE", label: "切除" }, { value: "INTERSECT", label: "交集" }]} onChange={operation => edit({ operation: operation as Feature["operation"], extent: operation !== "REMOVE" && draft.extent === "THROUGH_ALL" || operation==="INTERSECT"&&associated||operation==="NEW_BODY"&&draft.extent==="TO_NEXT" ? "FINITE" : draft.extent, ...(operation==="INTERSECT"?{terminationPlane:undefined,terminationPlaneId:undefined,terminationSurface:undefined,endOffset:0}:{}) })}/></CommandField>}
+    {!rib&&<CommandField  label={<>操作</>} width="content"><Segmented value={draft.operation} options={[...(!feature.id&&!insertion ? [{ value: "NEW_BODY", label: "新实体" }] : []), { value: "ADD", label: "添加" }, { value: "REMOVE", label: "切除" }, { value: "INTERSECT", label: "交集" }]} onChange={operation => edit({ operation: operation as Feature["operation"], extent: operation !== "REMOVE" && draft.extent === "THROUGH_ALL" || operation==="INTERSECT"&&associated||operation==="NEW_BODY"&&(draft.extent==="TO_NEXT"||draft.extent==="TO_LAST") ? "FINITE" : draft.extent, ...((operation==="INTERSECT"&&oppositeTerminating)||(operation!=="REMOVE"&&draft.oppositeExtent==="THROUGH_ALL")||((operation==="NEW_BODY"||operation==="INTERSECT")&&["TO_NEXT","TO_LAST"].includes(draft.oppositeExtent??""))?{oppositeExtent:undefined,oppositeOffset:undefined,oppositePlane:undefined,oppositePlaneId:undefined,oppositeSurface:undefined}:{}),...(operation==="INTERSECT"?{terminationPlane:undefined,terminationPlaneId:undefined,terminationSurface:undefined,endOffset:0}:{}) })}/></CommandField>}
     {draft.operation !== "NEW_BODY" && <FeaturePickField label="目标实体" value={view.part?.bodies.find(b => b.id === draft.bodyId)?.name ?? "选择实体"} disabled={!!feature.id||!!insertion} selected={!!draft.bodyId} active={role === "body"} onActivate={() => setRole("body")} onClear={!feature.id&&!insertion&&draft.bodyId?()=>edit({bodyId:undefined}):undefined}/>}
    </>}
 
@@ -698,18 +833,63 @@ function SolidFeatureDefinitionEditor({ initialFace=false, view, feature, digest
     <ParameterReferenceInput value={angle2} disabled={committing||!!boundSlot("angle2")} onChange={setAngle2} parameters={view.part?.parameters??[]} unit={undefined} onConfirm={()=>void apply()}/>
    </CommandField>}
    {!loft && !hole && !sweep && !splitBody && !["SPLIT_FACE","REPLACE_FACE","DELETE_FACE","MERGE_FACES"].includes(feature.type) && (angular ? <CommandField actions={<ContextInputSource view={view} binding={boundSlot("angle")}/>}  label={draft.extent==="SYMMETRIC"?"总角度":draft.extent==="TWO_SIDED"?"主侧角度":"角度"} unit="°" width="expression"><ParameterReferenceInput value={angle} disabled={committing||!!boundSlot("angle")} onChange={setAngle} parameters={view.part?.parameters??[]} unit={undefined} onConfirm={()=>void apply()}/></CommandField> : <>
-    {!modifier && !rib && <CommandField  label={<>范围</>} width="content"><Select aria-label="范围" value={draft.extent ?? "FINITE"} options={[{ value: "FINITE", label: "长度" }, { value: "TWO_SIDED", label: "双侧" }, { value: "SYMMETRIC", label: "对称" }, ...(["PAD","LINEAR_EXTRUDE"].includes(feature.type)&&["ADD","REMOVE","NEW_BODY"].includes(draft.operation??"")?[{value:"TO_PLANE",label:"平面"},{value:"TO_SURFACE",label:"曲面"},...(draft.operation!=="NEW_BODY"?[{value:"TO_NEXT",label:"下一面"}]:[])]:[]), ...(draft.operation === "REMOVE" ? [{ value: "THROUGH_ALL", label: "贯穿" }] : [])]} onChange={extent => {edit({ extent: extent as Feature["extent"],terminationPlane:undefined,terminationPlaneId:undefined,terminationSurface:undefined,startOffset:extent==="THROUGH_ALL"?0:draft.startOffset,endOffset:0 });setTerminationResolution(undefined);setTerminationLoadError(undefined);setTerminationVisual(undefined);if(extent==="TO_PLANE"||extent==="TO_SURFACE")setRole("plane");else setRole(undefined);}}/></CommandField>}
+    {!modifier && !rib && <CommandField  label={<>范围</>} width="content"><Select aria-label="范围" value={draft.extent ?? "FINITE"} options={[{ value: "FINITE", label: "长度" }, { value: "TWO_SIDED", label: "双侧" }, { value: "SYMMETRIC", label: "对称" }, ...(["PAD","LINEAR_EXTRUDE"].includes(feature.type)&&["ADD","REMOVE","NEW_BODY"].includes(draft.operation??"")?[{value:"TO_PLANE",label:"平面"},{value:"TO_SURFACE",label:"曲面"},...(draft.operation!=="NEW_BODY"&&draft.operation!=="INTERSECT"?[{value:"TO_NEXT",label:"下一面"},{value:"TO_LAST",label:"最后一面"}]:[])]:[]), ...(draft.operation === "REMOVE" ? [{ value: "THROUGH_ALL", label: "贯穿" }] : [])]} onChange={extent => {
+        const primary=extent==="FINITE"&&draft.oppositeExtent==="FINITE"?"TWO_SIDED":extent;
+        const preserveLength=linear&&draft.extent==="TWO_SIDED"&&extent!=="FINITE";
+        edit({extent:primary as Feature["extent"],...(preserveLength?{oppositeExtent:"FINITE" as const}:{}),...(["SYMMETRIC","TWO_SIDED"].includes(primary)?{oppositeExtent:undefined,oppositeOffset:undefined,oppositePlane:undefined,oppositePlaneId:undefined,oppositeSurface:undefined}:{}),terminationPlane:undefined,terminationPlaneId:undefined,terminationSurface:undefined,startOffset:extent==="THROUGH_ALL"?0:draft.startOffset,endOffset:0 });setTerminationResolution(undefined);setTerminationLoadError(undefined);setTerminationVisual(undefined);if(extent==="TO_PLANE"||extent==="TO_SURFACE")setRole("plane");else setRole(undefined);}}/></CommandField>}
     {draft.extent !== "THROUGH_ALL" && !associated && <CommandField actions={<ContextInputSource view={view} binding={boundSlot("length")}/>}  label={<>{feature.type === "FILLET" ? draft.filletMode==="TWO_RADII"?"A 组半径":"半径" : feature.type === "CHAMFER" ? "距离" : feature.type === "SHELL" ? "厚度" : "长度"}</>} unit={unit} width="expression"><ParameterReferenceInput value={length} disabled={committing||!!boundSlot("length")} onChange={setLength} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
     {draft.filletMode==="TWO_RADII"&&<CommandField label="B 组半径" unit={unit} width="expression" actions={<ContextInputSource view={view} binding={boundSlot("filletRadius2")}/>}>
      <ParameterReferenceInput value={groupRadius} disabled={committing||!!boundSlot("filletRadius2")} onChange={setGroupRadius} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/>
     </CommandField>}
-    {(draft.extent === "TWO_SIDED" || draft.chamferMode==="TWO_DISTANCES" || draft.filletMode==="VARIABLE_MIDPOINT") && <CommandField actions={<ContextInputSource view={view} binding={boundSlot("length2")}/>}  label={draft.filletMode?"中点半径":draft.chamferMode?"第二距离":"反向长度"} unit={unit} width="expression"><ParameterReferenceInput value={second} disabled={committing||!!boundSlot("length2")} onChange={setSecond} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
+    {linear&&!rib&&draft.extent!=="SYMMETRIC"&&
+      <CommandField label="第二侧" width="content"><Select aria-label="第二侧" value={draft.extent==="TWO_SIDED"?"FINITE":draft.oppositeExtent??"NONE"}
+        options={[{value:"NONE",label:"无"},{value:"FINITE",label:"长度"},
+          ...(draft.operation==="REMOVE"?[{value:"THROUGH_ALL",label:"贯穿"}]:[]),
+          ...(draft.operation!=="INTERSECT"?[{value:"TO_PLANE",label:"平面"},{value:"TO_SURFACE",label:"曲面"}]:[]),
+          ...(draft.operation!=="NEW_BODY"&&draft.operation!=="INTERSECT"?[{value:"TO_NEXT",label:"下一面"},{value:"TO_LAST",label:"最后一面"}]:[])]}
+        onChange={v=>{
+          const first=draft.extent==="TWO_SIDED"?"FINITE":draft.extent??"FINITE";
+          const distances=v==="FINITE"&&first==="FINITE";
+          setOppositeResolution(undefined);setOppositeVisual(undefined);
+          setRole(v==="TO_PLANE"||v==="TO_SURFACE"?"plane":undefined,true);
+          edit({oppositePlane:undefined,oppositePlaneId:undefined,oppositeSurface:undefined,extent:distances?"TWO_SIDED":first,oppositeExtent:v==="NONE"||distances?undefined:v as Feature["oppositeExtent"],oppositeOffset:undefined});
+        }}/></CommandField>}
+    {linear&&oppositeTerminating&&<FeaturePickField label={draft.oppositeExtent==="TO_SURFACE"?"第二侧曲面":"第二侧平面"}
+       value={oppositeResolution&&oppositeResolution.status!=="RESOLVED"?inputStatusText(oppositeResolution):
+         draft.oppositeSurface?"已选择上游实体曲面":draft.oppositePlane?"已选择上游实体平面":view.part?.datumPlanes.find(p=>p.id===draft.oppositePlaneId)?.name??(draft.oppositeExtent==="TO_SURFACE"?"选择上游实体曲面":"选择基准平面或上游实体平面")}
+       active={role==="plane"&&reversePicking} selected={oppositeSelected} disabled={loadingInput||!!binding} selections={oppositeVisual?[oppositeVisual]:[]}
+       onActivate={()=>setRole("plane",true)} onClear={oppositeSelected?()=>{
+         edit({oppositePlaneId:undefined,oppositePlane:undefined,oppositeSurface:undefined});
+         setOppositeVisual(undefined);setOppositeResolution(undefined);setRole("plane",true);
+       }:undefined}/>}
+    {linear&&oppositeAssociated&&<CommandField label="第二侧偏移" unit={unit} width="expression" actions={<ContextInputSource view={view} binding={boundSlot("oppositeOffset")}/>}>
+       <ParameterReferenceInput value={oppositeOffset} disabled={committing||!!boundSlot("oppositeOffset")} onChange={setOppositeOffset} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/>
+    </CommandField>}
+    {(draft.oppositeExtent==="FINITE" || draft.extent === "TWO_SIDED" || draft.chamferMode==="TWO_DISTANCES" || draft.filletMode==="VARIABLE_MIDPOINT") && <CommandField actions={<ContextInputSource view={view} binding={boundSlot("length2")}/>}  label={draft.filletMode?"中点半径":draft.chamferMode?"第二距离":"反向长度"} unit={unit} width="expression"><ParameterReferenceInput value={second} disabled={committing||!!boundSlot("length2")} onChange={setSecond} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
    </>)}
    {draft.chamferMode==="DISTANCE_ANGLE"&&<CommandField label="倒角角度" unit="°" width="expression"><ParameterReferenceInput value={angle} disabled={committing||!!boundSlot("angle")} onChange={setAngle} parameters={view.part?.parameters??[]} onConfirm={()=>void apply()}/></CommandField>}
    {!loft && !sweep && !["CHAMFER","FILLET","SPLIT_FACE","SPLIT_BODY","MERGE_FACES"].includes(feature.type) && <CommandField  label={<>反向</>} width="option"><Switch checked={draft.reversed} disabled={committing} onChange={reversed => edit({ reversed })}/></CommandField>}
-   {(linear||feature.type==="REVOLVE")&&<details className="command-advanced" open={draft.thinWall||draft.startOffset||boundSlot("startOffset")?true:undefined}><summary>{rib?"筋截面":"更多参数"}</summary>
+   {(linear||feature.type==="REVOLVE")&&<details className="command-advanced" open={advancedOpen} onToggle={event=>setAdvancedOpen(event.currentTarget.open)}><summary>{rib?"筋截面":"更多参数"}</summary>
+   {linear&&!rib&&<>
+      <CommandField label="拉伸方向" width="content"><Segmented
+        options={[{value:"normal",label:faceMode?"面法向":"草图法向"},{value:"reference",label:"参考几何"},{value:"vector",label:"指定向量"}]}
+        value={directionMode?"reference":draft.extrusionVector?"vector":"normal"}
+        onChange={v=>{
+            setDirectionMode(v==="reference");setRole(v==="reference"?"direction":undefined);
+            edit({extrusionVector:v==="vector"?[0,0,1]:undefined,extrusionDirection:undefined});
+        }}/></CommandField>
+      {directionMode&&<FeaturePickField label="方向参考" value={draft.extrusionDirection?geometryInputName(view,draft.extrusionDirection):"选择轴、直线或平面法向"}
+         active={role==="direction"} selected={!!draft.extrusionDirection}
+         selections={draft.extrusionDirection?geometryInputSelections(view,draft.extrusionDirection):[]}
+         onActivate={()=>setRole("direction")} onClear={draft.extrusionDirection?()=>{edit({extrusionDirection:undefined});setRole("direction")}:undefined}/>}
+      {draft.extrusionVector&&<CommandField label="方向分量" width="expression"><Input aria-label="方向分量" placeholder="X, Y, Z" value={vectorText} onChange={ev=>setVectorText(ev.target.value)} /></CommandField>}
+      <CommandField label="拔模" width="option"><Switch aria-label="拉伸拔模" checked={draft.extrusionDraft!==undefined} onChange={on=>edit({extrusionDraft:on?3:undefined})}/></CommandField>
+      {draft.extrusionDraft!==undefined&&<CommandField label="拔模角" unit="°" width="expression" actions={<ContextInputSource view={view} binding={boundSlot("extrusionDraft")}/>}>
+        <ParameterReferenceInput value={extrusionDraft} disabled={committing||!!boundSlot("extrusionDraft")} onChange={setExtrusionDraft} parameters={view.part?.parameters??[]} onConfirm={()=>void apply()}/>
+      </CommandField>}
+   </>}
    {linear&&!rib&&draft.extent!=="THROUGH_ALL"&&<CommandField label={<>起始偏移</>} unit={unit} width="expression" actions={<ContextInputSource view={view} binding={boundSlot("startOffset")}/>}><ParameterReferenceInput value={startOffset} disabled={committing||!!boundSlot("startOffset")} onChange={setStartOffset} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
-   {(linear||feature.type==="REVOLVE")&&!rib&&<CommandField label="薄壁" width="option"><Switch aria-label="启用薄壁" checked={!!draft.thinWall} onChange={enabled=>{edit({thinWall:enabled?{input:"REGIONS",mode:"ONE_SIDED",side:"LEFT",join:"MITER",thickness:1}:undefined,profileSelection:draft.profileSelection??{mode:"REGIONS",regionIds:defaultRegionIDs(view.sketchAnalyses?.[draft.profile??""])}});setRole("profile-region");}}/></CommandField>}
+   {(linear||feature.type==="REVOLVE")&&!faceMode&&!draft.additionalProfiles?.length&&!rib&&<CommandField label="薄壁" width="option"><Switch aria-label="启用薄壁" checked={!!draft.thinWall} onChange={enabled=>{edit({thinWall:enabled?{input:"REGIONS",mode:"ONE_SIDED",side:"LEFT",join:"MITER",thickness:1}:undefined,profileSelection:draft.profileSelection??{mode:"REGIONS",regionIds:defaultRegionIDs(view.sketchAnalyses?.[draft.profile??""])}});setRole("profile-region");}}/></CommandField>}
    {draft.thinWall&&<>
     {!rib&&<CommandField label="薄壁来源" width="content"><Segmented value={draft.thinWall.input} options={[{value:"REGIONS",label:"区域边界"},{value:"CHAINS",label:"选择线链"}]} onChange={value=>{edit({thinWall:{...draft.thinWall!,input:value as 'REGIONS'|'CHAINS',entityIds:[],directions:undefined,follow:undefined},profileSelection:value==='CHAINS'?undefined:{mode:'REGIONS',regionIds:defaultRegionIDs(view.sketchAnalyses?.[draft.profile??''])}});setRole(value==='CHAINS'?'profile':'profile-region');}}/></CommandField>}
     <CommandField label="厚度方式" width="content"><Segmented value={draft.thinWall.mode} options={[{value:"ONE_SIDED",label:"单侧"},{value:"TWO_SIDED",label:"双侧"},{value:"SYMMETRIC",label:"对称总厚度"}]} onChange={value=>editThin({mode:value as NonNullable<Feature['thinWall']>['mode'],thickness2:value==='TWO_SIDED'?draft.thinWall?.thickness2??1:undefined})}/></CommandField>

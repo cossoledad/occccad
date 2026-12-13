@@ -693,7 +693,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		if operation != "NEW_BODY" && operation != "ADD" && operation != "REMOVE" && operation != "INTERSECT" {
 			return "", nil, fmt.Errorf("%w: invalid BodyOperation %s", ErrValidation, operation)
 		}
-		if associatedExtrudeExtent(request.Extent) && request.Length == 0 {
+		if (associatedExtrudeExtent(request.Extent) || request.Extent == "THROUGH_ALL") && request.Length == 0 {
 			request.Length = 1
 		}
 		if generator == "LINEAR_EXTRUDE" && strings.TrimSpace(request.LengthExpression) == "" && !positiveFinite(request.Length) {
@@ -712,7 +712,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 				break
 			}
 		}
-		if sketch == nil {
+		if sketch == nil && (generator != "LINEAR_EXTRUDE" || request.ProfileFace == nil) {
 			earlier := map[string]Feature{}
 			for _, f := range model.Features {
 				earlier[f.ID] = f
@@ -737,8 +737,14 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 		}
 		feature := Feature{BodyID: request.BodyID, ID: commandEntityID(prefix, request.RequestID), Type: generator,
 			Name: numberedFeatureName(model.Features, generator, label), Profile: request.SketchID, ProfileMemberSlot: request.ProfileMemberSlot, ProfileSelection: request.ProfileSelection,
+			ProfileFace: request.ProfileFace, AdditionalProfiles: request.AdditionalProfiles,
+			OppositePlaneID: request.OppositePlaneID, OppositePlane: request.OppositePlane, OppositeSurface: request.OppositeSurface,
+			ExtrusionDirection: request.ExtrusionDirection, ExtrusionVector: request.ExtrusionVector, ExtrusionDraft: request.ExtrusionDraft, OppositeExtent: request.OppositeExtent, OppositeOffset: request.OppositeOffset,
 			TerminationPlaneID: request.TerminationPlaneID, TerminationPlane: request.TerminationPlane, TerminationSurface: request.TerminationSurface, ThinWall: request.ThinWall, StartOffset: request.StartOffset, EndOffset: request.EndOffset, Length: request.Length, Angle: request.Angle, Angle2: request.Angle2, Extent: request.Extent, Length2: request.Length2, Operation: operation,
 			AxisEntityID: request.AxisEntityID, AxisReference: request.AxisReference, Reversed: request.Reversed}
+		if err := qualifyGeometryInputs(documentID, feature); err != nil {
+			return "", nil, err
+		}
 		if err := service.qualifyTerminationPlane(ctx, documentID, &feature); err != nil {
 			return "", nil, err
 		}

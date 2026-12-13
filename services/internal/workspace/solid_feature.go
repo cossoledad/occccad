@@ -38,6 +38,13 @@ func isBodyFeature(kind string) bool {
 }
 
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
+	if err := validateExtrusionInputs(f, earlier); err != nil {
+		return err
+	}
+	if (f.ExtrusionDraft != nil || f.ExtrusionVector != nil || f.OppositeExtent != "" || f.OppositeOffset != 0) && (!linearExtrudeFeature(f) || f.ThinWall != nil && f.ThinWall.Rib) {
+		return fmt.Errorf("%w: LINEAR_EXTRUSION_REQUIRED", ErrValidation)
+	}
+
 	if (f.Type != "REVOLVE" || f.Extent != "TWO_SIDED") && f.Angle2 != 0 || f.Type == "REVOLVE" && f.Length2 != 0 {
 		return fmt.Errorf("%w: INACTIVE_SECOND_LIMIT", ErrValidation)
 	}
@@ -119,7 +126,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 		}
 	}
 	if isSolidGenerator(f.Type) {
-		if f.Extent != "" && f.Extent != "FINITE" && f.Extent != "SYMMETRIC" && f.Extent != "TWO_SIDED" && f.Extent != "THROUGH_ALL" && f.Extent != "TO_PLANE" && f.Extent != "TO_NEXT" && f.Extent != "TO_SURFACE" {
+		if f.Extent != "" && f.Extent != "FINITE" && f.Extent != "SYMMETRIC" && f.Extent != "TWO_SIDED" && f.Extent != "THROUGH_ALL" && f.Extent != "TO_PLANE" && f.Extent != "TO_NEXT" && f.Extent != "TO_LAST" && f.Extent != "TO_SURFACE" {
 			return fmt.Errorf("%w: invalid extrude extent", ErrValidation)
 		}
 		if f.Extent == "THROUGH_ALL" && (f.Type == "REVOLVE" || f.Operation != "REMOVE") {
@@ -434,6 +441,10 @@ func editSolidDefinition(model PartModel, current *Feature, replacement Feature,
 					newValue = replacement.ThinWall.Thickness2
 				}
 			}
+		case "extrusionDraft":
+			oldValue, newValue = extrusionDraftDegrees(before), extrusionDraftDegrees(replacement)
+		case "oppositeOffset":
+			oldValue, newValue = before.OppositeOffset, replacement.OppositeOffset
 		case "startOffset":
 			oldValue, newValue = before.StartOffset, replacement.StartOffset
 		case "endOffset":
@@ -581,7 +592,7 @@ func featureParameterExpressions(model PartModel, feature Feature, expressions m
 			continue
 		}
 
-		if slot == "startOffset" || slot == "endOffset" || slot == "thin:thickness" || slot == "thin:thickness2" {
+		if slot == "oppositeOffset" || slot == "startOffset" || slot == "endOffset" || slot == "thin:thickness" || slot == "thin:thickness2" {
 			active := false
 			for _, p := range append(extrudeParameters(feature), thinWallParameters(feature)...) {
 				if p.slot == slot {
@@ -625,9 +636,14 @@ func featureParameterExpressions(model PartModel, feature Feature, expressions m
 			if feature.FilletMode != "TWO_RADII" {
 				return nil, fmt.Errorf("%w: FILLET_GROUP_INACTIVE", ErrValidation)
 			}
+		} else if slot == "extrusionDraft" {
+			if feature.ExtrusionDraft == nil {
+				return nil, fmt.Errorf("%w: inactive extrusion draft", ErrValidation)
+			}
+			dimension = modelcore.AngleDimension
 		} else if slot == "angle" || slot == "angle2" {
 			dimension = modelcore.AngleDimension
-		} else if slot != "length" && slot != "length2" && slot != "startOffset" && slot != "endOffset" && slot != "thin:thickness" && slot != "thin:thickness2" {
+		} else if slot != "length" && slot != "length2" && slot != "startOffset" && slot != "endOffset" && slot != "oppositeOffset" && slot != "thin:thickness" && slot != "thin:thickness2" {
 			found := false
 			if feature.Pattern != nil {
 				for _, p := range patternParameters(&feature.Pattern.PatternDefinition) {

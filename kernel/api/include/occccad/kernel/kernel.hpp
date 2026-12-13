@@ -140,6 +140,7 @@ struct ProfileRegionSpec {
     std::string id;
     ProfileLoopSpec outer;
     std::vector<ProfileLoopSpec> holes;
+    Vec3 source_origin{}, source_normal{}, source_u{};
 };
 [[nodiscard]] std::vector<ProfileRegionSpec>
 classify_sketch_profile(const std::vector<ProfileLoopSpec>& loops);
@@ -256,7 +257,12 @@ struct ProfilePadSpec {
     std::vector<BodyToolInput> tools;
     Vec3 termination_origin, termination_normal;
     double start_offset{}, end_offset{};
-    FeatureTopologyRef termination_surface;
+    Vec3 extrusion_direction;
+    double extrusion_draft{};
+    std::string opposite_extent;
+    Vec3 opposite_origin, opposite_normal;
+    double opposite_offset{};
+    FeatureTopologyRef termination_surface, opposite_surface, profile_face;
     std::vector<ProfileOrigin> profile_origins;
     SweepPathSpec sweep_path;
     LoftBoundarySpec loft_start,loft_end;

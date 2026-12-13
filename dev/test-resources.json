@@ -540,6 +540,15 @@
     ]
   },
   {
+    "path": "services/internal/control/extrusion_limits_integration_test.go",
+    "resources": [
+      "configured testsupport.OpenDevelopmentDatabase",
+      "configured testsupport.Environment",
+      "configured ArtifactStore and staging",
+      "managed production Geometry Worker and Router"
+    ]
+  },
+  {
     "path": "services/internal/control/feature_association_integration_test.go",
     "resources": [
       "configured Worker executable",
