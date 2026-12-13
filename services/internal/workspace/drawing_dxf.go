@@ -139,3 +139,8 @@ func (w *sheetDXF) finish() ([]byte, error) {
 	_, err := w.drawing.WriteTo(&b)
 	return b.Bytes(), err
 }
+
+func (w *sheetDXF) text(p SketchPoint2, value string, h float64) error {
+	_, err := w.drawing.Text(value, p.X, p.Y, 0, h/w.scale)
+	return err
+}

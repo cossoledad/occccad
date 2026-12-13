@@ -15,14 +15,14 @@ type Props = {
   layer: Layer;
   busy: boolean;
   disabled: boolean;
-  activate: (id: string) => void;
+
   change: (views: DrawingView[]) => void;
   update: (rev: string) => void;
 };
 export function ViewPanel({
   root,
   active,
-  activate,
+
   layer,
   selected,
   target,
@@ -43,7 +43,7 @@ export function ViewPanel({
   return (
     <fieldset className="view-panel">
       <h3>
-        <DeploymentUnitOutlined /> 视图 <small>{all.length}</small>
+        <DeploymentUnitOutlined /> {active ? directions[active.direction] : "来源零件"}
         <span />
         {first && (
           <button
@@ -74,17 +74,6 @@ export function ViewPanel({
             ) : (
               <small>{head.isError ? "不可用" : head.data ? "已同步" : "检查中…"}</small>
             )}
-          </div>
-          <div className="view-tabs">
-            <button aria-pressed={!active} disabled={busy} onClick={() => activate("")}>
-              纸面
-            </button>
-            {all.map((v, i) => (
-              <button key={v.id} aria-pressed={active === v} disabled={busy} onClick={() => activate(v.id)}>
-                {directions[v.direction]}
-                {all.filter((a) => a.direction === v.direction).length > 1 ? " " + (i + 1) : ""}
-              </button>
-            ))}
           </div>
         </>
       )}

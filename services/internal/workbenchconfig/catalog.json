@@ -211,6 +211,21 @@
       "implementation": "handler"
     },
     {
+      "id": "drawing.text",
+      "name": "文字",
+      "helpText": "在图页放置单行说明，字高按纸面毫米设置。",
+      "iconKey": "drawingText",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
       "id": "drawing.move",
       "name": "移动",
       "helpText": "将对象从基点移动到目标点。",
@@ -7857,11 +7872,16 @@
     },
     {
       "id": "drawing-annotation",
-      "name": "尺寸",
+      "name": "注释",
       "styleKey": "standard",
       "position": "top-left",
       "orientation": "horizontal",
       "commands": [
+        {
+          "commandId": "drawing.text",
+          "groupKey": "primary",
+          "order": 1
+        },
         {
           "commandId": "drawing.dimension",
           "groupKey": "primary",

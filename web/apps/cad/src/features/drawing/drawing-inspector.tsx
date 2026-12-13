@@ -1,3 +1,4 @@
+import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { useState, type ReactNode } from "react";
 import {
   EyeOutlined,
@@ -43,8 +44,6 @@ type Props = {
   children?: ReactNode;
   root: Drawing;
   model: Drawing;
-  active: Layer;
-  setActive: (id: string) => void;
   selected: Set<string>;
   select: (ids: string[]) => void;
   save: (next: Drawing) => void;
@@ -121,17 +120,7 @@ function choices(e: Entity) {
   return e.kind === "LINE" ? ["START", "END"] : e.kind === "POINT" ? ["POINT"] : ["CENTER"];
 }
 const refNames: Record<string, string> = { START: "起点", END: "终点", POINT: "点", CENTER: "圆心" };
-export function DrawingInspector({
-  children,
-  root,
-  model: m,
-  active: l,
-  setActive,
-  selected,
-  select,
-  save,
-  disabled,
-}: Props) {
+export function DrawingInspector({ children, root, model: m, selected, select, save, disabled }: Props) {
   const es = m.entities.filter((e) => selected.has(e.id)),
     ds = m.dimensions.filter((d) => selected.has(d.id));
   const selectedConstraint = m.constraints.find((c) => selected.has(c.id));
@@ -139,30 +128,6 @@ export function DrawingInspector({
     (c) => selected.has(c.id) || c.references.some((r) => selected.has(r.entityId)),
   );
   const [ends, setEnds] = useState<Record<string, string>>({});
-  const ink = projectionInk(root);
-  const editInk = (l: Layer, patch: Partial<Layer>) =>
-    save({ ...m, projectionLayers: ink.map((a) => (a === l ? { ...a, ...patch } : a)) });
-  const editLayer = (a: Layer, patch: Partial<Layer>) =>
-    save({ ...m, layers: m.layers.map((b) => (b.id === a.id ? { ...a, ...patch } : b)) });
-  function addLayer() {
-    let i = m.layers.length + 1;
-    while (m.layers.some((a) => a.name === "图层 " + i)) i++;
-    const layer = {
-      ...l,
-      id: newId(),
-      name: "图层 " + i,
-      hidden: false,
-      locked: false,
-      noSnap: false,
-    };
-    setActive(layer.id);
-    save({ ...m, layers: [...m.layers, layer] });
-  }
-  const used = [
-    ...root.entities,
-    ...root.dimensions,
-    ...(root.views ?? []).flatMap((v) => [...v.entities, ...v.dimensions]),
-  ].some((e) => e.layerId === l.id);
   const s = m.sheet,
     [width, height] = paper(s);
   const sheet = (patch: Partial<typeof s>) => save({ ...m, sheet: { ...s, ...patch } });
@@ -196,148 +161,6 @@ export function DrawingInspector({
   return (
     <aside className="drawing-inspector" aria-label="制图设置">
       {children}
-      {!!root.views?.length && (
-        <fieldset disabled={disabled}>
-          <h3>
-            <LockOutlined /> 投影底图
-          </h3>
-          {[...ink].reverse().map((a) => (
-            <div key={a.id} className="projection-ink">
-              <input
-                aria-label={a.name + "颜色"}
-                type="color"
-                key={a.color}
-                defaultValue={a.color}
-                onBlur={(e) => {
-                  if (e.target.value !== a.color) editInk(a, { color: e.target.value });
-                }}
-              />
-              <span>{a.name}</span>
-              <select
-                aria-label={a.name + "线宽"}
-                value={a.width}
-                onChange={(e) => editInk(a, { width: Number(e.target.value) })}
-              >
-                {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
-                  <option key={v} value={v}>
-                    {v.toFixed(2)}
-                  </option>
-                ))}
-              </select>
-              <Toggle
-                label={(a.hidden ? "显示" : "隐藏") + a.name}
-                pressed={a.hidden}
-                icon={a.hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />}
-                toggle={() => editInk(a, { hidden: !a.hidden })}
-              />
-              {!a.dashed && (
-                <Toggle
-                  label={a.noSnap ? "启用投影捕捉" : "停用投影捕捉"}
-                  pressed={!a.noSnap}
-                  icon={<AimOutlined />}
-                  toggle={() => editInk(a, { noSnap: !a.noSnap })}
-                />
-              )}
-            </div>
-          ))}
-        </fieldset>
-      )}
-      <fieldset disabled={disabled}>
-        <h3>
-          <BlockOutlined /> 图层 <small>{m.layers.length}</small>
-          <span />
-          <button title="新建图层" aria-label="新建图层" onClick={addLayer}>
-            <PlusOutlined />
-          </button>
-        </h3>
-        <div className="drawing-layers">
-          {m.layers.map((a) => (
-            <div className={a.id === l.id ? "current" : ""} key={a.id}>
-              <button
-                className="layer-name"
-                aria-label={"当前图层设为" + a.name}
-                onClick={() => setActive(a.id)}
-                title={a.name}
-              >
-                <i
-                  style={{
-                    borderColor: a.color,
-                    borderTopStyle: a.dashed ? "dashed" : "solid",
-                    borderTopWidth: Math.max(1, a.width * 4),
-                  }}
-                />
-                <span>{a.name}</span>
-                <small>{a.width.toFixed(2)}</small>
-              </button>
-              <Toggle
-                label={(a.hidden ? "显示" : "隐藏") + a.name}
-                icon={a.hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />}
-                pressed={a.hidden}
-                toggle={() => editLayer(a, { hidden: !a.hidden })}
-              />
-              <Toggle
-                label={(a.locked ? "解锁" : "锁定") + a.name}
-                icon={a.locked ? <LockOutlined /> : <UnlockOutlined />}
-                pressed={a.locked}
-                toggle={() => editLayer(a, { locked: !a.locked })}
-              />
-            </div>
-          ))}
-        </div>
-        <div className="drawing-layer-settings" key={l.id}>
-          <Edit label="名称" value={l.name} numeric={false} apply={(name) => editLayer(l, { name })} />
-          <div className="pen-row">
-            <input
-              aria-label="图层颜色"
-              type="color"
-              defaultValue={l.color}
-              key={l.color}
-              onBlur={(e) => {
-                if (e.target.value !== l.color) editLayer(l, { color: e.target.value });
-              }}
-            />
-            <select
-              aria-label="线型"
-              value={l.dashed ? "dash" : "line"}
-              onChange={() => editLayer(l, { dashed: !l.dashed })}
-            >
-              <option value="line">实线</option>
-              <option value="dash">虚线</option>
-            </select>
-            <select
-              aria-label="线宽"
-              value={l.width}
-              onChange={(e) => editLayer(l, { width: Number(e.target.value) })}
-            >
-              {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
-                <option key={v} value={v}>
-                  {v} mm
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="pen-row">
-            <Toggle
-              label={l.noSnap ? "启用捕捉" : "停用捕捉"}
-              icon={
-                <>
-                  <AimOutlined /> 图层捕捉
-                </>
-              }
-              pressed={!l.noSnap}
-              toggle={() => editLayer(l, { noSnap: !l.noSnap })}
-            />
-            <button
-              aria-label="删除空图层"
-              title="删除空图层"
-              disabled={used || l.locked || m.layers.length === 1}
-              onClick={() => save({ ...m, layers: m.layers.filter((a) => a.id !== l.id) })}
-            >
-              <DeleteOutlined />
-            </button>
-          </div>
-        </div>
-      </fieldset>
       {(es.length + ds.length > 0 || selectedConstraint) && (
         <fieldset disabled={disabled} className="drawing-selection">
           <h3>
@@ -463,6 +286,34 @@ export function DrawingInspector({
               ))}
             </select>
           </div>
+          <label>
+            图框
+            <select
+              aria-label="图框模板"
+              value={s.noFrame ? "none" : "iso"}
+              onChange={(e) => sheet({ noFrame: e.target.value === "none" })}
+            >
+              <option value="iso">ISO 基础图框</option>
+              <option value="none">无图框</option>
+            </select>
+          </label>
+          {!s.noFrame && (
+            <label>
+              图名
+              <input
+                key={s.title}
+                aria-label="图名"
+                defaultValue={s.title}
+                maxLength={30}
+                onBlur={(e) => {
+                  if (e.target.value !== (s.title ?? "")) sheet({ title: e.target.value });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+              />
+            </label>
+          )}
           <div className="view-position" aria-label="图纸中心 · mm">
             {(["x", "y"] as const).map((k) => (
               <Edit
@@ -476,5 +327,207 @@ export function DrawingInspector({
         </fieldset>
       )}
     </aside>
+  );
+}
+
+export function DrawingLayers({
+  root,
+  active,
+  disabled,
+  apply,
+  close,
+}: {
+  root: Drawing;
+  active: Layer;
+  disabled: boolean;
+  apply: (draft: Drawing, layer: string) => void;
+  close: () => void;
+}) {
+  const [m, save] = useState(root);
+  const [id, setActive] = useState(active.id);
+  const l = m.layers.find((a) => a.id === id) ?? m.layers[0];
+  const ink = projectionInk(m);
+  const editInk = (l: Layer, patch: Partial<Layer>) =>
+    save({ ...m, projectionLayers: ink.map((a) => (a === l ? { ...a, ...patch } : a)) });
+  const editLayer = (a: Layer, patch: Partial<Layer>) =>
+    save({ ...m, layers: m.layers.map((b) => (b.id === a.id ? { ...a, ...patch } : b)) });
+  function addLayer() {
+    let i = m.layers.length + 1;
+    while (m.layers.some((a) => a.name === "图层 " + i)) i++;
+    const layer = {
+      ...l,
+      id: newId(),
+      name: "图层 " + i,
+      hidden: false,
+      locked: false,
+      noSnap: false,
+    };
+    setActive(layer.id);
+    save({ ...m, layers: [...m.layers, layer] });
+  }
+  const used = [
+    ...root.entities,
+    ...root.dimensions,
+    ...(root.views ?? []).flatMap((v) => [...v.entities, ...v.dimensions]),
+  ].some((e) => e.layerId === l.id);
+
+  return (
+    <CommandDialog
+      open
+      title="图层管理"
+      id="drawing-layers"
+      width={330}
+      placement="right"
+      onClose={close}
+      confirmDisabled={disabled}
+      onConfirm={() => apply(m, l.id)}
+    >
+      <div className="drawing-settings">
+        <div className="drawing-inspector">
+          {!!root.views?.length && (
+            <fieldset disabled={disabled}>
+              <h3>
+                <LockOutlined /> 投影底图
+              </h3>
+              {[...ink].reverse().map((a) => (
+                <div key={a.id} className="projection-ink">
+                  <input
+                    aria-label={a.name + "颜色"}
+                    type="color"
+                    key={a.color}
+                    defaultValue={a.color}
+                    onBlur={(e) => {
+                      if (e.target.value !== a.color) editInk(a, { color: e.target.value });
+                    }}
+                  />
+                  <span>{a.name}</span>
+                  <select
+                    aria-label={a.name + "线宽"}
+                    value={a.width}
+                    onChange={(e) => editInk(a, { width: Number(e.target.value) })}
+                  >
+                    {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
+                      <option key={v} value={v}>
+                        {v.toFixed(2)}
+                      </option>
+                    ))}
+                  </select>
+                  <Toggle
+                    label={(a.hidden ? "显示" : "隐藏") + a.name}
+                    pressed={a.hidden}
+                    icon={a.hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+                    toggle={() => editInk(a, { hidden: !a.hidden })}
+                  />
+                  {!a.dashed && (
+                    <Toggle
+                      label={a.noSnap ? "启用投影捕捉" : "停用投影捕捉"}
+                      pressed={!a.noSnap}
+                      icon={<AimOutlined />}
+                      toggle={() => editInk(a, { noSnap: !a.noSnap })}
+                    />
+                  )}
+                </div>
+              ))}
+            </fieldset>
+          )}
+          <fieldset disabled={disabled}>
+            <h3>
+              <BlockOutlined /> 图层 <small>{m.layers.length}</small>
+              <span />
+              <button title="新建图层" aria-label="新建图层" onClick={addLayer}>
+                <PlusOutlined />
+              </button>
+            </h3>
+            <div className="drawing-layers">
+              {m.layers.map((a) => (
+                <div className={a.id === l.id ? "current" : ""} key={a.id}>
+                  <button
+                    className="layer-name"
+                    aria-label={"当前图层设为" + a.name}
+                    onClick={() => setActive(a.id)}
+                    title={a.name}
+                  >
+                    <i
+                      style={{
+                        borderColor: a.color,
+                        borderTopStyle: a.dashed ? "dashed" : "solid",
+                        borderTopWidth: Math.max(1, a.width * 4),
+                      }}
+                    />
+                    <span>{a.name}</span>
+                    <small>{a.width.toFixed(2)}</small>
+                  </button>
+                  <Toggle
+                    label={(a.hidden ? "显示" : "隐藏") + a.name}
+                    icon={a.hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+                    pressed={a.hidden}
+                    toggle={() => editLayer(a, { hidden: !a.hidden })}
+                  />
+                  <Toggle
+                    label={(a.locked ? "解锁" : "锁定") + a.name}
+                    icon={a.locked ? <LockOutlined /> : <UnlockOutlined />}
+                    pressed={a.locked}
+                    toggle={() => editLayer(a, { locked: !a.locked })}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="drawing-layer-settings" key={l.id}>
+              <Edit label="名称" value={l.name} numeric={false} apply={(name) => editLayer(l, { name })} />
+              <div className="pen-row">
+                <input
+                  aria-label="图层颜色"
+                  type="color"
+                  defaultValue={l.color}
+                  key={l.color}
+                  onBlur={(e) => {
+                    if (e.target.value !== l.color) editLayer(l, { color: e.target.value });
+                  }}
+                />
+                <select
+                  aria-label="线型"
+                  value={l.dashed ? "dash" : "line"}
+                  onChange={() => editLayer(l, { dashed: !l.dashed })}
+                >
+                  <option value="line">实线</option>
+                  <option value="dash">虚线</option>
+                </select>
+                <select
+                  aria-label="线宽"
+                  value={l.width}
+                  onChange={(e) => editLayer(l, { width: Number(e.target.value) })}
+                >
+                  {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
+                    <option key={v} value={v}>
+                      {v} mm
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="pen-row">
+                <Toggle
+                  label={l.noSnap ? "启用捕捉" : "停用捕捉"}
+                  icon={
+                    <>
+                      <AimOutlined /> 图层捕捉
+                    </>
+                  }
+                  pressed={!l.noSnap}
+                  toggle={() => editLayer(l, { noSnap: !l.noSnap })}
+                />
+                <button
+                  aria-label="删除空图层"
+                  title="删除空图层"
+                  disabled={used || l.locked || m.layers.length === 1}
+                  onClick={() => save({ ...m, layers: m.layers.filter((a) => a.id !== l.id) })}
+                >
+                  <DeleteOutlined />
+                </button>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+      </div>
+    </CommandDialog>
   );
 }

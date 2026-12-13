@@ -26,6 +26,7 @@ import { useDocumentState } from "../../cad/document/document-session-context";
 const treeState = registerDocumentState<{ expanded: string[]; knownBranches: string[]; automatic?:string[]; revealedSequence?:number }>("workbench.tree");
 
 export type SpecificationTreeNode = {
+  initiallyExpanded?:boolean;
   axis?:string;
   parameterAlias?: string;
   key: string; title: ReactNode; icon?: ReactNode; children?: SpecificationTreeNode[];
@@ -65,7 +66,10 @@ function branchKeys(nodes: SpecificationTreeNode[], output = new Set<string>()):
 
 function initiallyExpandedKeys(nodes: SpecificationTreeNode[], output = new Set<string>()): Set<string> {
   // The root row is always open; occurrence and Part history branches open on demand.
-  void nodes;
+  for(const node of nodes){
+    if(node.initiallyExpanded && node.children?.length)output.add(node.key);
+    if(node.children)initiallyExpandedKeys(node.children,output);
+  }
   return output;
 }
 

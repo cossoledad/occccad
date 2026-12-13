@@ -2,31 +2,29 @@ package workspace
 
 import (
 	"bytes"
+	"fmt"
 	"math"
+	"os"
 	"strings"
 
 	"github.com/go-pdf/fpdf"
 )
 
 type sheetPDF struct {
+	unicodeReady  bool
 	pdf           *fpdf.Fpdf
 	sheet         DrawingSheet
 	width, height float64
 }
 
 func newSheetPDF(s DrawingSheet) *sheetPDF {
-	sizes := map[string][2]float64{"A4": {297, 210}, "A3": {420, 297}, "A2": {594, 420}, "A1": {841, 594}, "A0": {1189, 841}}
-	size := sizes[s.Format]
-	w, h := size[0], size[1]
-	if s.Portrait {
-		w, h = h, w
-	}
+	w, h := paperSize(s)
 	pdf := fpdf.NewCustom(&fpdf.InitType{UnitStr: "mm", OrientationStr: "P", Size: fpdf.SizeType{Wd: w, Ht: h}})
 	pdf.SetMargins(0, 0, 0)
 	pdf.SetAutoPageBreak(false, 0)
 	pdf.AddPage()
 	pdf.SetFont("Helvetica", "", 3.5*72/25.4)
-	return &sheetPDF{pdf, s, w, h}
+	return &sheetPDF{pdf: pdf, sheet: s, width: w, height: h}
 }
 func (w *sheetPDF) paper(p SketchPoint2) (float64, float64) {
 	s := w.sheet
@@ -94,4 +92,38 @@ func (w *sheetPDF) finish() ([]byte, error) {
 	var b bytes.Buffer
 	err := w.pdf.Output(&b)
 	return b.Bytes(), err
+}
+
+func (w *sheetPDF) text(p SketchPoint2, value string, h float64) error {
+	font := "Helvetica"
+	if strings.IndexFunc(value, func(r rune) bool { return r > 126 }) >= 0 {
+		font = "SheetUnicode"
+		if !w.unicodeReady {
+			path := os.Getenv("OCCCCAD_DRAWING_FONT")
+			if path == "" {
+				for _, candidate := range []string{"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf", "/mnt/c/Windows/Fonts/NotoSansSC-VF.ttf"} {
+					if _, err := os.Stat(candidate); err == nil {
+						path = candidate
+						break
+					}
+				}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("PDF: configure OCCCCAD_DRAWING_FONT with a Unicode TrueType font")
+			}
+			w.pdf.AddUTF8FontFromBytes(font, "", data)
+			if err := w.pdf.Error(); err != nil {
+				return err
+			}
+			w.unicodeReady = true
+		}
+	}
+	w.pdf.SetFont(font, "", h*72/25.4)
+	if w.pdf.GetStringWidth(value) <= 0 {
+		return fmt.Errorf("PDF: unsupported text")
+	}
+	x, y := w.paper(p)
+	w.pdf.Text(x, y, value)
+	return w.pdf.Error()
 }

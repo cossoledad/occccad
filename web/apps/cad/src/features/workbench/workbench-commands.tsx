@@ -26,7 +26,8 @@ export function useWorkbenchTab(documentSessions:DocumentSessions|undefined,host
  return [tab,(id:string)=>setSections(previous=>({...previous,[workbench]:id}))] as const;
 }
 
-export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, workbench, catalog,tabs:contextTabs,onTabChange,extraShortcuts }: {
+export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, workbench, catalog,tabs:contextTabs,onTabChange,extraShortcuts,toolbarAccessory }: {
+  toolbarAccessory?:React.ReactNode;
   extraShortcuts?:{name:string;display:string}[]; documentSessions?: DocumentSessions; hostDocumentId?: string;
   toolbars: ToolbarCatalogEntry[]; workbench: CadWorkbenchID; catalog?:WorkbenchCatalog;tabs:WorkbenchCatalog["tabs"];onTabChange?:(tab:WorkbenchCatalog["tabs"][number])=>void;
 }) {
@@ -91,6 +92,7 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
     <div className="workbench-command-tabs">
       <span className={`workbench-mode mode-${workbench.toLowerCase()}`}><i />{activeTab?.modeLabel??workbench}</span>
       <Tabs className="workbench-section-tabs" aria-label="命令分类" type="line" size="small" activeKey={tabID} onChange={id=>{const tab=tabs.find(t=>t.id===id);if(tab)onTabChange?.(tab);setTab(id)}} items={tabs.map(tab=>({label:tab.name,key:tab.id}))} />
+      {toolbarAccessory}
       <div className="workbench-quick-actions">{toolbars.flatMap((toolbar) => toolbar.items
         .filter((item) => item.commandId === "edit.undo" || item.commandId === "edit.redo")
         .map((item) => <ToolButton key={`${toolbar.id}:${toolbar.tabIds?.join(",")}:${item.commandId}`} command={item.commandId} icon={<CadIcon name={item.iconKey as CadIconName} />}

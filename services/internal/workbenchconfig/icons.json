@@ -932,6 +932,17 @@
         }
       ]
     },
+    "drawingText": {
+      "family": "constraint",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M3 7V4H17V7 M10 4V16 M7 16H13"
+          }
+        }
+      ]
+    },
     "distance": {
       "family": "constraint",
       "elements": [

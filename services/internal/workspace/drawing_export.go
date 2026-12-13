@@ -118,6 +118,7 @@ func emitProjections(ctx context.Context, w drawingWriter, m DrawingModel, proje
 }
 
 type drawingWriter interface {
+	text(SketchPoint2, string, float64) error
 	layer(DrawingLayer) error
 	entity(DrawingEntity) error
 	dimension(DrawingDimension, DrawingEntity, dimensionGraphic) error
@@ -217,6 +218,9 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 				}
 			}
 		}
+	}
+	if err := emitPaper(w, m.Sheet); err != nil {
+		return nil, "", err
 	}
 	data, err := w.finish()
 	return data, content, err

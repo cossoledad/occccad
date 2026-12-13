@@ -22,6 +22,10 @@ import { groupTools, transformEntity, offsetEntity } from "./modify";
 import { snapPoint, windowSelection } from "./picking";
 
 type Props = {
+  layout?: boolean;
+  placeNote?: (at: Point) => void;
+  otherView?: (view: string, id: string) => void;
+
   draftDim?: Dimension;
   supports: Entity[];
   underlay: React.ReactNode;
@@ -56,7 +60,16 @@ function MarkView({ mark, hit, rotation = 0 }: { rotation?: number; mark: Mark; 
   return (
     <>
       <path d={d} />
-      {hit && <path d={d} stroke="transparent" strokeWidth={hit} strokeDasharray="none" pointerEvents="stroke" />}
+      {hit && (
+        <path
+          d={d}
+          stroke="transparent"
+          strokeWidth={hit}
+          vectorEffect="non-scaling-stroke"
+          strokeDasharray="none"
+          pointerEvents="stroke"
+        />
+      )}
       {t && (
         <text
           transform={`translate(${t.position.x} ${t.position.y}) rotate(${(-rotation * 180) / Math.PI}) scale(1 -1)`}
@@ -118,7 +131,7 @@ const DrawingObjects = memo(function DrawingObjects({
             strokeWidth={Math.max(chosen ? 2 / zoom : 1 / zoom, layer.width / model.sheet.scale)}
             strokeDasharray={layer.dashed ? [4 / model.sheet.scale, 2 / model.sheet.scale].join(" ") : undefined}
           >
-            <MarkView rotation={rotation} mark={mark} hit={11 / zoom} />
+            <MarkView rotation={rotation} mark={mark} hit={11} />
           </g>
         );
       })}
@@ -166,15 +179,13 @@ const DrawingObjects = memo(function DrawingObjects({
   );
 });
 
-const SupportTargets = memo(function SupportTargets({
+export const SupportTargets = memo(function SupportTargets({
   supports,
   selected,
-  zoom,
   scale,
 }: {
   supports: Entity[];
   selected: Set<string>;
-  zoom: number;
   scale: number;
 }) {
   return (
@@ -187,15 +198,18 @@ const SupportTargets = memo(function SupportTargets({
           className={selected.has(e.id) ? "chosen" : "item"}
           color={selected.has(e.id) ? "#1269ef" : "transparent"}
           stroke="currentColor"
-          strokeWidth={Math.max(0.6 / scale, 2 / zoom)}
+          strokeWidth={0.6 / scale}
         >
-          <MarkView mark={entityMark(e, scale)} hit={11 / zoom} />
+          <MarkView mark={entityMark(e, scale)} hit={11} />
         </g>
       ))}
     </>
   );
 });
 export function DrawingPlane({
+  layout,
+  placeNote,
+  otherView,
   draftDim,
   supports,
   underlay,
@@ -298,8 +312,22 @@ export function DrawingPlane({
     return p;
   }
   function down(e: PointerEvent<SVGSVGElement>) {
-    if (drag.current || e.button > 1) return;
+    if (!e.currentTarget.contains(e.target as Node) || drag.current || e.button > 1) return;
     const at = xy(e);
+    if (e.button === 0) {
+      if (layout) return;
+      if (placeNote) {
+        placeNote({ x: ((at.x - center.x) * s.scale) / zoom, y: ((center.y - at.y) * s.scale) / zoom });
+        return;
+      }
+      const target = e.target as Element;
+      const owner = target.closest("[data-owner]")?.getAttribute("data-owner");
+      const hit = target.closest("[data-item]")?.getAttribute("data-item");
+      if (owner !== undefined && owner !== null && hit && otherView) {
+        otherView(owner, hit);
+        return;
+      }
+    }
     const id = (e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined;
     const dim =
       moveDimension &&
@@ -332,7 +360,7 @@ export function DrawingPlane({
     if (d?.dimension && d.id && distance(at, d.at) > 3) {
       setPlacement({ id: d.id, position: add(d.dimension, sub(world(at), d.start)) });
     } else setPlacement(undefined);
-    onCursor(locate(at));
+    if (!layout && !placeNote) onCursor(locate(at));
   }
   function up(e: PointerEvent<SVGSVGElement>) {
     const d = drag.current;
@@ -376,13 +404,14 @@ export function DrawingPlane({
       tabIndex={0}
       ref={ref}
       onWheel={(e) => {
+        if (!e.currentTarget.contains(e.target as Node)) return;
         const next = Math.min(500, Math.max(0.025, factor * Math.exp(-Math.sign(e.deltaY) * 0.16)));
         setPan(add(pan, mul(sub(xy(e), center), 1 - next / factor)));
         setFactor(next);
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        finish();
+        if (!layout && !placeNote) finish();
       }}
       onPointerDown={down}
       onPointerMove={move}
@@ -407,42 +436,46 @@ export function DrawingPlane({
           className="paper-shadow"
         />
         {underlay}
-        <g transform={`rotate(${(rotation * 180) / Math.PI} ${s.center.x} ${s.center.y})`}>
-          <SupportTargets supports={ink.hidden ? [] : supports} selected={selected} zoom={zoom} scale={s.scale} />
-          <DrawingObjects
-            rotation={rotation}
-            supports={supports}
-            model={model}
-            selected={selected}
-            zoom={zoom}
-            placement={placement}
-          />
-          <g
-            pointerEvents="none"
-            color="#1473dc"
-            stroke="currentColor"
-            strokeWidth={1.6 / zoom}
-            strokeDasharray={`${5 / zoom} ${3 / zoom}`}
-          >
-            {drafts.map((e, i) => (
-              <MarkView key={i} mark={entityMark(e, s.scale)} />
-            ))}
-            {draftDim &&
-              (() => {
-                const find = (id?: string) =>
-                  supports.find((e) => e.id === id) ?? visible.find((e) => e.id === id);
-                const e = find(draftDim.entityId);
-                return (
-                  e && (
-                    <MarkView
-                      rotation={rotation}
-                      mark={dimensionMark(e, draftDim, s.scale, find(draftDim.secondId))}
-                    />
-                  )
-                );
-              })()}
-          </g>
-        </g>
+        {!layout && (
+          <>
+            <g transform={`rotate(${(rotation * 180) / Math.PI} ${s.center.x} ${s.center.y})`}>
+              <SupportTargets supports={ink.hidden ? [] : supports} selected={selected} scale={s.scale} />
+              <DrawingObjects
+                rotation={rotation}
+                supports={supports}
+                model={model}
+                selected={selected}
+                zoom={zoom}
+                placement={placement}
+              />
+              <g
+                pointerEvents="none"
+                color="#1473dc"
+                stroke="currentColor"
+                strokeWidth={1.6 / zoom}
+                strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+              >
+                {drafts.map((e, i) => (
+                  <MarkView key={i} mark={entityMark(e, s.scale)} />
+                ))}
+                {draftDim &&
+                  (() => {
+                    const find = (id?: string) =>
+                      supports.find((e) => e.id === id) ?? visible.find((e) => e.id === id);
+                    const e = find(draftDim.entityId);
+                    return (
+                      e && (
+                        <MarkView
+                          rotation={rotation}
+                          mark={dimensionMark(e, draftDim, s.scale, find(draftDim.secondId))}
+                        />
+                      )
+                    );
+                  })()}
+              </g>
+            </g>
+          </>
+        )}{" "}
       </g>
       <g pointerEvents="none">
         <path d={`M${zero.x - 5} ${zero.y}h10M${zero.x} ${zero.y - 5}v10`} stroke="#99a7b8" />

@@ -1,8 +1,9 @@
+import { SupportTargets } from "./drawing-plane";
 import { memo, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { type Drawing, type DrawingView, type Entity, sub, mul, rotated, projectionInk } from "./model";
-import { type Projection, projectionPaths, type Direction } from "./projection";
+import { type Projection, projectionBounds, projectionPaths, type Direction } from "./projection";
 import { graphics, path } from "./vectors";
 
 export function usePartHead(id?: string) {
@@ -79,7 +80,9 @@ const Detail = memo(function Detail({
   v,
   p,
   ink,
+  interactive,
 }: {
+  interactive?: boolean;
   root: Drawing;
   v?: DrawingView;
   p?: Projection;
@@ -90,7 +93,17 @@ const Detail = memo(function Detail({
   return (
     <>
       {graphics(model, supportsFor(p)).map(({ id, layer, mark }) => (
-        <g key={id}>
+        <g key={id} data-item={interactive ? id : undefined} data-owner={v?.id ?? ""}>
+          {interactive && (
+            <path
+              fill="none"
+              d={path(mark.strokes, (p) => p)}
+              stroke="transparent"
+              strokeWidth={11}
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="stroke"
+            />
+          )}
           <path
             fill="none"
             stroke={ink ?? layer.color}
@@ -103,6 +116,7 @@ const Detail = memo(function Detail({
               transform={`translate(${mark.text.position.x} ${mark.text.position.y}) rotate(${(-(v?.rotation ?? 0) * 180) / Math.PI}) scale(1 -1)`}
               textAnchor="middle"
               dominantBaseline="central"
+              pointerEvents={interactive ? "all" : "none"}
               fontSize={mark.text.size}
               fill={ink ?? layer.color}
             >
@@ -144,15 +158,41 @@ const Source = memo(function Source({
   );
 });
 // Parent coordinates are paper millimetres about the sheet centre, Y up.
+const emptySelection = new Set<string>();
+const OtherTargets = memo(function OtherTargets({ p, scale }: { p: Projection; scale: number }) {
+  const items = useMemo(() => supportsFor(p), [p]);
+  return <SupportTargets supports={items} selected={emptySelection} scale={scale} />;
+});
+const ViewBoundary = memo(function ViewBoundary({ p, scale }: { p: Projection; scale: number }) {
+  const b = projectionBounds(p);
+  if (!Number.isFinite(b.width + b.height)) return null;
+  const pad = 3 / scale;
+  return (
+    <rect
+      data-view-boundary=""
+      x={b.center.x - b.width / 2 - pad}
+      y={b.center.y - b.height / 2 - pad}
+      width={b.width + pad * 2}
+      height={b.height + pad * 2}
+      stroke="#6696c7"
+      strokeDasharray="5 4"
+      vectorEffect="non-scaling-stroke"
+    />
+  );
+});
 export function Views({
   root,
   active,
   projections,
   ink,
   showPaper = false,
+  interactive = false,
+  focused,
 }: {
   root: Drawing;
   showPaper?: boolean;
+  focused?: string;
+  interactive?: boolean;
   active?: string;
   projections: Map<Direction, Projection>;
   ink?: string;
@@ -163,20 +203,19 @@ export function Views({
       {root.views?.map((v) => {
         const p = projections.get(v.direction);
         return (
-          <g
-            key={v.id}
-            data-projection={v.direction}
-            transform={frame(v)}
-            opacity={active && v.id !== active ? 0.63 : 1}
-          >
+          <g key={v.id} data-projection={v.direction} transform={frame(v)} data-owner={v.id}>
+            {p && v.id === focused && <ViewBoundary p={p} scale={v.scale} />}
             {p && <Source root={root} p={p} v={v} ink={ink} />}
-            {active !== v.id && <Detail root={root} v={v} p={p} ink={ink} />}
+            {interactive && active !== v.id && p && !projectionInk(root).find((l) => !l.dashed)?.hidden && (
+              <OtherTargets p={p} scale={v.scale} />
+            )}
+            {active !== v.id && <Detail interactive={interactive} root={root} v={v} p={p} ink={ink} />}
           </g>
         );
       })}
       {(active || showPaper) && (
         <g transform={`scale(${s.scale}) translate(${-s.center.x} ${-s.center.y})`}>
-          <Detail root={root} />
+          <Detail interactive={interactive} root={root} />
         </g>
       )}
     </g>

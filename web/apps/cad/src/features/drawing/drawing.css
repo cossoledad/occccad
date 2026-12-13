@@ -5,16 +5,18 @@
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-columns: 254px minmax(0, 1fr);
+  grid-template-columns: clamp(180px, 16vw, 248px) minmax(0, 1fr) 252px;
   grid-template-rows: auto minmax(0, 1fr) 44px;
-  grid-template-areas: "tools tools" "panel area" "command command";
+  grid-template-areas: "tools tools tools" "tree area panel" "command command command";
   overflow: hidden;
   background: white;
   color: var(--ink);
   font-size: 13px;
   font-family: inherit;
 }
-.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) :is(input, button, select) {
+:is(.drawing-workbench, .drawing-settings)
+  :where(.drawing-inspector, .drawing-area, .drawing-command)
+  :is(input, button, select) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--rule);
@@ -24,11 +26,13 @@
   min-width: 0;
   padding: 0 7px;
 }
-.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) :is(input, select):focus {
+:is(.drawing-workbench, .drawing-settings)
+  :where(.drawing-inspector, .drawing-area, .drawing-command)
+  :is(input, select):focus {
   outline: 2px solid #308df5;
   outline-offset: -1px;
 }
-.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) button {
+:is(.drawing-workbench, .drawing-settings) :where(.drawing-inspector, .drawing-area, .drawing-command) button {
   border-color: transparent;
   cursor: pointer;
   display: inline-flex;
@@ -38,17 +42,19 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
-.drawing-workbench
+:is(.drawing-workbench, .drawing-settings)
   :where(.drawing-inspector, .drawing-area, .drawing-command)
   button:is(:hover, [aria-pressed="true"]):enabled {
   color: var(--accent);
   background: #e8f2ff;
 }
-.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) :disabled {
+:is(.drawing-workbench, .drawing-settings) :where(.drawing-inspector, .drawing-area, .drawing-command) :disabled {
   cursor: default;
   opacity: 0.48;
 }
-.drawing-workbench :where(.drawing-inspector, .drawing-area, .drawing-command) fieldset:disabled {
+:is(.drawing-workbench, .drawing-settings)
+  :where(.drawing-inspector, .drawing-area, .drawing-command)
+  fieldset:disabled {
   opacity: 1;
 }
 .drawing-command {
@@ -109,7 +115,7 @@
 .drawing-inspector {
   grid-area: panel;
   overflow: auto;
-  border-right: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
   scrollbar-width: thin;
 }
 .drawing-inspector fieldset {
@@ -313,7 +319,7 @@
 }
 @media (max-width: 900px) {
   .drawing-workbench.cad-workbench {
-    grid-template-columns: 222px minmax(0, 1fr);
+    grid-template-columns: 150px minmax(0, 1fr) 212px;
     grid-template-rows: auto minmax(0, 1fr) 44px;
   }
   .drawing-inspector fieldset {
@@ -324,62 +330,12 @@
   }
 }
 
-.drawing-projection-layout {
-  display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
-  gap: 20px;
-  padding: 14px 0 6px;
-}
 .drawing-projection-layout section {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
 }
-.drawing-projection-layout section > label:not(.ant-checkbox-wrapper) {
-  font-size: 12px;
-  font-weight: 600;
-  color: #52637b;
-}
-.drawing-projection-layout section > label:not(:first-child) {
-  margin-top: 10px;
-}
-.drawing-projection-layout small,
-.drawing-projection-note {
-  color: #607088;
-  font-size: 12px;
-}
-.drawing-projection-paper {
-  background: #edf2f7;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  height: min(52vh, 510px);
-  padding: 22px;
-  color: #52637b;
-  font-size: 13px;
-  min-height: 260px;
-  border: 1px solid #dce4ed;
-}
-.drawing-projection-paper svg {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  filter: drop-shadow(0 2px 4px #20364c26);
-}
-.drawing-projection-note {
-  margin-top: 8px;
-  text-align: right;
-}
-@media (max-width: 720px) {
-  .drawing-projection-layout {
-    grid-template-columns: 1fr;
-  }
-  .drawing-projection-paper {
-    height: 36vh;
-  }
-}
-
 .view-panel .view-detail {
   padding: 0;
   border: 0;
@@ -579,4 +535,82 @@
 }
 .drawing-inspector .projection-ink input[type="color"] {
   padding: 2px;
+}
+.drawing-settings {
+  --rule: #d6e0ea;
+  --ink: #233851;
+  --accent: #105fac;
+  color: var(--ink);
+  font-size: 13px;
+}
+.drawing-settings .drawing-inspector {
+  border: 0;
+}
+.drawing-workbench .drawing-tree.workbench-structure {
+  --tree-foreground: #233851;
+  --tree-guide: #b5c6d9;
+  pointer-events: auto;
+  grid-area: tree;
+  overflow: auto;
+  border-right: 1px solid var(--rule);
+  padding: 10px 5px;
+}
+.drawing-workbench .drawing-tree .specification-tree {
+  pointer-events: auto;
+}
+.drawing-workbench .drawing-tree .specification-tree-row.selected {
+  color: #105fac;
+  background: #e8f2ff;
+  box-shadow: inset 2px 0 #1677ff;
+  border-color: #cee2f5;
+}
+.drawing-tree[aria-disabled="true"] .specification-tree-row {
+  pointer-events: none;
+}
+.drawing-tree .specification-tree-browser {
+  height: 100%;
+}
+.drawing-layer-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline: 8px;
+}
+.drawing-layer-tools select {
+  font-size: 12px;
+  max-width: 115px;
+  color: #233851;
+  border: 1px solid #cedbea;
+  border-radius: 4px;
+  height: 26px;
+  background: white;
+}
+.drawing-layer-tools i {
+  height: 10px;
+  width: 10px;
+  border-radius: 2px;
+}
+.drawing-projection-layout {
+  display: block;
+  padding: 0;
+}
+.drawing-note-fields {
+  display: grid;
+  gap: 10px;
+}
+.drawing-note-fields label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.drawing-note-fields .ant-input-number {
+  width: 125px;
+}
+@media (max-width: 760px) {
+  .drawing-workbench.cad-workbench {
+    grid-template-columns: 128px minmax(0, 1fr);
+    grid-template-rows: auto 1fr 1fr 44px;
+    grid-template-areas: "tools tools" "tree area" "panel area" "command command";
+  }
 }

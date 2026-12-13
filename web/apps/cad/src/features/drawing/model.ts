@@ -11,7 +11,16 @@ export type Layer = {
   locked: boolean;
   noSnap?: boolean;
 };
-export type Sheet = { format: keyof typeof sizes; portrait: boolean; scale: number; center: Point };
+export type PaperNote = { id: string; text: string; position: Point; height: number };
+export type Sheet = {
+  noFrame?: boolean;
+  title?: string;
+  notes?: PaperNote[];
+  format: keyof typeof sizes;
+  portrait: boolean;
+  scale: number;
+  center: Point;
+};
 type Item = { id: string; layerId: string };
 export type Line = Item & { kind: "LINE"; start: Point; end: Point };
 export type Round = Item & {

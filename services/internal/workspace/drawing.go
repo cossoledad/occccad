@@ -24,11 +24,20 @@ type DrawingModel struct {
 	Dimensions       []DrawingDimension  `json:"dimensions"`
 	Constraints      []DrawingConstraint `json:"constraints"`
 }
+type DrawingNote struct {
+	ID       string       `json:"id"`
+	Position SketchPoint2 `json:"position"`
+	Text     string       `json:"text"`
+	Height   float64      `json:"height"`
+}
 type DrawingSheet struct {
-	Format   string       `json:"format"`
-	Portrait bool         `json:"portrait"`
-	Scale    float64      `json:"scale"`
-	Center   SketchPoint2 `json:"center"`
+	NoFrame  bool          `json:"noFrame,omitempty"`
+	Title    string        `json:"title,omitempty"`
+	Notes    []DrawingNote `json:"notes,omitempty"`
+	Format   string        `json:"format"`
+	Portrait bool          `json:"portrait"`
+	Scale    float64       `json:"scale"`
+	Center   SketchPoint2  `json:"center"`
 }
 type DrawingLayer struct {
 	ID     string  `json:"id"`
@@ -118,6 +127,14 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		}
 		ids[id] = true
 		return true
+	}
+	if len(m.Sheet.Notes) > 500 || !validPaperText(m.Sheet.Title, 40) {
+		return invalid("title or note count")
+	}
+	for _, n := range m.Sheet.Notes {
+		if !claim(n.ID) || !validDrawingPoint(n.Position) || !(n.Height >= 1 && n.Height <= 50) || strings.TrimSpace(n.Text) == "" || !validPaperText(n.Text, 200) {
+			return invalid("paper note")
+		}
 	}
 	layers := map[string]bool{}
 	names := map[string]bool{}

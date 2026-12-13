@@ -14,7 +14,7 @@ import (
 
 func TestDrawingExport(t *testing.T) {
 	m := drawingFixture()
-	m.Sheet = DrawingSheet{Format: "A4", Scale: .5, Portrait: true, Center: SketchPoint2{X: 20}}
+	m.Sheet = DrawingSheet{NoFrame: true, Format: "A4", Scale: .5, Portrait: true, Center: SketchPoint2{X: 20}}
 	m.Layers[2].Hidden = true
 	m.Entities = append(m.Entities,
 		DrawingEntity{ID: "hole", LayerID: "outline", Kind: "CIRCLE", Center: &SketchPoint2{X: 13}, Radius: 5},
@@ -75,6 +75,7 @@ func TestDrawingExport(t *testing.T) {
 
 func TestDrawingProjectedExport(t *testing.T) {
 	m := newDrawing()
+	m.Sheet.NoFrame = true
 	v := DrawingView{ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: .5, Origin: SketchPoint2{X: 10}, Position: SketchPoint2{X: 30}, Entities: []DrawingEntity{}, Constraints: []DrawingConstraint{}, Links: []DrawingLink{}, Dimensions: []DrawingDimension{{ID: "diam", LayerID: "annotation", Kind: "DIAMETER", EntityID: "projected-bore", Position: SketchPoint2{X: 40}}}}
 	m.Views = []DrawingView{v}
 	bore := ProjectionCurve{SupportID: "projected-bore", Kind: "CIRCLE", Center: &SketchPoint2{X: 12}, Radius: 10}
@@ -191,6 +192,7 @@ func TestDrawingRotatedUnderlay(t *testing.T) {
 	m.Views = []DrawingView{v}
 	c := ProjectionCurve{SupportID: "projected-edge", Kind: "LINE", Points: []SketchPoint2{{3, 0}, {23, 0}}}
 	projections := map[string]*PartProjection{"TOP": {Curves: []ProjectionCurve{c}, shapes: map[string]DrawingEntity{c.SupportID: c.entity()}}}
+	m.Sheet.NoFrame = true
 	m.ProjectionLayers = m.projectionLayers()
 	for _, hide := range []bool{false, true} {
 		m.ProjectionLayers[1].Hidden = hide
@@ -226,5 +228,37 @@ func TestDrawingRotatedUnderlay(t *testing.T) {
 	m.Entities = []DrawingEntity{{ID: "p", Kind: "POINT", LayerID: "projection-visible", Point: &SketchPoint2{}}}
 	if _, err := m.planarInput(); err == nil {
 		t.Fatal("underlay accepted local geometry")
+	}
+}
+
+func TestDrawingPaperNotes(t *testing.T) {
+	m := newDrawing()
+	m.Sheet.Scale = .5
+	m.Sheet.Center = SketchPoint2{10, 20}
+	m.Sheet.Title = "Flange"
+	m.Sheet.Notes = []DrawingNote{{ID: "n", Text: "Finish", Height: 3.5, Position: SketchPoint2{30, 15}}}
+	data, _, err := renderDrawing(t.Context(), m, "DXF", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := dxf.FromReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]*entity.Text{}
+	for _, e := range file.Entities() {
+		if a, ok := e.(*entity.Text); ok {
+			texts[a.Value] = a
+		}
+	}
+	if a := texts["Finish"]; a == nil || a.Height != 7 || a.Coord1[0] != 70 || a.Coord1[1] != 50 || texts["1:2"] == nil || texts["Flange"] == nil {
+		t.Fatal(texts)
+	}
+	if _, _, err := renderDrawing(t.Context(), m, "PDF", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.Sheet.Notes[0].Text = "x\n0"
+	if _, err := m.planarInput(); err == nil {
+		t.Fatal("accepted line break")
 	}
 }
