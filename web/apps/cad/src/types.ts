@@ -106,6 +106,10 @@ export type AssemblyComponentDof = {
   freedoms: AssemblyBodyFreedom[];
 };
 export type CommandPreview = {
+  drawingDigest?:string;
+  drawingIssues?:{viewId:string;supportId:string;kind:string;reason:string}[];
+  drawing?:import("./features/drawing/model").Drawing;
+
   previewFeatureId?:string;
   resolvedMembers?:string[];
   replacementView?:DocumentView;
@@ -170,7 +174,7 @@ export type VisualizationManifest = {
 };
 
 export type DocumentProperties = {
-  documentId: string; versionId: string; documentType: "PART" | "PRODUCT"; units: string;
+  documentId: string; versionId: string; documentType: "PART" | "PRODUCT" | "DRAWING"; units: string;
   artifacts: Artifact[];
   aggregate: { artifactCount: number; triangleCount: number; vertexCount: number; solidCount: number;
     glbBytes: number; brepBytes: number; resolvedInstanceCount: number };
@@ -374,7 +378,7 @@ export type DocumentSummary = {
   id: string;
   name: string;
   description: string;
-  type: "PART" | "PRODUCT";
+  type: "PART" | "PRODUCT" | "DRAWING";
   versionId: string;
   canUndo: boolean;
   canRedo: boolean;
@@ -468,7 +472,7 @@ export type DocumentStructureNode = {
   subject?: EntityRef;
   occurrence?: OccurrenceRef;
   snapshot?: SnapshotScope;
-  kind: "MEASUREMENT" | "MEASUREMENT_GROUP" | "SPATIAL_ANALYSIS" | "SPATIAL_ANALYSIS_GROUP" | "KINEMATICS_GROUP" | "MECHANISM_REFERENCE" | "APPLICATIONS" | "MECHANISM" | "MECHANISM_JOINT" | "MOTION_DRIVER" | "MOTION_STUDY" | "INTERFERENCE_ANALYSIS" | "JOINT_EXPANSION" | "JOINT_SUPPORT" | "JOINT_SOURCE" | "MOTION_ASSOCIATION" | "SKETCH_PATTERN_MEMBER" | "SKETCH_PATTERN_DEFINITION" | "SKETCH_PATTERN_ENTITY" | "SKETCH_OFFSET_DEFINITION" | "SKETCH_OFFSET_ENTITY" | "PART" | "PRODUCT" | "INSTANCE" | "DATUM_POINT" | "GEOMETRICAL_SET" | "REFERENCE_POINT" | "ORIGIN" | "PLANE" | "AXIS_SYSTEM" | "AXIS" | "DATUM_AXIS" | "BODY" | "SKETCH" | "SKETCH_INPUT_REFERENCE" | "FEATURE_INPUT_REFERENCE" | "DATUM_INPUT_REFERENCE" | "PAD" | "REVOLVE" | "IMPORT" | "FEATURE" | "PARAMETER_GROUP" | "PARAMETER_SET" | "PARAMETER" | "PUBLICATION_SET" | "PUBLICATION" | "PRODUCT_PUBLICATION_SET" | "PRODUCT_PUBLICATION" | "CONTEXT_REFERENCE_SET" | "CONTEXT_REFERENCE" | "CONTEXT_INPUT_SET" | "CONTEXT_INPUT" | "CONTEXT_BINDING_SET" | "CONTEXT_BINDING" | "SKETCH_GEOMETRY_SET" | "SKETCH_EXTERNAL_GEOMETRY_SET" | "SKETCH_EXTERNAL_GEOMETRY" | "SKETCH_CONSTRAINT_SET" | "SKETCH_LOGICAL_CONSTRAINT_SET" | "SKETCH_DIMENSION_SET" | "SKETCH_ENTITY" | "SKETCH_CONSTRAINT" | "ASSEMBLY_CONSTRAINT_SET" | "ASSEMBLY_GROUP_MEMBER_REFERENCE" | "ASSEMBLY_CONSTRAINT" | "REFERENCE_CYCLE";
+  kind: "DRAWING" | "DRAWING_LAYER" | "MEASUREMENT" | "MEASUREMENT_GROUP" | "SPATIAL_ANALYSIS" | "SPATIAL_ANALYSIS_GROUP" | "KINEMATICS_GROUP" | "MECHANISM_REFERENCE" | "APPLICATIONS" | "MECHANISM" | "MECHANISM_JOINT" | "MOTION_DRIVER" | "MOTION_STUDY" | "INTERFERENCE_ANALYSIS" | "JOINT_EXPANSION" | "JOINT_SUPPORT" | "JOINT_SOURCE" | "MOTION_ASSOCIATION" | "SKETCH_PATTERN_MEMBER" | "SKETCH_PATTERN_DEFINITION" | "SKETCH_PATTERN_ENTITY" | "SKETCH_OFFSET_DEFINITION" | "SKETCH_OFFSET_ENTITY" | "PART" | "PRODUCT" | "INSTANCE" | "DATUM_POINT" | "GEOMETRICAL_SET" | "REFERENCE_POINT" | "ORIGIN" | "PLANE" | "AXIS_SYSTEM" | "AXIS" | "DATUM_AXIS" | "BODY" | "SKETCH" | "SKETCH_INPUT_REFERENCE" | "FEATURE_INPUT_REFERENCE" | "DATUM_INPUT_REFERENCE" | "PAD" | "REVOLVE" | "IMPORT" | "FEATURE" | "PARAMETER_GROUP" | "PARAMETER_SET" | "PARAMETER" | "PUBLICATION_SET" | "PUBLICATION" | "PRODUCT_PUBLICATION_SET" | "PRODUCT_PUBLICATION" | "CONTEXT_REFERENCE_SET" | "CONTEXT_REFERENCE" | "CONTEXT_INPUT_SET" | "CONTEXT_INPUT" | "CONTEXT_BINDING_SET" | "CONTEXT_BINDING" | "SKETCH_GEOMETRY_SET" | "SKETCH_EXTERNAL_GEOMETRY_SET" | "SKETCH_EXTERNAL_GEOMETRY" | "SKETCH_CONSTRAINT_SET" | "SKETCH_LOGICAL_CONSTRAINT_SET" | "SKETCH_DIMENSION_SET" | "SKETCH_ENTITY" | "SKETCH_CONSTRAINT" | "ASSEMBLY_CONSTRAINT_SET" | "ASSEMBLY_GROUP_MEMBER_REFERENCE" | "ASSEMBLY_CONSTRAINT" | "REFERENCE_CYCLE";
   presentationRole?: "DEFINITION" | "FEATURE_INPUT" | "INPUT_REFERENCE" | "GROUP";
   ownerDocumentId?: string;
   bodyId?: string;
@@ -489,7 +493,7 @@ export type DocumentStructureNode = {
   instanceName?: string;
   entityId?: string;
   documentId?: string;
-  documentType?: "PART" | "PRODUCT";
+  documentType?: "PART" | "PRODUCT" | "DRAWING";
   versionId?: string;
   plane?: PlaneName | "CUSTOM";
   axis?: "X" | "Y" | "Z";
@@ -525,7 +529,9 @@ export type SketchProfileAnalysis = {
   issues: Array<{ code: string; regionId?:string; message: string; entityIds: string[]; references?: SketchGeometryRef[]; position?: SketchPoint2 }>;
 };
 
-export type DocumentView = {featureOrderDigest?:string;baseView?:DocumentView;contextOccurrencePath?:string;contextProduct?:DocumentView;
+export type DocumentView = {
+  drawing?:import("./features/drawing/model").Drawing;
+featureOrderDigest?:string;baseView?:DocumentView;contextOccurrencePath?:string;contextProduct?:DocumentView;
   sketchVisualization?: VisualizationManifest;
   bodyAppearances?: Record<string, ResolvedAppearance>;
   resultAppearances?: Record<string, ResolvedAppearance>;

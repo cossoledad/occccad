@@ -1210,6 +1210,7 @@ type DocumentStructureNode struct {
 }
 
 type DocumentView struct {
+	Drawing                 *DrawingModel                    `json:"drawing,omitempty"`
 	SketchVisualization     *VisualizationManifest           `json:"sketchVisualization,omitempty"`
 	FeatureOrderDigest      string                           `json:"featureOrderDigest,omitempty"`
 	CommandPreview          *CommandPreview                  `json:"commandPreview,omitempty"`
@@ -1279,6 +1280,7 @@ type ContextCatalog struct {
 }
 
 type CreateDocumentRequest struct {
+	MountPartID       string        `json:"mountPartId,omitempty"`
 	DefaultAppearance *SurfaceStyle `json:"defaultAppearance,omitempty"`
 	RequestID         string        `json:"requestId"`
 	Name              string        `json:"name"`
@@ -1318,6 +1320,8 @@ type DeleteNodeTarget struct {
 }
 
 type CommandRequest struct {
+	DrawingUpdate              *DrawingUpdate               `json:"drawingUpdate,omitempty"`
+	Drawing                    *DrawingModel                `json:"drawing,omitempty"`
 	SweepPath                  *CurveChainReference         `json:"sweepPath,omitempty"`
 	PlaneReplacement           *PlaneReplacement            `json:"planeReplacement,omitempty"`
 	MaterialScope              *MaterialScope               `json:"materialScope,omitempty"`
@@ -1494,6 +1498,9 @@ type LoftPreviewSeam struct {
 }
 
 type CommandPreview struct {
+	DrawingIssues        []DrawingIssue                       `json:"drawingIssues,omitempty"`
+	DrawingDigest        string                               `json:"drawingDigest,omitempty"`
+	Drawing              *DrawingModel                        `json:"drawing,omitempty"`
 	LoftSeams            [][]LoftPreviewSeam                  `json:"loftSeams,omitempty"`
 	ResolvedMembers      []string                             `json:"resolvedMembers,omitempty"`
 	MemberChanges        []SolidMemberChange                  `json:"memberChanges,omitempty"`

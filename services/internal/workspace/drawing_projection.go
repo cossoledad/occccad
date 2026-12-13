@@ -1,0 +1,189 @@
+package workspace
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	workerv1 "github.com/occccad/occccad/gen/worker/v1"
+	"github.com/occccad/occccad/internal/geometry"
+	"github.com/occccad/occccad/internal/modelcore"
+)
+
+// Build the HLR input from the requested immutable Part revision. The caller
+// owns document access. Never fall back to the last displayable mesh.
+func (s *Service) drawingBodies(ctx context.Context, snap ModelSnapshot) ([]geometry.AnalysisGeometry, error) {
+	if snap.DocumentType != "PART" || snap.RevisionID == "" {
+		return nil, fmt.Errorf("%w: drawing requires a Part revision", ErrValidation)
+	}
+	var part PartModel
+	if err := json.Unmarshal(snap.Model, &part); err != nil {
+		return nil, err
+	}
+	var inputs []geometry.AnalysisGeometry
+	for _, b := range part.Bodies {
+		if !b.Visible || b.Consumed {
+			continue
+		}
+		for _, f := range part.Features {
+			if f.BodyID == b.ID && !f.Suppressed && (f.EvaluationStatus == "FAILED" || f.EvaluationStatus == "BLOCKED") {
+				return nil, fmt.Errorf("%w: DRAWING_BODY_NOT_UPDATED", ErrValidation)
+			}
+		}
+		if b.GeometryKey == "" {
+			continue
+		}
+		a, err := s.loadArtifact(ctx, b.GeometryKey)
+		if err != nil {
+			return nil, err
+		}
+		if a.GeometryDomain != "SOLID_SET" || a.ValidationPolicy != geometryValidationPolicy {
+			return nil, fmt.Errorf("%w: DRAWING_BODY_UNAVAILABLE", ErrValidation)
+		}
+		ref, err := s.brepArtifactReference(ctx, b.GeometryKey)
+		if err != nil {
+			return nil, err
+		}
+		inputs = append(inputs, geometry.AnalysisGeometry{ID: b.ID, GeometryID: a.GeometryID, BRep: ref})
+	}
+	if len(inputs) == 0 || len(inputs) > 64 {
+		return nil, fmt.Errorf("%w: DRAWING_BODY_SCOPE", ErrValidation)
+	}
+	return inputs, nil
+}
+
+func (s *Service) projectPart(ctx context.Context, requestID, direction string, inputs []geometry.AnalysisGeometry) (*workerv1.ProjectDrawingResponse, error) {
+	switch direction {
+	case "FRONT", "TOP", "RIGHT", "BACK", "BOTTOM", "LEFT":
+	default:
+		return nil, fmt.Errorf("%w: drawing view direction", ErrValidation)
+	}
+	return s.worker.ProjectDrawing(ctx, requestID, direction, inputs)
+}
+
+// PartProjection is transient display data. Never publish the HLR map index
+// or treat an interval's array position as an association.
+type PartProjection struct {
+	sources    map[string]modelcore.PersistentSelection
+	shapes     map[string]DrawingEntity
+	digest     string
+	RevisionID string            `json:"revisionId"`
+	Direction  string            `json:"direction"`
+	Curves     []ProjectionCurve `json:"curves"`
+}
+type ProjectionCurve struct {
+	SupportID  string         `json:"supportId,omitempty"`
+	Kind       string         `json:"kind"`
+	Hidden     bool           `json:"hidden"`
+	Points     []SketchPoint2 `json:"points,omitempty"`
+	Center     *SketchPoint2  `json:"center,omitempty"`
+	Radius     float64        `json:"radius,omitempty"`
+	StartAngle float64        `json:"startAngle"`
+	EndAngle   float64        `json:"endAngle"`
+}
+
+func projectionCurve(c *workerv1.DrawingCurve) ProjectionCurve {
+	line := ProjectionCurve{Kind: c.Kind, Hidden: c.Hidden, Radius: c.RadiusMm, StartAngle: c.StartRad, EndAngle: c.EndRad}
+	if c.Center != nil {
+		line.Center = &SketchPoint2{X: c.Center.X, Y: c.Center.Y}
+	}
+	for _, p := range c.Points {
+		line.Points = append(line.Points, SketchPoint2{X: p.X, Y: p.Y})
+	}
+	return line
+}
+func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direction string) (PartProjection, error) {
+	var out PartProjection
+	if uuid.Validate(revision) != nil {
+		return out, fmt.Errorf("%w: Part revision required", ErrValidation)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	snap, err := s.ReadModelSnapshot(ctx, id, revision)
+	if err != nil {
+		return out, err
+	}
+	projection, err := s.drawingProjection(ctx, snap, direction)
+	if err != nil {
+		return out, err
+	}
+	return *projection, nil
+}
+
+// The cache belongs to the running evaluator. It only holds immutable
+// revision-scoped geometry. Callers check source access on every request.
+func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, direction string) (*PartProjection, error) {
+	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/drawing-hlr-v3"
+	return s.drawingViews.read(ctx, key, 64<<20, func() (*PartProjection, int64, error) {
+		inputs, err := s.drawingBodies(ctx, snap)
+		if err != nil {
+			return nil, 0, err
+		}
+		result, err := s.projectPart(ctx, uuid.NewString(), direction, inputs)
+		if err != nil {
+			return nil, 0, err
+		}
+		manifests := map[string]*topologyManifest{}
+		for _, b := range inputs {
+			m, _, _, err := s.topologyManifestForVersion(context.WithValue(ctx, namingTipOnlyKey{}, true), snap.DocumentID, snap.RevisionID, b.ID)
+			if err != nil {
+				return nil, 0, err
+			}
+			if m == nil || m.GeometryID != b.GeometryID {
+				return nil, 0, fmt.Errorf("%w: drawing naming geometry mismatch", ErrValidation)
+			}
+			manifests[b.ID] = m
+		}
+		out := &PartProjection{RevisionID: snap.RevisionID, Direction: direction, sources: map[string]modelcore.PersistentSelection{}, shapes: map[string]DrawingEntity{}}
+		// Only a whole, uniquely projected original edge is a dimensional
+		// support. Silhouettes and split/occluded intervals remain display data.
+		counts := map[string]int{}
+		for _, c := range result.Curves {
+			pc := projectionCurve(c)
+			if m := manifests[c.BodyId]; m != nil && c.EdgeLocalId != 0 && c.Kind != "POLYLINE" {
+				entry := m.Locators[namingLocatorKey{workerv1.PersistentTopologyType(namingTopologyType(modelcore.PersistentTopologyEdge)), c.EdgeLocalId}]
+				if e := entry.Output; e != nil && entry.BodyID == c.BodyId && entry.Result == nil {
+					sel := modelcore.PersistentSelection{SchemaVersion: modelcore.TopologyNamingSchemaVersion, SourceDocumentID: snap.DocumentID, SourceBodyID: c.BodyId, Anchor: semanticRef(e.GetSemanticRef()), ExpectedType: modelcore.PersistentTopologyEdge, Selector: modelcore.SelectionRecipe{Kind: modelcore.SelectionLineageDescendant}, CreationEvidence: selectionEvidence(e.GetEvidence())}
+					if sel.Validate() == nil {
+						pc.SupportID = projectionID(c.BodyId, sel.Anchor)
+						counts[pc.SupportID]++
+						out.sources[pc.SupportID] = sel
+					}
+				}
+			}
+			out.Curves = append(out.Curves, pc)
+		}
+		for i := range out.Curves {
+			c := &out.Curves[i]
+			if c.Hidden || counts[c.SupportID] != 1 {
+				delete(out.sources, c.SupportID)
+				c.SupportID = ""
+				continue
+			}
+			out.shapes[c.SupportID] = c.entity()
+		}
+		out.Curves = visibleDrawingCurves(out.Curves)
+		data, err := json.Marshal(out)
+		if err != nil {
+			return nil, 0, err
+		}
+		out.digest = fmt.Sprintf("%x", sha256.Sum256(append(data, result.KernelBuild...)))
+		return out, int64(len(data)*4 + len(out.sources)*2600), nil
+	})
+}
+func projectionID(body string, ref modelcore.SemanticTopologyRef) string {
+	data, _ := json.Marshal([]any{body, ref})
+	return fmt.Sprintf("projected-%x", sha256.Sum256(data))
+}
+func (c ProjectionCurve) entity() DrawingEntity {
+	e := DrawingEntity{ID: c.SupportID, Kind: c.Kind, Center: c.Center, Radius: c.Radius, StartAngle: c.StartAngle, EndAngle: c.EndAngle}
+	if c.Kind == "LINE" {
+		e.Start = &c.Points[0]
+		e.End = &c.Points[1]
+	}
+	return e
+}

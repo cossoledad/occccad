@@ -30,6 +30,7 @@ const (
 	GeometryWorker_SolveAssembly_FullMethodName             = "/occccad.worker.v1.GeometryWorker/SolveAssembly"
 	GeometryWorker_AnalyzeInterference_FullMethodName       = "/occccad.worker.v1.GeometryWorker/AnalyzeInterference"
 	GeometryWorker_AnalyzeSpatialGeometry_FullMethodName    = "/occccad.worker.v1.GeometryWorker/AnalyzeSpatialGeometry"
+	GeometryWorker_ProjectDrawing_FullMethodName            = "/occccad.worker.v1.GeometryWorker/ProjectDrawing"
 	GeometryWorker_MeasureGeometry_FullMethodName           = "/occccad.worker.v1.GeometryWorker/MeasureGeometry"
 	GeometryWorker_InspectExchange_FullMethodName           = "/occccad.worker.v1.GeometryWorker/InspectExchange"
 	GeometryWorker_ImportExchange_FullMethodName            = "/occccad.worker.v1.GeometryWorker/ImportExchange"
@@ -70,6 +71,7 @@ type GeometryWorkerClient interface {
 	// Immutable multi-input exact solid analysis. IDs distinguish placed instances.
 	AnalyzeInterference(ctx context.Context, in *AnalyzeInterferenceRequest, opts ...grpc.CallOption) (*AnalyzeInterferenceResponse, error)
 	AnalyzeSpatialGeometry(ctx context.Context, in *AnalyzeSpatialGeometryRequest, opts ...grpc.CallOption) (*AnalyzeSpatialGeometryResponse, error)
+	ProjectDrawing(ctx context.Context, in *ProjectDrawingRequest, opts ...grpc.CallOption) (*ProjectDrawingResponse, error)
 	MeasureGeometry(ctx context.Context, in *MeasureGeometryRequest, opts ...grpc.CallOption) (*MeasureGeometryResponse, error)
 	// Neutral CAD exchange uses immutable ArtifactReference values. Large file
 	// bytes never cross this unary gRPC boundary.
@@ -207,6 +209,16 @@ func (c *geometryWorkerClient) AnalyzeSpatialGeometry(ctx context.Context, in *A
 	return out, nil
 }
 
+func (c *geometryWorkerClient) ProjectDrawing(ctx context.Context, in *ProjectDrawingRequest, opts ...grpc.CallOption) (*ProjectDrawingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProjectDrawingResponse)
+	err := c.cc.Invoke(ctx, GeometryWorker_ProjectDrawing_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *geometryWorkerClient) MeasureGeometry(ctx context.Context, in *MeasureGeometryRequest, opts ...grpc.CallOption) (*MeasureGeometryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MeasureGeometryResponse)
@@ -335,6 +347,7 @@ type GeometryWorkerServer interface {
 	// Immutable multi-input exact solid analysis. IDs distinguish placed instances.
 	AnalyzeInterference(context.Context, *AnalyzeInterferenceRequest) (*AnalyzeInterferenceResponse, error)
 	AnalyzeSpatialGeometry(context.Context, *AnalyzeSpatialGeometryRequest) (*AnalyzeSpatialGeometryResponse, error)
+	ProjectDrawing(context.Context, *ProjectDrawingRequest) (*ProjectDrawingResponse, error)
 	MeasureGeometry(context.Context, *MeasureGeometryRequest) (*MeasureGeometryResponse, error)
 	// Neutral CAD exchange uses immutable ArtifactReference values. Large file
 	// bytes never cross this unary gRPC boundary.
@@ -394,6 +407,9 @@ func (UnimplementedGeometryWorkerServer) AnalyzeInterference(context.Context, *A
 }
 func (UnimplementedGeometryWorkerServer) AnalyzeSpatialGeometry(context.Context, *AnalyzeSpatialGeometryRequest) (*AnalyzeSpatialGeometryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AnalyzeSpatialGeometry not implemented")
+}
+func (UnimplementedGeometryWorkerServer) ProjectDrawing(context.Context, *ProjectDrawingRequest) (*ProjectDrawingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ProjectDrawing not implemented")
 }
 func (UnimplementedGeometryWorkerServer) MeasureGeometry(context.Context, *MeasureGeometryRequest) (*MeasureGeometryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method MeasureGeometry not implemented")
@@ -644,6 +660,24 @@ func _GeometryWorker_AnalyzeSpatialGeometry_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GeometryWorker_ProjectDrawing_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProjectDrawingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GeometryWorkerServer).ProjectDrawing(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GeometryWorker_ProjectDrawing_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GeometryWorkerServer).ProjectDrawing(ctx, req.(*ProjectDrawingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GeometryWorker_MeasureGeometry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MeasureGeometryRequest)
 	if err := dec(in); err != nil {
@@ -874,6 +908,10 @@ var GeometryWorker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AnalyzeSpatialGeometry",
 			Handler:    _GeometryWorker_AnalyzeSpatialGeometry_Handler,
+		},
+		{
+			MethodName: "ProjectDrawing",
+			Handler:    _GeometryWorker_ProjectDrawing_Handler,
 		},
 		{
 			MethodName: "MeasureGeometry",

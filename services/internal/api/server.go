@@ -275,6 +275,10 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{documentID}/mechanism-analysis", server.analyzeMechanism)
 	mux.HandleFunc("POST /api/documents/{documentID}/static-interference", server.analyzeStaticInterference)
 	mux.HandleFunc("POST /api/documents/{documentID}/spatial-analysis", server.analyzeSpatial)
+	mux.HandleFunc("GET /api/documents/{documentID}/drawing-source", server.drawingSource)
+	mux.HandleFunc("GET /api/documents/{documentID}/drawing-mounts", server.listDrawingMounts)
+	mux.HandleFunc("POST /api/documents/{documentID}/drawing-mounts", server.editDrawingMount)
+	mux.HandleFunc("POST /api/documents/{documentID}/drawing-projection", server.previewPartProjection)
 	mux.HandleFunc("POST /api/documents/{documentID}/measure", server.measureGeometry)
 	mux.HandleFunc("POST /api/documents/{documentID}/shape-quality", server.analyzeShapeQuality)
 	mux.HandleFunc("POST /api/documents/{documentID}/delete-plan", server.partDeletePlan)
@@ -1118,6 +1122,10 @@ func decodeJSON(writer http.ResponseWriter, request *http.Request, value any) bo
 }
 
 func writeWorkspaceResult(writer http.ResponseWriter, result workspace.DocumentView, err error) {
+	if errors.Is(err, access.ErrForbidden) || errors.Is(err, access.ErrValidation) {
+		writeAccessError(writer, err)
+		return
+	}
 	if writeDatabaseBusy(writer, err) {
 		return
 	}

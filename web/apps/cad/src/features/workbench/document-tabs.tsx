@@ -1,10 +1,10 @@
-import { ApartmentOutlined, BuildOutlined, CloseOutlined, PlusOutlined } from "@ant-design/icons";
+import { ProfileOutlined, ApartmentOutlined, BuildOutlined, CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { Reorder, useDragControls, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { documentTabOrderKey, moveDocumentTab, readDocumentTabOrder, stableDocumentTabOrder } from "./document-tab-order";
 import "./document-tabs.css";
 
-export type OpenDocumentItem = { id: string; name: string; type: "PART" | "PRODUCT" };
+export type OpenDocumentItem = { id: string; name: string; type: "PART" | "PRODUCT" | "DRAWING" };
 
 export function DocumentTabs({ documents, activeID, productHostID, onCreate, onSwitch, onClose, onVisibleOrderChange }: {
   documents: OpenDocumentItem[]; activeID: string;
@@ -55,7 +55,7 @@ function DocumentTab({ document, active, locked, onSwitch, onClose, onMove, onDr
     whileDrag={{ backgroundColor: "#edf2fc", boxShadow: "0 4px 14px #253c5f20", scale: reducedMotion ? 1 : 1.025 }}
     onDragStart={() => { dragged.current = true; }} onDrag={(_, info) => onDragNearEdge(info.point.x)}>
     <button className="document-tab-switch" aria-current={active ? "page" : undefined}
-      title={`${document.name} · ${document.type === "PART" ? "零件" : "装配"}`}
+      title={`${document.name} · ${document.type === "PART" ? "零件" : document.type === "DRAWING" ? "工程图" : "装配"}`}
       aria-description={locked ? undefined : "Alt 加 Shift 加左右方向键调整文档顺序"}
       onPointerDown={event => { if (event.button === 0) { dragged.current = false; if (!locked) controls.start(event); } }}
       onKeyDown={event => {
@@ -64,7 +64,7 @@ function DocumentTab({ document, active, locked, onSwitch, onClose, onMove, onDr
           event.preventDefault(); onMove(event.key === "ArrowLeft" ? -1 : 1);
         }
       }} onClick={() => { if (!dragged.current) onSwitch(document.id); }}>
-      {document.type === "PART" ? <BuildOutlined /> : <ApartmentOutlined />}<span>{document.name}</span>
+      {document.type === "PART" ? <BuildOutlined /> : document.type === "DRAWING" ? <ProfileOutlined /> : <ApartmentOutlined />}<span>{document.name}</span>
     </button>
     <button className="document-tab-close" aria-label={`关闭 ${document.name}`} onClick={() => onClose(document.id)}><CloseOutlined /></button>
   </Reorder.Item>;

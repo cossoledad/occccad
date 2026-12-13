@@ -3,7 +3,7 @@ import type { DocumentStructureNode, DocumentView, InstancePath, ProductDesignSe
 
 export type EditTarget = {
   documentId: string;
-  documentType: "PART" | "PRODUCT";
+  documentType: "PART" | "PRODUCT" | "DRAWING";
   instancePath?: InstancePath;
 };
 

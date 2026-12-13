@@ -225,6 +225,26 @@ func (h handler) execute(ctx context.Context, job jobs.Job) error {
 		if job.VersionID != nil {
 			revision = *job.VersionID
 		}
+		if payload.Format == "PDF" || payload.Format == "DXF" {
+			if revision == "" {
+				return errors.New("drawing export requires a revision")
+			}
+			if err := h.queue.UpdateProgress(ctx, job.ID, h.workerID, 35); err != nil {
+				return err
+			}
+			data, mediaType, err := h.workspace.DrawingExport(ctx, *job.DocumentID, revision, payload.Format, job.RequestedBy)
+			if err != nil {
+				return err
+			}
+			if err := h.queue.UpdateProgress(ctx, job.ID, h.workerID, 85); err != nil {
+				return err
+			}
+			object, err := h.artifacts.Put(ctx, artifact.KindExchangeExport, mediaType, bytes.NewReader(data))
+			if err != nil {
+				return err
+			}
+			return h.queue.SucceedExport(ctx, job.ID, h.workerID, object.ID, &exchange.Report{SchemaVersion: 1, Definitions: 1})
+		}
 		visibility := "VISIBLE_ONLY"
 		if payload.ExcludeHidden != nil && !*payload.ExcludeHidden {
 			visibility = "ALL"
@@ -263,7 +283,7 @@ func (h handler) execute(ctx context.Context, job jobs.Job) error {
 		if job.DocumentID == nil {
 			return errors.New("thumbnail job has no document")
 		}
-		current, err := h.workspace.GetDocument(ctx, *job.DocumentID)
+		current, err := h.workspace.GetDocument(ctx, *job.DocumentID, job.RequestedBy)
 		if err != nil {
 			return err
 		}

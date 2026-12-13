@@ -1,0 +1,126 @@
+import {
+  type Drawing,
+  type Entity,
+  type Dimension,
+  type Point,
+  type Layer,
+  add,
+  angle,
+  sub,
+  mul,
+  distance,
+  unit,
+  normal,
+  polar,
+  fmt,
+  cross,
+  tau,
+} from "./model";
+
+export type Stroke = { start: Point; end: Point; controls?: [Point, Point] };
+export type Mark = { strokes: Stroke[]; text?: { position: Point; value: string; size: number } };
+export type Graphic = { id: string; layer: Layer; mark: Mark };
+
+function curve(center: Point, r: number, start: number, sweep: number): Stroke[] {
+  const count = Math.ceil(Math.abs(sweep) / (Math.PI / 4)),
+    step = sweep / count,
+    k = (4 / 3) * Math.tan(step / 4);
+  return Array.from({ length: count }, (_, i) => {
+    const a = polar(r, start + i * step),
+      b = polar(r, start + (i + 1) * step);
+    const p = add(center, a),
+      q = add(center, b);
+    return { start: p, end: q, controls: [add(p, mul(normal(a), k)), sub(q, mul(normal(b), k))] };
+  });
+}
+export function entityMark(e: Entity, scale: number): Mark {
+  if (e.kind === "LINE") return { strokes: [{ start: e.start, end: e.end }] };
+  if (e.kind === "POINT") return { strokes: curve(e.point, 0.4 / scale, 0, tau) };
+  return {
+    strokes: curve(e.center, e.radius, e.startAngle, e.kind === "CIRCLE" ? tau : e.endAngle - e.startAngle),
+  };
+}
+export function dimensionMark(e: Entity, d: Dimension, scale: number): Mark {
+  const strokes: Stroke[] = [];
+  const u = 1 / scale,
+    size = 3.5 * u;
+  const line = (start: Point, end: Point) => strokes.push({ start, end });
+  const arrow = (p: Point, dir: Point) => {
+    const foot = add(p, mul(dir, 2.65 * u)),
+      v = mul(normal(dir), 0.52 * u);
+    line(p, add(foot, v));
+    line(p, sub(foot, v));
+  };
+  let value = "",
+    position = d.position;
+  if (e.kind === "LINE") {
+    const axis = unit(sub(e.end, e.start)),
+      n = normal(axis),
+      len = distance(e.start, e.end);
+    const off = cross(axis, sub(position, e.start)),
+      shift = mul(n, off);
+    const a = add(e.start, shift),
+      b = add(e.end, shift);
+    value = fmt(len);
+    const along = cross(sub(position, a), n);
+    const gap = u * (1.1 * value.length + 1.1);
+    const left = along - gap,
+      right = along + gap;
+    const at = (t: number) => add(a, mul(axis, t));
+    for (const p of [e.start, e.end]) line(p, add(add(p, shift), mul(n, Math.sign(off) * 1.6 * u)));
+    const outside = len < gap * 2 + 6 * u;
+    arrow(a, mul(axis, outside ? -1 : 1));
+    arrow(b, mul(axis, outside ? 1 : -1));
+    const min = Math.min(outside ? -4 * u : 0, left),
+      max = Math.max(len + (outside ? 4 * u : 0), right);
+    if (left > min) line(at(min), at(left));
+    if (right < max) line(at(right), at(max));
+  } else if (e.kind !== "POINT") {
+    let dir = unit(sub(position, e.center));
+    if (e.kind === "ARC") {
+      const t = (angle(dir) - e.startAngle + tau * 2) % tau;
+      if (t > e.endAngle - e.startAngle) dir = polar(1, (e.startAngle + e.endAngle) / 2);
+    }
+    const p = add(e.center, mul(dir, e.radius)),
+      leader = unit(sub(position, p));
+    value = (d.kind === "DIAMETER" ? "Ø" : "R") + fmt(e.radius * (d.kind === "DIAMETER" ? 2 : 1));
+    arrow(p, leader);
+    const gap = u * (1.1 * value.length + 1);
+    if (distance(p, position) > gap) line(p, sub(position, mul(leader, gap)));
+  }
+  return { strokes, text: { position, size, value } };
+}
+export function graphics(m: Drawing, supports: Entity[] = []): Graphic[] {
+  const layers = new Map(m.layers.filter((l) => !l.hidden).map((l) => [l.id, l]));
+  const entities = new Map([...supports, ...m.entities].map((e) => [e.id, e]));
+  const result: Graphic[] = [];
+  for (const e of m.entities) {
+    const layer = layers.get(e.layerId);
+    if (layer) result.push({ id: e.id, layer, mark: entityMark(e, m.sheet.scale) });
+  }
+  for (const d of m.dimensions) {
+    const e = entities.get(d.entityId),
+      layer = layers.get(d.layerId);
+    if (e && layer) result.push({ id: d.id, layer, mark: dimensionMark(e, d, m.sheet.scale) });
+  }
+  return result;
+}
+
+const num = (n: number) => String(Number(n.toFixed(6)));
+export function path(strokes: Stroke[], map: (p: Point) => Point) {
+  const point = (p: Point) => {
+    const t = map(p);
+    return num(t.x) + " " + num(t.y);
+  };
+  let last = "";
+  return strokes
+    .map((s) => {
+      const a = point(s.start),
+        b = point(s.end);
+      const move = a === last ? "" : "M" + a;
+      last = b;
+      const ctrl = s.controls?.map(point).join(" ");
+      return move + (ctrl ? "C" + ctrl + " " + b : "L" + b);
+    })
+    .join("");
+}

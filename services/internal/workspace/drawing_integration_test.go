@@ -1,0 +1,393 @@
+//go:build integration
+
+package workspace
+
+import (
+	"context"
+	"math"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/occccad/occccad/internal/geometry"
+	"github.com/occccad/occccad/internal/modelcore"
+	"github.com/occccad/occccad/internal/testsupport"
+	"google.golang.org/grpc"
+)
+
+func TestDrawingIndependentLifecycle(t *testing.T) {
+	ctx := t.Context()
+	db := testsupport.OpenDevelopmentDatabase(t)
+	var solves atomic.Int32
+	worker, closeWorker, err := geometry.OpenDevelopmentWorker(ctx, grpc.WithChainUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		start := time.Now()
+		err := invoke(ctx, method, req, reply, cc, opts...)
+		if strings.HasSuffix(method, "/SolveSketch") {
+			solves.Add(1)
+			t.Logf("SolveSketch worker RPC round trip %s", time.Since(start))
+		}
+		return err
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeWorker()
+	s := New(db, worker)
+	actor := "00000000-0000-7000-8000-000000000001"
+	view, err := s.CreateDocument(ctx, CreateDocumentRequest{Type: "DRAWING", ActorID: actor, RequestID: uuid.NewString(), Name: "Drawing-" + uuid.NewString()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := view.Document.ID
+	initial := view.Document.VersionID
+	input := drawingFixture()
+	input.Entities[0].End.Y = 3
+	req := CommandRequest{RequestID: uuid.NewString(), ActorID: actor, Type: "EDIT_DRAWING", VersionID: initial, Drawing: &input}
+	preview, err := s.PreviewCommand(ctx, id, req)
+	if err != nil || preview.Drawing == nil || preview.BaseVersionID != initial {
+		t.Fatalf("preview %v", err)
+	}
+	if solves.Load() == 0 {
+		t.Fatal("preview did not reach the worker")
+	}
+	check, err := s.GetDocument(ctx, id, actor)
+	if err != nil || check.Document.VersionID != initial || len(check.Drawing.Entities) != 0 {
+		t.Fatal("preview wrote a revision", err)
+	}
+	apply := func(req CommandRequest) DocumentView {
+		req.ActorID = actor
+		if req.RequestID == "" {
+			req.RequestID = uuid.NewString()
+		}
+		v, err := s.ApplyCommand(ctx, id, req)
+		if err != nil {
+			t.Fatal(req.Type, err)
+		}
+		return v
+	}
+	solved := apply(req)
+	line := solved.Drawing.Entities[0]
+	if math.Abs(line.Start.Y-line.End.Y) > 1e-7 || !reflect.DeepEqual(solved.Drawing, preview.Drawing) {
+		t.Fatal("solution differs from preview", line)
+	}
+	if apply(req).Document.VersionID != solved.Document.VersionID {
+		t.Fatal("replayed command created another revision")
+	}
+	req.RequestID = uuid.NewString()
+	if err = s.ExecuteCommand(ctx, id, req); err == nil || !strings.Contains(err.Error(), "DRAWING_BASE_REVISION_CHANGED") {
+		t.Fatalf("stale update %v", err)
+	}
+	if len(apply(CommandRequest{Type: "UNDO"}).Drawing.Entities) != 0 {
+		t.Fatal("undo did not restore empty drawing")
+	}
+	redo := apply(CommandRequest{Type: "REDO"})
+	if !reflect.DeepEqual(redo.Drawing, solved.Drawing) {
+		t.Fatal("redo changed accepted solution")
+	}
+	layout := *redo.Drawing
+	layout.Sheet.Scale = .5
+	previousCalls := solves.Load()
+	page := apply(CommandRequest{Type: "EDIT_DRAWING", VersionID: redo.Document.VersionID, Drawing: &layout})
+	if solves.Load() != previousCalls || !reflect.DeepEqual(page.Drawing.Entities, redo.Drawing.Entities) {
+		t.Fatal("paper edit invalidated geometry")
+	}
+	for _, format := range []string{"PDF", "DXF"} {
+		empty, _, err := s.DrawingExport(ctx, id, initial, format, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, _, err := s.DrawingExport(ctx, id, solved.Document.VersionID, format, actor)
+		if err != nil || len(content) <= len(empty) {
+			t.Fatalf("%s export did not use pinned revision: %v", format, err)
+		}
+	}
+	redo = apply(CommandRequest{Type: "UNDO"})
+	title := "Draft-" + uuid.NewString()
+	renamed, err := s.UpdateDocument(ctx, id, UpdateDocumentRequest{RequestID: uuid.NewString(), ActorID: actor, Name: title, VersionID: redo.Document.VersionID})
+	if err != nil || renamed.Document.Name != title || !reflect.DeepEqual(renamed.Drawing, solved.Drawing) {
+		t.Fatal("rename", err)
+	}
+	copy, err := s.CopyDocument(ctx, id, CopyDocumentRequest{RequestID: uuid.NewString(), ActorID: actor, Name: "Copy-" + uuid.NewString()})
+	if err != nil || copy.Document.ID == id || !reflect.DeepEqual(renamed.Drawing, copy.Drawing) {
+		t.Fatal("copy", err)
+	}
+	restored := apply(CommandRequest{Type: "RESTORE", VersionID: initial})
+	if len(restored.Drawing.Entities) != 0 || restored.Document.Name != title {
+		t.Fatal("restore changed title or failed to restore definition")
+	}
+	if !reflect.DeepEqual(apply(CommandRequest{Type: "UNDO"}).Drawing, solved.Drawing) {
+		t.Fatal("undo restore lost solved state")
+	}
+}
+
+func TestDrawingProjectionFromPart(t *testing.T) {
+	f := newSketchWorkflowFixture(t)
+	hole, driver := uuid.NewString(), uuid.NewString()
+	r := 10.
+	var selection modelcore.PersistentSelection
+	f.edit(SketchOperation{Type: "ADD_RECTANGLE", First: &SketchPoint2{X: -40, Y: -25}, Second: &SketchPoint2{X: 40, Y: 25}},
+		workflowEntity(SketchEntity{ID: hole, Kind: "CIRCLE", Role: "PROFILE", Center: &SketchPoint2{X: 12}, Radius: 10}),
+		workflowEntity(SketchEntity{ID: uuid.NewString(), Kind: "CIRCLE", Role: "PROFILE", Center: &SketchPoint2{X: -18}, Radius: 10}),
+		SketchOperation{Type: "ADD_CONSTRAINT", Constraint: &SketchConstraint{ID: driver, Kind: "RADIUS", Unit: "mm", Value: &r, References: []SketchGeometryRef{{Target: "ENTITY", EntityID: hole, SubElement: "WHOLE"}}}})
+	part := f.command(CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "LINEAR_EXTRUDE", Operation: "ADD", Length: 15})
+	snap, err := f.service.ReadModelSnapshot(f.ctx, f.documentID, part.Document.VersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := f.service.drawingBodies(f.ctx, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"FRONT", "RIGHT", "TOP"} {
+		out, err := f.service.projectPart(f.ctx, uuid.NewString(), dir, inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var circles, hidden int
+		for _, c := range out.Curves {
+			if c.Hidden {
+				if dir == "RIGHT" && c.Kind == "LINE" && math.Abs(c.Points[0].Y) < 1e-6 && math.Abs(c.Points[1].Y) < 1e-6 {
+					t.Fatalf("surface seam emitted as a hidden bore edge %v", c)
+				}
+				hidden++
+				continue
+			}
+			if c.Kind == "CIRCLE" && c.Center.X > 0 {
+				circles++
+				if math.Abs(c.RadiusMm-10) > 1e-7 || math.Abs(c.Center.X-12) > 1e-7 || c.EdgeLocalId == 0 {
+					t.Fatalf("invalid circle %v", c)
+				}
+				selection, err = f.service.BindPersistentSelection(f.ctx, f.documentID, BindPersistentSelectionRequest{SourceVersionID: snap.RevisionID, BodyID: c.BodyId, GeometryKey: part.Part.Bodies[0].GeometryKey, Kind: "EDGE", LocalID: c.EdgeLocalId})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if dir == "FRONT" && circles != 1 || dir != "FRONT" && hidden < 2 {
+			t.Fatalf("%s: %d circles, %d hidden, %v", dir, circles, hidden, out.Curves)
+		}
+	}
+
+	s, ctx := f.service, f.ctx
+	sheet, err := s.CreateDocument(ctx, CreateDocumentRequest{Type: "DRAWING", ActorID: f.actor, RequestID: uuid.NewString(), Name: "Plate-" + uuid.NewString(), MountPartID: f.documentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sheet.Document.ID
+	mounts, err := s.DrawingMounts(ctx, id, f.actor)
+	if err != nil || len(mounts) != 1 || mounts[0].ID != f.documentID {
+		t.Fatal("mount", mounts, err)
+	}
+	command := func(req CommandRequest) DocumentView {
+		t.Helper()
+		req.ActorID = f.actor
+		req.RequestID = uuid.NewString()
+		req.VersionID = sheet.Document.VersionID
+		v, e := s.ApplyCommand(ctx, id, req)
+		if e != nil {
+			t.Fatal(req.Type, e)
+		}
+		return v
+	}
+	support := func(p PartProjection, right bool) string {
+		for _, c := range p.Curves {
+			if c.Kind == "CIRCLE" && (c.Center.X > 0) == right && c.SupportID != "" {
+				return c.SupportID
+			}
+		}
+		t.Fatalf("no named support in %v", p.Curves)
+		return ""
+	}
+	projection, err := s.PreviewPartProjection(ctx, f.documentID, snap.RevisionID, "FRONT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.Curves) != 6 {
+		t.Fatalf("expected four outline edges and two bores, got %d curves", len(projection.Curves))
+	}
+	side, err := s.PreviewPartProjection(ctx, f.documentID, snap.RevisionID, "TOP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visibleLines, hiddenLines := 0, 0
+	for _, c := range side.Curves {
+		if c.Kind != "LINE" {
+			t.Fatalf("covered bore arcs leaked into side view: %v", c)
+		}
+		if c.Hidden {
+			hiddenLines++
+		} else {
+			visibleLines++
+		}
+	}
+	if visibleLines != 4 || hiddenLines != 4 {
+		t.Fatal("side projection", visibleLines, hiddenLines)
+	}
+	ref := support(projection, true)
+	gap, dia := 2., 30.
+	sheet.Drawing.Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: .5,
+		Entities:    []DrawingEntity{{ID: "stock", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 12}, {ID: "rim", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 15}},
+		Dimensions:  []DrawingDimension{{ID: "bore", EntityID: ref, Kind: "DIAMETER", LayerID: "annotation", Position: SketchPoint2{40, 30}}},
+		Constraints: []DrawingConstraint{{ID: "size", Kind: "DIAMETER", Value: &dia, References: []DrawingReference{{EntityID: "rim", SubElement: "WHOLE"}}}},
+		Links:       []DrawingLink{{ID: "a", EntityID: "stock", SupportID: ref, Gap: &gap}, {ID: "b", EntityID: "rim", SupportID: ref}}}}
+	sheet = command(CommandRequest{Type: "EDIT_DRAWING", Drawing: sheet.Drawing})
+	baseline := sheet.Document.VersionID
+	outsider := uuid.NewString()
+	if _, e := s.GetDocument(ctx, id, outsider); e == nil {
+		t.Fatal("loaded projected definition without source access")
+	}
+	if _, _, e := s.DrawingExport(ctx, id, baseline, "DXF", outsider); e == nil {
+		t.Fatal("exported projected definition without source access")
+	}
+	// A neighbouring hole must never substitute for the removed profile.
+	resolve := func(v DocumentView) modelcore.SelectionResolution {
+		result, err := f.service.ResolvePersistentSelection(f.ctx, f.documentID, ResolvePersistentSelectionRequest{
+			Selection: selection, SourceVersionID: snap.RevisionID, TargetVersionID: v.Document.VersionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	r = 12
+	changed := f.edit(SketchOperation{Type: "UPDATE_CONSTRAINT_VALUE", ConstraintID: driver, Value: &r})
+	res := resolve(changed)
+	if res.Status != modelcore.SelectionResolved || len(res.Candidates) != 1 {
+		t.Fatalf("changed radius: %v", res.Status)
+	}
+	current, err := f.service.PreviewPartProjection(f.ctx, f.documentID, changed.Document.VersionID, "FRONT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(p PartProjection, radius float64) {
+		t.Helper()
+		visible := 0
+		for _, c := range p.Curves {
+			if !c.Hidden && c.Kind == "CIRCLE" && c.Center.X > 0 {
+				visible++
+				if math.Abs(c.Radius-radius) > 1e-6 {
+					t.Fatalf("radius %v, expected %v", c.Radius, radius)
+				}
+			}
+		}
+		if visible != 1 {
+			t.Fatalf("expected one visible right hole, got %d", visible)
+		}
+	}
+	check(current, 12)
+	preview := func(update *DrawingUpdate) CommandPreview {
+		t.Helper()
+		req := CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), VersionID: sheet.Document.VersionID, Type: "EDIT_DRAWING", DrawingUpdate: update}
+		out, e := s.PreviewCommand(ctx, id, req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if out.BaseVersionID != sheet.Document.VersionID {
+			t.Fatal("wrong preview base")
+		}
+		if out.DrawingDigest != "" {
+			invalid := *update
+			invalid.Digest = "stale"
+			req.DrawingUpdate = &invalid
+		}
+		if e = s.ExecuteCommand(ctx, id, req); e == nil {
+			t.Fatal("accepted unconfirmed update")
+		}
+		stored, e := s.GetDocument(ctx, id, f.actor)
+		if e != nil || stored.Document.VersionID != sheet.Document.VersionID {
+			t.Fatal("preview changed revision", e)
+		}
+		return out
+	}
+	bypass := *sheet.Drawing
+	bypass.Views = append([]DrawingView{}, sheet.Drawing.Views...)
+	bypass.Views[0].RevisionID = changed.Document.VersionID
+	if e := s.ExecuteCommand(ctx, id, CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), VersionID: baseline, Type: "EDIT_DRAWING", Drawing: &bypass}); e == nil {
+		t.Fatal("changed source without confirmation")
+	}
+	update := &DrawingUpdate{RevisionID: changed.Document.VersionID}
+	out := preview(update)
+	if out.DrawingDigest == "" || len(out.DrawingIssues) > 0 {
+		t.Fatal(out.DrawingIssues)
+	}
+	detail := out.Drawing.Views[0]
+	if math.Abs(detail.Entities[0].Radius-14) > 1e-6 || math.Abs(detail.Entities[1].Radius-15) > 1e-6 {
+		t.Fatal("wrong allowance or diameter", detail)
+	}
+	update.Digest = out.DrawingDigest
+	sheet = command(CommandRequest{Type: "EDIT_DRAWING", DrawingUpdate: update})
+	if !reflect.DeepEqual(sheet.Drawing, out.Drawing) {
+		t.Fatal("accepted view differs")
+	}
+	sheet = command(CommandRequest{Type: "UNDO"})
+	if sheet.Drawing.Views[0].RevisionID != snap.RevisionID || sheet.Drawing.Views[0].Entities[0].Radius != 12 {
+		t.Fatal("undo")
+	}
+	sheet = command(CommandRequest{Type: "REDO"})
+	if !reflect.DeepEqual(sheet.Drawing, out.Drawing) {
+		t.Fatal("redo")
+	}
+	for _, format := range []string{"PDF", "DXF"} {
+		data, _, e := s.DrawingExport(ctx, id, baseline, format, f.actor)
+		if e != nil || len(data) == 0 {
+			t.Fatal(format, e)
+		}
+	}
+	removed := f.edit(SketchOperation{Type: "UPDATE_ENTITY_ROLE", EntityID: hole, Role: "CONSTRUCTION"})
+	if found := resolve(removed); found.Status == modelcore.SelectionResolved {
+		t.Fatal("lost bore rebound to neighbour")
+	}
+	remaining, err := f.service.PreviewPartProjection(f.ctx, f.documentID, removed.Document.VersionID, "FRONT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, c := range remaining.Curves {
+		if c.Kind == "CIRCLE" && !c.Hidden {
+			count++
+			if math.Abs(c.Center.X+18) > 1e-6 {
+				t.Fatalf("unexpected remaining circle %v", c)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one surviving bore, got %d", count)
+	}
+	original, err := f.service.PreviewPartProjection(f.ctx, f.documentID, snap.RevisionID, "FRONT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(original, 10)
+	update = &DrawingUpdate{RevisionID: removed.Document.VersionID}
+	broken := preview(update)
+	if len(broken.DrawingIssues) != 1 || broken.DrawingDigest != "" {
+		t.Fatal("missing repair", broken.DrawingIssues)
+	}
+	issue := broken.DrawingIssues[0]
+	update.Repairs = map[string]string{issue.ViewID + "/" + issue.SupportID: support(remaining, false)}
+	repaired := preview(update)
+	if repaired.DrawingDigest == "" {
+		t.Fatal(repaired.DrawingIssues)
+	}
+	update.Digest = repaired.DrawingDigest
+	sheet = command(CommandRequest{Type: "EDIT_DRAWING", DrawingUpdate: update})
+	if math.Abs(sheet.Drawing.Views[0].Entities[0].Center.X+18) > 1e-6 {
+		t.Fatal("repair did not move linked geometry")
+	}
+	unmount := DrawingMountCommand{RequestID: uuid.NewString(), DrawingID: id}
+	for i := 0; i < 2; i++ {
+		if e := s.EditDrawingMount(ctx, f.documentID, f.actor, unmount); e != nil {
+			t.Fatal(e)
+		}
+	}
+	mounts, err = s.DrawingMounts(ctx, id, f.actor)
+	if err != nil || len(mounts) != 0 {
+		t.Fatal("unlink", err)
+	}
+	head, err := s.GetDocument(ctx, f.documentID, f.actor)
+	if err != nil || head.Document.VersionID != removed.Document.VersionID {
+		t.Fatal("part changed", err)
+	}
+}

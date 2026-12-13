@@ -176,6 +176,7 @@ const shares: ShareGrant[] = [];
 const jobs = new Map<string, Job>();
 
 function mockStructure(view: DocumentView, path = `document:${view.document.id}`, visiting = new Set<string>(), occurrence?: InstancePath): DocumentStructureNode {
+  if(view.drawing)return {id:path,kind:"DRAWING",documentId:view.document.id,name:view.document.name,documentType:"DRAWING"};
   if (visiting.has(view.document.id)) return { id: path, kind: "REFERENCE_CYCLE", name: view.document.name,
     documentId: view.document.id, documentType: view.document.type, versionId: view.document.versionId };
   const nextVisiting = new Set(visiting).add(view.document.id);
@@ -523,6 +524,11 @@ async function command(documentID: string, input: Record<string, unknown>): Prom
       if(index>=0)overrides.splice(index,1);
       if(mode!=="INHERIT")overrides.push({instancePath:path,entityKind:kind,entityId:targetID,mode:mode as "SHOW"|"HIDE"});
     }
+    if (commandType === "EDIT_DRAWING" && view.drawing) {
+      if(input.versionId!==view.document.versionId) throw new Error("DRAWING_BASE_REVISION_CHANGED");
+      view.drawing=structuredClone(input.drawing as NonNullable<DocumentView["drawing"]>);
+      return;
+    }
     if (commandType === "CREATE_SKETCH" && view.part) {
       const plane=(input.targetKind === "FACE" ? "CUSTOM" : input.plane) as "XY"|"XZ"|"YZ"|"CUSTOM";
       const datumPlaneId=String(input.datumPlaneId ?? `datum-${plane.toLowerCase()}`);
@@ -857,6 +863,10 @@ export const mockApi: CadApi = {
 	assemblyCapabilities: async () => { throw new Error("Exact assembly capabilities require the real server"); },
 	inspectAssemblySupports: async () => { throw new Error("Exact support inspection requires the real Worker; mock geometry is not authoritative"); },
  shapeQuality:async()=>{throw new Error('曲率分析需要真实 Worker');},
+ drawingSource: async (id) => getView(id).document,
+ drawingMounts: async () => [],
+ editDrawingMount: async () => {throw new Error("挂载工程图需要真实服务")},
+ previewPartProjection:async()=>{throw new Error("投影视图需要真实 Worker")},
  measure:async()=>{throw new Error('精确测量需要真实 Worker');},
  analyzeSpatial:async()=>{throw new Error("空间分析需要真实 Worker");},
  getSpatialResult:async()=>{throw new Error("空间分析需要真实制品存储");},
@@ -1089,7 +1099,7 @@ export const mockApi: CadApi = {
     const document: DocumentSummary = { id: id("mock-document"), name, description, type, versionId: id("mock-version"),
       canUndo: false, canRedo: false, createdAt: now(), lastUpdated: now(), folderId: folderID,
       workspaceName: "Main", permission: "OWNER" };
-    const view: DocumentView = type === "PART" ? { document, datumPlanes, axisSystems,
+    const view: DocumentView = type === "DRAWING" ? {document,drawing:{schemaVersion:1,sheet:{format:"A4",portrait:false,scale:1,center:{x:0,y:0}},entities:[],dimensions:[],constraints:[],layers:[{id:"outline",name:"轮廓线",color:"#20364c",width:.5,dashed:false,hidden:false,locked:false}]}} : type === "PART" ? { document, datumPlanes, axisSystems,
       part: { defaultAppearance:{...useUIPreferences.getState().creationDefaults.solid}, bodies:[{id:"body-main",name:"Body.1",visible:true}],activeBodyId:"body-main",units: "mm", datumPlanes, axisSystems, features: [] } }
       : { document, product: { instances: [] }, artifacts: {}, resolvedInstances: [] };
     summaries.unshift(document); views.set(document.id, view); histories.set(document.id, []); undoSnapshots.set(document.id, []); redoSnapshots.set(document.id, []); markDocumentOpen(document.id); return pause(view);
@@ -1208,7 +1218,7 @@ export const mockApi: CadApi = {
   undo: async (documentID) => command(documentID, { type: "UNDO" }),
   redo: async (documentID) => command(documentID, { type: "REDO" }),
   restore: async (documentID, versionID) => command(documentID, { type: "RESTORE", versionId: versionID }),
-  exchangeCapabilities: async () => ({ maxUploadBytes: 16 * 1024 ** 3 }),
+  exchangeCapabilities: async () => ({ maxUploadBytes: 16 * 1024 ** 3, exportFormats:{PART:["STEP","BREP"],PRODUCT:["STEP","BREP"],DRAWING:[]} }),
   importDocument: async (file, folderID) => {
     const documentID = id("mock-document"); const name = file.name;
     const document: DocumentSummary = { id: documentID, name, description: "", type: "PART", versionId: id("mock-version"),
@@ -1223,9 +1233,10 @@ export const mockApi: CadApi = {
       createdAt: now(), completedAt: now(), canCancel: false, canRetry: false, userVisible: true };
     jobs.set(job.id, job); return pause(job);
   },
-  startExport: async (documentID, _format, _options = {}) => {
+  startExport: async (documentID, format, _options = {}) => {
+    if(format==="PDF"||format==="DXF")throw new Error("工程图导出需要连接实际后端");
     const job: Job = { id: id("mock-job"), type: "EXCHANGE_EXPORT", state: "SUCCEEDED", documentId: documentID,
-      progress: 100, resultObjectId: "mock-exchange", payload: { fileName: "mock.step", format: "STEP" },
+      progress: 100, resultObjectId: "mock-exchange", payload: { fileName: "mock."+format.toLowerCase(), format },
       attemptCount: 1, maxAttempts: 3, createdAt: now(), completedAt: now(), canCancel: false, canRetry: false, userVisible: true };
     jobs.set(job.id, job); return pause(job);
   },

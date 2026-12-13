@@ -72,7 +72,7 @@ func (handler commandHandler) TargetDocumentTypes() []string {
 }
 func (handler commandHandler) Apply(model, payload json.RawMessage) (json.RawMessage, modelcore.ChangeSet, error) {
 	next, set, err := handler.apply(model, payload)
-	if err != nil || handler.documentType == "PRODUCT" {
+	if err != nil || handler.documentType == "PRODUCT" || handler.documentType == "DRAWING" {
 		return next, set, err
 	}
 	return reconcilePatternCommand(next, set)
@@ -83,6 +83,8 @@ var workspaceCommandRegistry = mustWorkspaceRegistry()
 func mustWorkspaceRegistry() *modelcore.Registry {
 	registry, err := modelcore.NewRegistry(
 		measurementHandler{},
+		commandHandler{typeEditDrawing, "DRAWING", applyDrawing},
+		commandHandler{typeSetDrawingProperties, "DRAWING", applyDrawingProperties},
 		commandHandler{typeUpdateDerived, "PARAMETRIC", applyDerivedUpdate},
 		commandHandler{typeGeometricalSet, "PART", applyGeometricalSet},
 		commandHandler{typeReferencePoint, "PART", applyReferencePoint},
@@ -2452,6 +2454,9 @@ func (service *Service) prepareDomainMutation(ctx context.Context, documentID st
 	if (strings.HasSuffix(request.Type, "_MEASUREMENT") || spatialMutation(request.Type) || request.Type == "SAVE_KINEMATICS" || request.Type == "APPLY_MOTION_FRAME" || request.Type == "ACTIVATE_MECHANISM" || request.Type == "EXIT_MECHANISM") && (request.VersionID == "" || request.VersionID != prepared.headRevision) {
 		return prepared, fmt.Errorf("%w: KINEMATICS_BASE_REVISION_CHANGED", ErrValidation)
 	}
+	if request.Type == "EDIT_DRAWING" && request.VersionID != prepared.headRevision {
+		return prepared, fmt.Errorf("%w: DRAWING_BASE_REVISION_CHANGED", ErrValidation)
+	}
 	if request.ExpectedUpdateRevision != "" && prepared.headRevision != request.ExpectedUpdateRevision {
 		return prepared, fmt.Errorf("%w: PARAMETER_UPDATE_CONSUMER_CHANGED", ErrValidation)
 	}
@@ -2946,7 +2951,7 @@ func (service *Service) PreviewCommand(ctx context.Context, documentID string, r
 	if err != nil {
 		return CommandPreview{}, err
 	}
-	if request.Type == "SET_PROPERTIES" {
+	if request.Type == "SET_PROPERTIES" && prepared.documentType != "DRAWING" {
 		return service.previewProperties(ctx, documentID, prepared, nextJSON, previewChanges)
 	}
 	preview, model, err := adapter.Preview(ctx, service, documentPreviewInput{documentID, prepared, request, nextJSON, previewChanges, diagnostic})
@@ -2991,7 +2996,17 @@ func (service *Service) solveSketches(ctx context.Context, requestID string, mod
 }
 
 func (service *Service) solveSketchFeature(ctx context.Context, requestID string, model *PartModel, featureIndex int, targets ...geometry.SketchDragTarget) error {
-	sketch := model.Features[featureIndex].Sketch
+	feature := &model.Features[featureIndex]
+	return service.solvePlanarGeometry(ctx, requestID, feature.ID, feature.Sketch, func(solved bool) error {
+		refreshSketchReferenceMeasurements(model)
+		if solved {
+			return resolveSketchPatternReferences(model, featureIndex)
+		}
+		return nil
+	}, targets...)
+}
+
+func (service *Service) solvePlanarGeometry(ctx context.Context, requestID, featureID string, sketch *SketchFeature, finish func(bool) error, targets ...geometry.SketchDragTarget) error {
 	if sketch == nil || (len(sketch.Entities) == 0 && len(sketch.ExternalGeometry) == 0) {
 		return nil
 	}
@@ -3099,7 +3114,9 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 		} else {
 			sketch.Solve = SketchSolveState{Status: "EMPTY", DefinitionStatus: "EMPTY", DegreesOfFreedom: 0}
 		}
-		refreshSketchReferenceMeasurements(model)
+		if finish != nil {
+			return finish(false)
+		}
 		return nil
 	}
 	input.DragTargets = targets
@@ -3121,8 +3138,8 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 	if len(targets) == 0 {
 		placements = sketchDimensionPlacements(sketch)
 	}
-	result, err := preparedResult(ctx, &service.prepared, "feature:"+model.Features[featureIndex].ID, input, func() (geometry.SketchSolve, error) {
-		solved, err := service.worker.SolveSketch(ctx, requestID+"/"+model.Features[featureIndex].ID, input)
+	result, err := preparedResult(ctx, &service.prepared, "feature:"+featureID, input, func() (geometry.SketchSolve, error) {
+		solved, err := service.worker.SolveSketch(ctx, requestID+"/"+featureID, input)
 		if err != nil {
 			return geometry.SketchSolve{}, err
 		}
@@ -3258,8 +3275,8 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 	// accepted solve. Keep them in the bounded preparation cache as well; editing
 	// a downstream solid must not repeat native component RPCs for unchanged input.
 	// @ marks an internal preparation entry, rather than a second graph node.
-	components, err := preparedResult(ctx, &service.prepared, "@sketch-components:"+model.Features[featureIndex].ID, input, func() ([]SketchSolveComponent, error) {
-		return service.solveSketchComponents(ctx, requestID+"/"+model.Features[featureIndex].ID, input, result)
+	components, err := preparedResult(ctx, &service.prepared, "@sketch-components:"+featureID, input, func() ([]SketchSolveComponent, error) {
+		return service.solveSketchComponents(ctx, requestID+"/"+featureID, input, result)
 	})
 	if err != nil {
 		return err
@@ -3271,8 +3288,10 @@ func (service *Service) solveSketchFeature(ctx context.Context, requestID string
 	sketch.Solve = SketchSolveState{Status: status, DefinitionStatus: definition, DegreesOfFreedom: result.DegreesOfFreedom, Diagnostic: diagnostic,
 		ConflictingConstraintIDs: publicSketchConstraintIDs(result.ConflictingConstraintIDs), RedundantConstraintIDs: publicSketchConstraintIDs(result.RedundantConstraintIDs), Components: components}
 	carrySketchDimensionPlacements(sketch, placements)
-	refreshSketchReferenceMeasurements(model)
-	return resolveSketchPatternReferences(model, featureIndex)
+	if finish != nil {
+		return finish(true)
+	}
+	return nil
 }
 
 func publicSketchConstraintIDs(values []string) []string {

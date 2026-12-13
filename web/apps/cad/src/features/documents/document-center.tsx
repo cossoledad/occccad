@@ -20,6 +20,7 @@ import { ShareDialog, type ShareResource } from "../../components/share-dialog";
 import {FolderPicker} from "./folder-picker";
 import { relativeDate, type LibraryScope } from "./document-utils";
 import { DocumentEditorDialog, type DocumentForm } from "./document-editor-dialog";
+import type { ExportFormat } from "../../api";
 import type { DocumentSummary, FolderSummary } from "../../types";
 import { submitImportBatch, type ImportFile } from "./import-batch";
 import { useLibraryLocation } from "./use-library-location";
@@ -49,7 +50,7 @@ export function DocumentCenter() {
   const [importFiles, setImportFiles] = useState<ImportFile[]>([]);
   const [importProgress, setImportProgress] = useState(0);
   const [exportDocument, setExportDocument] = useState<DocumentSummary>();
-  const [exportFormat, setExportFormat] = useState<"STEP" | "BREP">("STEP");
+  const [chosenFormat, setExportFormat] = useState<ExportFormat>();
   const [excludeHidden, setExcludeHidden] = useState(true);
   const [stepSchema, setStepSchema] = useState<"AP242" | "AP214IS">("AP242");
   const [folderForm] = Form.useForm<FolderForm>();
@@ -63,7 +64,9 @@ export function DocumentCenter() {
 
   const presentation=useQuery({queryKey:["ui","toolbars"],queryFn:api.toolbarCatalog,staleTime:5*60_000});
   const documentTypes=presentation.data?.documents??[];
-  const exchangeCapabilities = useQuery({ queryKey: ["exchange-capabilities"], queryFn: () => api.exchangeCapabilities(), enabled: importOpen });
+  const exchangeCapabilities = useQuery({ queryKey: ["exchange-capabilities"], queryFn: () => api.exchangeCapabilities(), enabled: importOpen || Boolean(exportDocument) });
+  const formats = exportDocument ? exchangeCapabilities.data?.exportFormats[exportDocument.type] ?? [] : [];
+  const exportFormat = chosenFormat && formats.includes(chosenFormat) ? chosenFormat : formats[0];
   const uploadLimit = exchangeCapabilities.data?.maxUploadBytes;
   const specialScope = scope === "recent" || scope === "shared" || scope === "trash";
   const filters = { scope, search, type, sort, offset, pageSize,currentFolderID };
@@ -145,7 +148,7 @@ export function DocumentCenter() {
   });
   const exportExchange = useMutation({
     mutationFn: async () => {
-      if (!exportDocument) throw new Error("没有待导出的文档");
+      if (!exportDocument || !exportFormat) throw new Error("请选择可用的导出格式");
       return api.startExport(exportDocument.id, exportFormat, { excludeHidden, stepSchema });
     },
     onSuccess: async (job) => {
@@ -255,7 +258,7 @@ export function DocumentCenter() {
     else if (key === "delete") removeDocument(document);
     else if (key === "restore") void restoreDocument(document);
     else if (key === "copy" || key === "move") chooseOperation(key, document);
-    else if (key === "export") { setExportFormat("STEP"); setExportDocument(document); }
+    else if (key === "export") { setExportFormat(undefined); setExportDocument(document); }
     else if (key === "share") setShareResource({ type: "documents", id: document.id, name: document.name });
   }, [openDocument, openDocumentEditor, removeDocument, restoreDocument, chooseOperation]);
 
@@ -357,15 +360,21 @@ export function DocumentCenter() {
       </Upload.Dragger>
     </Modal>
     <Modal className="exchange-dialog" title={`导出${exportDocument ? `“${exportDocument.name}”` : "文档"}`} open={Boolean(exportDocument)} okText="导出"
-      confirmLoading={exportExchange.isPending} onOk={() => exportExchange.mutate()}
+      okButtonProps={{ disabled: !exportFormat }} confirmLoading={exportExchange.isPending} onOk={() => exportExchange.mutate()}
       onCancel={() => { if (!exportExchange.isPending) setExportDocument(undefined); }} destroyOnHidden>
-      <Form layout="vertical" requiredMark={false}><Form.Item label="格式">
-      <Segmented block value={exportFormat} onChange={(value) => setExportFormat(value as "STEP" | "BREP")}
-        options={[{ label: "STEP", value: "STEP" }, { label: "BREP", value: "BREP" }]} /></Form.Item>
+      {exchangeCapabilities.isPending ? <LoadingOutlined spin /> : exchangeCapabilities.isError ?
+        <Alert type="error" title="无法获取导出格式" action={<Button onClick={() => void exchangeCapabilities.refetch()}>重试</Button>} /> :
+        !exportFormat ? <Alert type="info" title="当前环境不支持此文档的导出" /> :
+      <Form layout="vertical" requiredMark={false}>
+      <Form.Item label="格式">
+        <Segmented block value={exportFormat} onChange={(value) => setExportFormat(value as ExportFormat)} options={formats} />
+      </Form.Item>
       {exportFormat === "STEP" && <Form.Item label="STEP 协议"><Select aria-label="STEP 协议" value={stepSchema} onChange={setStepSchema} getPopupContainer={trigger=>trigger.parentElement!}
         options={[{value:"AP242",label:"AP242"},{value:"AP214IS",label:"AP214（兼容）"}]} /></Form.Item>}
-      <Checkbox checked={excludeHidden} onChange={(event) => setExcludeHidden(event.target.checked)}>不导出隐藏对象</Checkbox>
-      </Form>
+      {exportDocument?.type==="DRAWING" ? <Typography.Paragraph type="secondary">
+        {exportFormat==="PDF"?"按当前图幅和比例生成单页矢量 PDF。":"以毫米导出可编辑的二维图元和图层。投影视图保留排版比例，尺寸文字按实际值标注。"} 隐藏内容不导出。
+      </Typography.Paragraph> : <Checkbox checked={excludeHidden} onChange={(event) => setExcludeHidden(event.target.checked)}>不导出隐藏对象</Checkbox>}
+      </Form>}
     </Modal>
     <ShareDialog resource={shareResource} onClose={() => setShareResource(undefined)} />
   </Layout>;

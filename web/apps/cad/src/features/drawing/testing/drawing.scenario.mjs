@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { createServer } from "vite";
+
+const server = await createServer({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } });
+try {
+  const load = (name) => server.ssrLoadModule("/src/features/drawing/" + name + ".ts");
+  const { parsePoint, origin, geometry, dimKind, removeItems } = await load("model");
+  const { intersections, snapPoint, windowSelection } = await load("picking");
+  const { graphics, dimensionMark } = await load("vectors");
+  const a = { x: 3, y: 4 },
+    b = { x: 20, y: 0 };
+  assert.deepEqual(parsePoint("3,4"), a);
+  assert.deepEqual(parsePoint("@3,-4", a), { x: 6, y: 0 });
+  assert.equal(parsePoint("@1,2"), undefined);
+  assert.equal(parsePoint("2,3,4"), undefined);
+  assert.equal(parsePoint("10", a, { x: 3, y: 10 }).y, 14);
+  assert.ok(Math.abs(parsePoint("@12<90", a).x - 3) < 1e-10);
+  const [line] = geometry("line", [origin, b], "l");
+  line.id = "line";
+  const [cut] = geometry(
+    "line",
+    [
+      { x: 8, y: -2 },
+      { x: 8, y: 7 },
+    ],
+    "l",
+  );
+  assert.deepEqual(intersections(line, cut), [{ x: 8, y: 0 }]);
+  assert.equal(snapPoint([line, cut], { x: 8.01, y: 0.01 }, 0.1).label, "交点");
+  assert.equal(snapPoint([line], b, 0.1).label, "端点");
+  assert.equal(snapPoint([line], { x: 10, y: 0 }, 0.1).label, "中点");
+  const [circle] = geometry("circle", [origin, a], "l");
+  circle.id = "circle";
+  assert.deepEqual(intersections(circle, line), [{ x: 5, y: 0 }]);
+  const [arc] = geometry("arc", [origin, { x: 5, y: 0 }, { x: 0, y: 5 }], "l");
+  assert.equal(intersections(arc, line).length, 1);
+  assert.equal(dimKind(arc), "RADIUS");
+  assert.deepEqual(windowSelection([line], { x: 8, y: -1 }, { x: 10, y: 1 }), []);
+  assert.deepEqual(windowSelection([line], { x: 10, y: 1 }, { x: 8, y: -1 }), ["line"]);
+  const d = { kind: "LENGTH", position: { x: 10, y: 8 }, entityId: "line", layerId: "l", id: "dim" };
+  const m = {
+    sheet: { format: "A4", scale: 1, portrait: true, center: origin },
+    layers: [{ id: "l", width: 0.35, color: "#123456" }],
+    entities: [line, circle],
+    dimensions: [d],
+    constraints: [{ id: "h", kind: "HORIZONTAL", references: [{ entityId: "line", subElement: "WHOLE" }] }],
+  };
+  const { projectionLayout, projectionBounds, projectionPaths } = await load("projection");
+  const front = {
+    curves: [
+      { kind: "CIRCLE", center: a, radius: 10 },
+      { kind: "LINE", points: [a, origin], hidden: true },
+    ],
+  };
+  assert.deepEqual(projectionBounds(front), { center: a, width: 20, height: 20 });
+  assert.equal(projectionPaths(front).hidden, "M3 4L0 0");
+  const views = [front, front, front];
+  const bore = { kind: "CIRCLE", id: "projected-a", center: { x: 2, y: 3 }, radius: 5 };
+  assert.equal(snapPoint([bore], bore.center, 0.1).supportId, bore.id);
+  assert.equal(
+    snapPoint([bore, { ...bore, id: "projected-b", radius: 7 }], bore.center, 0.1).supportId,
+    undefined,
+  );
+  assert.ok(projectionLayout(views, m.sheet, 1, { x: -500, y: 0 }).some((v) => v.overflow));
+  const layout = projectionLayout(views, m.sheet, 1);
+  assert.equal(layout[0].x, layout[1].x);
+  assert.equal(layout[0].y, layout[2].y);
+  assert.ok(layout[1].y > layout[0].y && layout[2].x > layout[0].x);
+  assert.ok(projectionLayout(views, m.sheet, 10).some((v) => v.overflow));
+  const { transformDrawing, trimLine, offsetEntity } = await load("modify");
+  const ids = new Set(["line"]);
+  const copy = transformDrawing(m, ids, "copy", [origin], a);
+  assert.deepEqual(
+    transformDrawing(m, ids, "stretch", [{ x: 19, y: -1 }, { x: 21, y: 1 }, origin], a).entities.at(-1).end,
+    { x: 23, y: 4 },
+  );
+  assert.ok(
+    Math.abs(transformDrawing(m, ids, "rotate", [origin], { x: 0, y: 1 }).entities.at(-1).end.y - 20) < 1e-8,
+  );
+  assert.equal(transformDrawing(m, ids, "mirror", [origin], { x: 0, y: 1 }).entities.at(-1).end.x, -20);
+  assert.equal(offsetEntity(line, origin, 5).start.y, 5);
+  assert.equal(offsetEntity(circle, origin, -2).radius, 3);
+  assert.equal(trimLine(m, line, { x: 1, y: 0 }, false).entities.at(-1).start.x, 5);
+  const short = { ...line, end: { x: 2, y: 0 } };
+  assert.equal(trimLine({ ...m, entities: [short, circle] }, short, short.end, true).entities.at(-1).end.x, 5);
+  assert.equal(copy.dimensions[1].entityId, copy.entities[2].id);
+  assert.equal(copy.constraints[1].references[0].entityId, copy.entities[2].id);
+  assert.notEqual(copy.entities[2].id, "line");
+  assert.equal(removeItems(m, new Set(["line"])).dimensions.length, 0);
+  assert.equal(removeItems(m, new Set(["line"])).constraints.length, 0);
+  assert.equal(dimensionMark(line, d, 0.5).text.value, "20");
+  assert.equal(graphics(m).length, 3);
+  assert.equal(graphics({ ...m, layers: [{ ...m.layers[0], hidden: true }] }).length, 0);
+} finally {
+  await server.close();
+}

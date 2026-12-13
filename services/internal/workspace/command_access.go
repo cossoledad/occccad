@@ -26,6 +26,9 @@ func RequireCommandReferences(ctx context.Context, acl CommandAuthorizer, reader
 	}
 	ids := []string{input.ReferencedDocumentID, input.SourceDocumentID, input.RootProductDocumentID}
 	ids = append(ids, input.ReferencedDocumentIDs...)
+	if input.Drawing != nil && len(input.Drawing.Views) > 0 {
+		ids = append(ids, input.Drawing.Views[0].PartID)
+	}
 	for _, path := range []*InstancePath{input.InstancePath, input.SourceInstancePath, input.OwningInstancePath} {
 		if path != nil {
 			ids = append(ids, path.RootDocumentID)

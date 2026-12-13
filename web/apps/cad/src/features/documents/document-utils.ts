@@ -3,8 +3,8 @@ import type { DocumentSummary } from "../../types";
 
 export type LibraryScope = "active" | "recent" | "shared" | "parts" | "products" | "trash";
 
-export function defaultDocumentName(type: "PART" | "PRODUCT", documents: readonly Pick<DocumentSummary, "name">[]): string {
-  const prefix = type === "PART" ? "Part" : "Product";
+export function defaultDocumentName(type: "PART" | "PRODUCT" | "DRAWING", documents: readonly Pick<DocumentSummary, "name">[]): string {
+  const prefix = type === "PART" ? "Part" : type === "DRAWING" ? "Drawing" : "Product";
   return nextObjectName(prefix,documents.map(document=>document.name));
 }
 

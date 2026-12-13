@@ -7,6 +7,7 @@
 #define INTERNAL_OCCT_KERNEL_HPP
 
 #include <occccad/kernel/kernel.hpp>
+#include <occccad/kernel/drawing.hpp>
 #include <occccad/kernel/dmu.hpp>
 #include <occccad/kernel/measurement.hpp>
 #include <occccad/kernel/topology_naming.hpp>
@@ -146,6 +147,9 @@ public:
 
     SpatialGeometryResult analyze_spatial(const PlacedGeometry& source,const std::vector<PlacedGeometry>& targets,
         const SpatialGeometryOptions& options,const std::function<bool()>& cancelled={});
+    std::vector<DrawingCurve> project_drawing(
+        const std::vector<std::pair<std::string,GeometryId>>& bodies,
+        const std::string& direction, const std::function<bool()>& cancelled);
     MeasurementResult measure_geometry(const std::string& kind,
         const std::vector<std::vector<MeasurementElement>>& operands,
         const std::function<bool()>& cancelled={}, uint32_t sample_count=256);

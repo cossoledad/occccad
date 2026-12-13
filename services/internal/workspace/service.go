@@ -82,6 +82,7 @@ func (service *Service) BranchWorkspace(ctx context.Context, documentID string, 
 }
 
 type Service struct {
+	drawingViews             immutableViewCache[*PartProjection]
 	prepared                 preparedCache
 	namingSeeds              immutableViewCache[*namingAssociationSeed]
 	namingViews              namingViewCache
@@ -631,6 +632,15 @@ func (service *Service) CopyDocument(
 	} else if err != nil {
 		return DocumentView{}, err
 	}
+	if documentType == "DRAWING" {
+		var source drawingDocument
+		if err := json.Unmarshal(modelJSON, &source); err != nil {
+			return DocumentView{}, err
+		}
+		if err := service.requireDrawingSource(ctx, request.ActorID, source.Drawing); err != nil {
+			return DocumentView{}, err
+		}
+	}
 	targetFolderID := sourceFolderID
 	if request.FolderID != nil {
 		targetFolderID, err = normalizeOptionalUUID(request.FolderID, "folder id")
@@ -1015,6 +1025,9 @@ func (service *Service) loadBrepArtifactReference(ctx context.Context, key strin
 func (service *Service) CreateDocument(
 	ctx context.Context, request CreateDocumentRequest,
 ) (DocumentView, error) {
+	if request.MountPartID != "" && strings.TrimSpace(request.RequestID) == "" {
+		return DocumentView{}, fmt.Errorf("%w: mounting a drawing requires a request ID", ErrValidation)
+	}
 	if stableRequestID := strings.TrimSpace(request.RequestID); stableRequestID != "" {
 		var existingDocumentID string
 		err := service.database.QueryRow(ctx, `SELECT document_id::text FROM occccad.commands
@@ -1028,6 +1041,14 @@ func (service *Service) CreateDocument(
 		}
 	}
 	documentType := strings.ToUpper(strings.TrimSpace(request.Type))
+	if request.MountPartID != "" {
+		if documentType != "DRAWING" {
+			return DocumentView{}, ErrValidation
+		}
+		if err := service.checkMountHost(ctx, request.MountPartID, request.ActorID); err != nil {
+			return DocumentView{}, err
+		}
+	}
 	adapter, err := documentAdapters.Lookup(documentType)
 	if err != nil {
 		return DocumentView{}, err
@@ -1128,6 +1149,11 @@ func (service *Service) CreateDocument(
 		VALUES($1,$2,$3,'CREATE_DOCUMENT')`, documentID, versionID, commandID); err != nil {
 		return DocumentView{}, err
 	}
+	if request.MountPartID != "" {
+		if err := recordMount(ctx, tx, request.MountPartID, documentID, request.ActorID, "create/"+request.RequestID, true); err != nil {
+			return DocumentView{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return DocumentView{}, err
 	}
@@ -1173,6 +1199,15 @@ func (service *Service) GetDocument(ctx context.Context, documentID string, acto
 	view, err := adapter.Project(ctx, service, summary, modelJSON)
 	if err != nil {
 		return view, err
+	}
+	if view.Drawing != nil && len(view.Drawing.Views) > 0 {
+		actor := ""
+		if len(actors) > 0 {
+			actor = actors[0]
+		}
+		if err = service.requireDrawingSource(ctx, actor, *view.Drawing); err != nil {
+			return DocumentView{}, err
+		}
 	}
 	health, err := service.revisionHealth(ctx, []string{summary.VersionID})
 	if err == nil {

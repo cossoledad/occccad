@@ -14,7 +14,7 @@ export function readLibraryLocation(search: string): LibraryLocation {
   return {
     scope: ["active", "recent", "shared", "parts", "products", "trash"].includes(scope) ? scope as LibraryScope : "active",
     currentFolderID: p.get("folder") ?? "", search: (p.get("q") ?? "").trim(),
-    type: ["PART", "PRODUCT"].includes(p.get("type") ?? "") ? p.get("type")! : "",
+    type: ["PART", "PRODUCT","DRAWING"].includes(p.get("type") ?? "") ? p.get("type")! : "",
     sort: p.get("sort") === "name" ? "name" : p.get("sort") === "created" ? "created" : "updated",
     offset: Number.isSafeInteger(offset) && offset >= 0 ? offset : 0,
     pageSize: [24, 50, 100].includes(size) ? size : 24, viewMode: p.get("view") === "list" ? "list" : "grid",

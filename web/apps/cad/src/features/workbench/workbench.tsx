@@ -1,3 +1,4 @@
+import { DrawingWorkbench } from "../drawing/drawing-workbench";
 import {booleanSuggestion,creationCommand,creationInputs,creationName,isSolidCreation,reuseDimensions,solidSuggestions} from "./solid-creation";
 import {defaultRegionIDs} from './profile-region-selection';
 import {sketchRoles} from '../../cad/sketch/sketch-links';
@@ -134,6 +135,7 @@ import { WorkbenchCommands, WorkbenchViewControls, useWorkbenchTab } from "./wor
 import { WorkbenchStatus } from "./workbench-status";
 import { contextualToolbars } from "./workbench-command-model";
 import type { CadViewportHandle } from "../../viewport/cad-viewport";
+import {useDrawingBranch} from "../drawing/drawing-mounts";
 import { SpecificationTree, type SpecificationTreeNode } from "./specification-tree";
 import { followedDocumentIDs, staleProductDocumentIDs, followProductUpdates } from "./product-edit-context";
 import { assemblyAutomaticPreviewAllowed, createAssemblyPreviewActor } from "./assembly-preview-machine";
@@ -192,7 +194,19 @@ function occurrenceSketchPlane(plane: SketchPlane, translation?: Vec3, rotation:
     normal:rotate(plane.normal),uDirection:rotate(plane.uDirection)};
 }
 
+function useWorkbenchDocument(documentID: string) {
+  return useQuery({ queryKey: queryKeys.document(documentID), queryFn: () => api.getDocument(documentID), enabled: Boolean(documentID) });
+}
+
 export function Workbench() {
+  const { documentID = "" } = useParams();
+  const document = useWorkbenchDocument(documentID);
+  if (document.isLoading) return <div className="workbench-loading"><Spin size="large" description="正在打开工作台…" /></div>;
+  if (document.data?.document.type === "DRAWING") return <DrawingWorkbench key={documentID} view={document.data} />;
+  return <ModelWorkbench document={document} />;
+}
+
+function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDocument>}) {
   const { documentID = "" } = useParams();
   const documentSessions = useDocumentSessions();
   const navigate = useAppNavigation();
@@ -413,7 +427,7 @@ export function Workbench() {
   const assemblyDistance = Form.useWatch("distanceRelation", assemblyConstraintForm);
   const store = useWorkbenchStore(useShallow(({preselection: _preselection, ...state}) => state));
   useEffect(()=>setSketchDiagnosticsOpen(false),[store.activeSketchID]);
-  const document = useQuery({ queryKey: queryKeys.document(documentID), queryFn: () => api.getDocument(documentID), enabled: Boolean(documentID) });
+
 	useLayoutEffect(() => {
 	  documentSessions.open(documentID);
 	  activationGate.current.invalidate(); setEditSession(undefined); store.endSketch(); store.setSelection(null);
@@ -859,6 +873,7 @@ export function Workbench() {
       .catch((error: Error) => { if (!disposed) operationFeedback(error,"操作"); });
     return () => { disposed = true; unsubscribers.forEach((unsubscribe) => unsubscribe()); };
   }, [client, documentID, followedIDs.join("|"), message, view]);
+  const drawingBranch=useDrawingBranch(view?.document);
   const treeNodes = useMemo(() => {
     const displayView=motionDisplay?.view??view;
     const resolver = visibilityResolverForView(displayView, !motionDisplay&&editingView ? { view: editingView, occurrencePath: activeInstancePath,
@@ -883,8 +898,11 @@ export function Workbench() {
         visibilityBlocker: semantic?.blockedBy ? `${semantic.blockedBy.kind} · ${semantic.blockedBy.entityId}` : undefined,
         children: node.children?.map(decorate) };
     };
-    return displayView ? withMotionResults(treeData(displayView,motionDisplay?undefined:editingView),displayView,motionJobs.data??[],motionDraft).map((node) => decorate(node)) : [];
-  }, [view, motionDraft, motionJobs.data, motionDisplay, motionOpen, motionCommandActive, editingView, editSession, store.activeSketchID, activeInstancePath, treeVisibilityOverrides]);
+    if (!displayView) return [];
+    const roots=withMotionResults(treeData(displayView,motionDisplay?undefined:editingView),displayView,motionJobs.data??[],motionDraft).map(decorate);
+    if (drawingBranch && roots.length===1) roots[0].children=[...(roots[0].children??[]),drawingBranch];
+    return roots;
+  }, [drawingBranch,view, motionDraft, motionJobs.data, motionDisplay, motionOpen, motionCommandActive, editingView, editSession, store.activeSketchID, activeInstancePath, treeVisibilityOverrides]);
   useEffect(()=>{
     normalViewRequest.current+=1;
     return ()=>{normalViewRequest.current+=1;};

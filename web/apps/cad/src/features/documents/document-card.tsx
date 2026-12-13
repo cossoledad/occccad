@@ -30,7 +30,7 @@ export const DocumentCard = memo(function DocumentCard({ document, selected, tra
     cover={<button className="thumbnail-button" disabled={trash} aria-label={`打开 ${document.name}`} onClick={() => onOpen(document)}><DocumentThumbnail document={document} /></button>}>
     <Card.Meta title={<span className="document-title">{!trash && <Checkbox aria-label={`选择 ${document.name}`} checked={selected}
       disabled={!editable} onChange={() => onToggle(document)} />}<button className="document-name" disabled={trash} title={document.name} onClick={() => onOpen(document)}>{document.name}</button>{menu}</span>}
-      description={<>{document.description && <span className="document-description">{document.description}</span>}<small><span className={`document-kind ${document.type.toLowerCase()}`}>{document.type === "PART" ? "零件" : "装配"}</span>{health && health.severity !== "NORMAL" && <span className={health.severity === "ERROR" ? "document-error" : "document-warning"} title={health.message}>
+      description={<>{document.description && <span className="document-description">{document.description}</span>}<small><span className={`document-kind ${document.type.toLowerCase()}`}>{document.type === "PART" ? "零件" : document.type === "DRAWING" ? "工程图" : "装配"}</span>{health && health.severity !== "NORMAL" && <span className={health.severity === "ERROR" ? "document-error" : "document-warning"} title={health.message}>
         {health.severity === "ERROR" ? <><CloseCircleOutlined/> 错误</> : <><ExclamationCircleOutlined/> 警告</>}</span>}<span>{relativeDate(document.lastUpdated)}</span></small></>} />
   </Card></Dropdown>;
 });

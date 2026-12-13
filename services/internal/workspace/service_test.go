@@ -1493,7 +1493,7 @@ func TestDocumentManagementValidation(t *testing.T) {
 	if _, err := service.ListDocuments(t.Context(), DocumentListOptions{Scope: "unknown"}); err == nil || !strings.Contains(err.Error(), ErrValidation.Error()) {
 		t.Fatalf("invalid document scope should be rejected, got %v", err)
 	}
-	if _, err := service.ListDocuments(t.Context(), DocumentListOptions{Scope: "active", Type: "DRAWING"}); err == nil || !strings.Contains(err.Error(), ErrValidation.Error()) {
+	if _, err := service.ListDocuments(t.Context(), DocumentListOptions{Scope: "active", Type: "UNKNOWN"}); err == nil || !strings.Contains(err.Error(), ErrValidation.Error()) {
 		t.Fatalf("invalid document type should be rejected, got %v", err)
 	}
 	if _, err := service.ListDocuments(t.Context(), DocumentListOptions{FolderID: "not-a-uuid"}); err == nil || !strings.Contains(err.Error(), ErrValidation.Error()) {

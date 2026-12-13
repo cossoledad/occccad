@@ -1,0 +1,180 @@
+import { randomUUID } from "../../utils/random-uuid";
+
+export type Point = { x: number; y: number };
+export type Layer = {
+  id: string;
+  name: string;
+  color: string;
+  width: number;
+  dashed: boolean;
+  hidden: boolean;
+  locked: boolean;
+  noSnap?: boolean;
+};
+export type Sheet = { format: keyof typeof sizes; portrait: boolean; scale: number; center: Point };
+type Item = { id: string; layerId: string };
+export type Line = Item & { kind: "LINE"; start: Point; end: Point };
+export type Round = Item & {
+  kind: "CIRCLE" | "ARC";
+  center: Point;
+  radius: number;
+  startAngle: number;
+  endAngle: number;
+};
+export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point });
+export type Dimension = Item & { entityId: string; kind: "LENGTH" | "RADIUS" | "DIAMETER"; position: Point };
+export type Constraint = {
+  id: string;
+  kind: string;
+  references: { entityId: string; subElement: string }[];
+  value?: number;
+};
+export type DrawingUpdate = { revisionId: string; repairs: Record<string, string>; digest?: string };
+export type Link = { id: string; entityId: string; supportId: string; gap?: number };
+export type DrawingView = {
+  id: string;
+  partId: string;
+  revisionId: string;
+  direction: import("./projection").Direction;
+  position: Point;
+  origin: Point;
+  scale: number;
+  showHidden: boolean;
+  entities: Entity[];
+  dimensions: Dimension[];
+  constraints: Constraint[];
+  links: Link[];
+};
+export type Drawing = {
+  views?: DrawingView[];
+  links?: Link[];
+  schemaVersion: 1;
+  sheet: Sheet;
+  entities: Entity[];
+  dimensions: Dimension[];
+  layers: Layer[];
+  constraints: Constraint[];
+};
+export const sizes = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
+export const paper = (s: Sheet) => (s.portrait ? [...sizes[s.format]].reverse() : sizes[s.format]);
+export const tau = 2 * Math.PI;
+export const origin = { x: 0, y: 0 };
+export const add = (a: Point, b: Point) => ({ x: a.x + b.x, y: a.y + b.y });
+export const sub = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y });
+export const mul = (a: Point, k: number) => ({ x: a.x * k, y: a.y * k });
+export const mid = (a: Point, b: Point) => mul(add(a, b), 0.5);
+export const norm = (p: Point) => Math.hypot(p.x, p.y);
+export const distance = (a: Point, b: Point) => norm(sub(a, b));
+export const unit = (p: Point) => (norm(p) ? mul(p, 1 / norm(p)) : { x: 1, y: 0 });
+export const normal = (p: Point) => ({ x: -p.y, y: p.x });
+export const polar = (r: number, t: number) => ({ x: r * Math.cos(t), y: r * Math.sin(t) });
+export const angle = (p: Point) => Math.atan2(p.y, p.x);
+export const fmt = (n: number) => String(Number(n.toFixed(3)));
+export const cross = (a: Point, b: Point) => a.x * b.y - a.y * b.x;
+export const onCircle = (c: Round, t: number) => add(c.center, polar(c.radius, t));
+export const anchor = (e: Entity) =>
+  e.kind === "LINE" ? mid(e.start, e.end) : e.kind === "POINT" ? e.point : e.center;
+export const measure = (e: Entity) =>
+  e.kind === "LINE" ? distance(e.start, e.end) : e.kind === "POINT" ? 0 : e.radius * (e.kind === "CIRCLE" ? 2 : 1);
+export const dimKind = (e: Entity): Dimension["kind"] =>
+  e.kind === "LINE" ? "LENGTH" : e.kind === "CIRCLE" ? "DIAMETER" : "RADIUS";
+export const newId = randomUUID;
+export const toolNames = {
+  select: "选择",
+  line: "直线",
+  rectangle: "矩形",
+  circle: "圆",
+  arc: "圆弧",
+  point: "点",
+  move: "移动",
+  copy: "复制",
+  rotate: "旋转",
+  mirror: "镜像",
+  stretch: "拉伸",
+  offset: "偏移",
+  trim: "修剪",
+  extend: "延伸",
+  dimension: "标注",
+  erase: "删除",
+};
+export type Tool = keyof typeof toolNames;
+export const aliases: Record<string, Tool> = {
+  L: "line",
+  LINE: "line",
+  REC: "rectangle",
+  RECTANG: "rectangle",
+  C: "circle",
+  CIRCLE: "circle",
+  A: "arc",
+  P: "point",
+  M: "move",
+  CO: "copy",
+  RO: "rotate",
+  MI: "mirror",
+  S: "stretch",
+  O: "offset",
+  TR: "trim",
+  EX: "extend",
+  D: "dimension",
+  DIM: "dimension",
+  E: "erase",
+};
+
+export function parsePoint(text: string, base?: Point, cursor?: Point): Point | undefined {
+  const source = text.trim().replace("，", ",");
+  const relative = source.startsWith("@");
+  if (relative && !base) return;
+  const body = relative ? source.slice(1) : source;
+  const parts = body.split(/[,<]/);
+  if (parts.some((p) => !/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(p.trim()) || !Number.isFinite(Number(p)))) return;
+  const [a, b] = parts.map(Number);
+  if (parts.length === 1 && base && cursor && a > 0) return add(base, mul(unit(sub(cursor, base)), a));
+  if (parts.length !== 2) return;
+  return add(relative ? base! : origin, body.includes("<") ? polar(a, (b * Math.PI) / 180) : { x: a, y: b });
+}
+
+export function geometry(tool: Tool, points: Point[], layerId: string): Entity[] {
+  const [a, b, c] = points;
+  const line = (start: Point, end: Point): Line => ({ kind: "LINE", start, end, layerId, id: "" });
+  if (!a) return [];
+  if (tool === "point") return [{ kind: "POINT", point: a, layerId, id: "" }];
+  if (!b || distance(a, b) < 1e-7) return [];
+  if (tool === "line") return points.slice(1).map((end, i) => line(points[i], end));
+  if (tool === "rectangle") {
+    if (Math.abs(a.x - b.x) < 1e-7 || Math.abs(a.y - b.y) < 1e-7) return [];
+    const u = { x: a.x, y: b.y },
+      v = { x: b.x, y: a.y };
+    return [line(a, v), line(v, b), line(b, u), line(u, a)];
+  }
+  if (tool === "circle" || tool === "arc") {
+    const startAngle = angle(sub(b, a));
+    const sweep = c ? (angle(sub(c, a)) - startAngle + tau) % tau : tau;
+    if (sweep < 1e-7 || (tool === "arc" && c && distance(a, c) < 1e-7)) return [];
+    return [
+      {
+        kind: tool === "arc" && c ? "ARC" : "CIRCLE",
+        center: a,
+        radius: distance(a, b),
+        startAngle: c ? startAngle : 0,
+        endAngle: c ? startAngle + sweep : 0,
+        layerId,
+        id: "",
+      },
+    ];
+  }
+  return [];
+}
+
+export function translate(e: Entity, offset: Point): Entity {
+  if (e.kind === "POINT") return { ...e, point: add(e.point, offset) };
+  if (e.kind === "LINE") return { ...e, start: add(e.start, offset), end: add(e.end, offset) };
+  return { ...e, center: add(e.center, offset) };
+}
+export function removeItems(m: Drawing, ids: Set<string>): Drawing {
+  return {
+    ...m,
+    entities: m.entities.filter((e) => !ids.has(e.id)),
+    dimensions: m.dimensions.filter((d) => !ids.has(d.id) && !ids.has(d.entityId)),
+    constraints: m.constraints.filter((c) => !ids.has(c.id) && !c.references.some((r) => ids.has(r.entityId))),
+  };
+}

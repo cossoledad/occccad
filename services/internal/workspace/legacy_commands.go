@@ -1419,7 +1419,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 				}
 				seen[id] = true
 				var referenceID, versionID, name string
-				err := service.database.QueryRow(ctx, `SELECT id::text,head_version_id::text,name FROM occccad.documents WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&referenceID, &versionID, &name)
+				err := service.database.QueryRow(ctx, `SELECT id::text,head_version_id::text,name FROM occccad.documents WHERE id=$1 AND document_type IN ('PART','PRODUCT') AND deleted_at IS NULL`, id).Scan(&referenceID, &versionID, &name)
 				if errors.Is(err, database.ErrNoRows) {
 					return "", nil, fmt.Errorf("%w: referenced document does not exist", ErrValidation)
 				}
@@ -1448,7 +1448,7 @@ func (service *Service) adaptLegacyCommand(ctx context.Context, documentID, docu
 			break
 		}
 		var referenceID, versionID, name string
-		if err := service.database.QueryRow(ctx, `SELECT id::text,head_version_id::text,name FROM occccad.documents WHERE id=$1 AND deleted_at IS NULL`, request.ReferencedDocumentID).Scan(&referenceID, &versionID, &name); errors.Is(err, database.ErrNoRows) {
+		if err := service.database.QueryRow(ctx, `SELECT id::text,head_version_id::text,name FROM occccad.documents WHERE id=$1 AND document_type IN ('PART','PRODUCT') AND deleted_at IS NULL`, request.ReferencedDocumentID).Scan(&referenceID, &versionID, &name); errors.Is(err, database.ErrNoRows) {
 			return "", nil, fmt.Errorf("%w: referenced document does not exist", ErrValidation)
 		} else if err != nil {
 			return "", nil, err

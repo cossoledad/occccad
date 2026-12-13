@@ -692,6 +692,60 @@ public:
         return grpc::Status::OK;
     }
 
+    grpc::Status ProjectDrawing(grpc::ServerContext* context,
+        const worker_api::ProjectDrawingRequest* request, worker_api::ProjectDrawingResponse* response) override {
+        if (request->request_id().empty() || request->bodies_size() < 1 || request->bodies_size() > 64)
+            return {grpc::StatusCode::INVALID_ARGUMENT, "Invalid drawing scope"};
+        const auto cancelled = [&] { return context->IsCancelled(); };
+        std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+        while (!lock.try_lock()) {
+            if (cancelled()) return {grpc::StatusCode::CANCELLED, "Projection cancelled"};
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        try {
+            occccad::kernel::OcctKernel kernel;
+            std::vector<std::pair<std::string, occccad::kernel::GeometryId>> bodies;
+            uint64_t bytes = 0;
+            for (const auto& body : request->bodies()) {
+                if (cancelled()) return {grpc::StatusCode::CANCELLED, "Projection cancelled"};
+                if (body.body_id().empty() || !body.has_brep() || !body.brep().size_bytes() ||
+                    body.brep().size_bytes() > 256ULL * 1024 * 1024 - bytes)
+                    return {grpc::StatusCode::INVALID_ARGUMENT, "Invalid drawing B-Rep"};
+                bytes += body.brep().size_bytes();
+                const auto id = kernel.loadBrepr(read_artifact(body.brep()));
+                if (id != body.geometry_id())
+                    return {grpc::StatusCode::INVALID_ARGUMENT, "Drawing geometry digest mismatch"};
+                bodies.emplace_back(body.body_id(), id);
+            }
+            const auto curves = kernel.project_drawing(bodies, request->direction(), cancelled);
+            for (const auto& c : curves) {
+                auto* out = response->add_curves();
+                out->set_body_id(c.body_id);
+                out->set_edge_local_id(c.local_edge);
+                out->set_hidden(c.hidden);
+                out->set_kind(c.kind);
+                for (const auto& point : c.points) {
+                    auto* p = out->add_points();
+                    p->set_x(point.x);
+                    p->set_y(point.y);
+                }
+                if (c.radius > 0) {
+                    out->mutable_center()->set_x(c.center.x);
+                    out->mutable_center()->set_y(c.center.y);
+                    out->set_radius_mm(c.radius);
+                    out->set_start_rad(c.start);
+                    out->set_end_rad(c.end);
+                }
+            }
+            response->set_kernel_build("occt-" OCC_VERSION_COMPLETE "+" OCCCCAD_OCCT_RECIPE_REVISION "/drawing-hlr-v1");
+            return grpc::Status::OK;
+        } catch (const Standard_Failure&) {
+            return {grpc::StatusCode::FAILED_PRECONDITION, "Drawing projection failed"};
+        } catch (const std::exception& e) {
+            return {cancelled() ? grpc::StatusCode::CANCELLED : grpc::StatusCode::FAILED_PRECONDITION, e.what()};
+        }
+    }
+
     grpc::Status MeasureGeometry(grpc::ServerContext* context,
         const worker_api::MeasureGeometryRequest* request,worker_api::MeasureGeometryResponse* response) override {
         const int required=(request->kind()=="ITEM"||request->kind()=="CURVATURE")?1:request->kind()=="BETWEEN"?2:request->kind()=="ANGLE_POINTS"?3:0;

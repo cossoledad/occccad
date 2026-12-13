@@ -4,17 +4,19 @@
 
 ## 文档公共流程
 
-`services/internal/workspace/document_registry.go` 注册 Part/Product 的 `DocumentAdapter`。公共 Service 管理创建/复制、ACL、显式打开、Workspace、不可变 Revision、幂等事务、CAS、历史及 Outbox。普通读取不会打开标签。文档类型未注册、接口不完整或重复 ID 会被拒绝。
+`services/internal/workspace/document_registry.go` 注册 Part、Product 和 [Drawing](drawing.md) 的 `DocumentAdapter`。公共 Service 管理创建/复制、ACL、显式打开、Workspace、不可变 Revision、幂等事务、CAS、历史及 Outbox。普通读取不会打开标签。文档类型未注册、接口不完整或重复 ID 会被拒绝。
 
 适配器分别提供初始化、模型校验、参数/依赖准备、命令适配、求值、Preview、History 的属性值读写与求值、领域投影和结构树、额外关系持久化。Part 保留 Body/Feature/Sketch、Naming 与增量 evaluator；Product 保留实例、约束、引用解析与装配 solver。原有 transport command 经适配器进入现有 typed handler；新领域操作继续注册到 `modelcore.Registry`。公共服务不创建另一套参数、历史或缓存。
 
-前端 `cad/document/document-registry.ts` 提供文档投影校验、工作 Body 默认值及结构树接入。编辑目标来自既有 `EditSession`：宿主 Document 决定打开标签和场景；target Document 与完整 InstancePath 决定命令目标；working Body 和 active Sketch 决定域内输入。Product 中编辑 Part/Sketch 仍保留 Product 宿主。PINNED、Revision 与 activation generation 校验沿用现有上下文编辑合同。
+前端 `cad/document/document-registry.ts` 提供文档投影校验、工作 Body 默认值及结构树接入。工程图直接进入二维编辑器。三维编辑目标来自既有 `EditSession`：宿主 Document 决定打开标签和场景；target Document 与完整 InstancePath 决定命令目标；working Body 和 active Sketch 决定域内输入。Product 中编辑 Part/Sketch 仍保留 Product 宿主。PINNED、Revision 与 activation generation 校验沿用现有上下文编辑合同。
 
-当前默认类型仍为 Part/Product。接入新文档领域需要注册完整适配器、领域模型/typed handlers，并满足持久模型合同；配置不把任意字符串变成可保存的文档类型。
+工程图使用独立版本和历史，不能作为装配组件插入。接入新文档领域需要注册完整适配器、领域模型/typed handlers，并满足持久模型合同；配置不把任意字符串变成可保存的文档类型。
+
+工程图的二维命令在 `features/drawing/drawing-workbench.tsx` 注册到 `CommandRegistry`。命令行别名、工具按钮和快捷操作共享命令入口，复用 CAD 图标。图纸不创建三维视口或装配编辑目标。
 
 ## 唯一呈现配置
 
-`services/internal/workbenchconfig/catalog.json` 拥有文档、Tab、命令组、命令名称/说明、图标 key 与显示条件；相邻 `icons.json` 唯一拥有图形及非递归复用部件。后端嵌入、编译并严格解析，通过 `GET /api/ui/toolbars` 返回原有平铺图标格式和派生 Toolbar 投影；Mock 与本地 SVG fallback 编译同一图形源，不另存一份路径。修改配置后需重新构建，不提供 API 热替换。绘图与新增流程见[图标指南](../../guides/cad-icons.md)。
+`services/internal/workbenchconfig/catalog.json` 拥有文档类型及三维工作台的 Tab、命令组、命令名称/说明、图标 key 与显示条件；相邻 `icons.json` 唯一拥有图形及非递归复用部件。后端嵌入、编译并严格解析，通过 `GET /api/ui/toolbars` 返回原有平铺图标格式和派生 Toolbar 投影；Mock 与本地 SVG fallback 编译同一图形源，不另存一份路径。修改配置后需重新构建，不提供 API 热替换。绘图与新增流程见[图标指南](../../guides/cad-icons.md)。
 
 关系为 `documents → adapter`、`contexts.when → tabs`、`placements.tabId → groupId`、`groups.commands → commandId`。命令定义只存一次；下拉命令族名称由组的 `variants` 配置提供；命令在组内的位置、组在 Tab 内的位置各自拥有顺序。同一命令/组可以出现在多个位置。所有引用使用稳定 ID。配置校验拒绝重复 ID、缺失引用、未知条件、错误字段和不安全图标；前端在发布命令区前检查每个声明都有实际实现。
 

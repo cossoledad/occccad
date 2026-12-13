@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,8 +15,40 @@ func migrateSQLite(ctx context.Context, p *sqliteBackend) error {
 	if err != nil {
 		return err
 	}
+	// Changing a CHECK constraint requires a table rebuild with foreign
+	// keys disabled outside the transaction. Isolate it from ordinary DDL.
+	err = applySQLiteMigrations(ctx, p, migrations, false)
+	if errors.Is(err, errSQLiteRebuild) {
+		if err = applySQLiteMigrations(ctx, p, migrations, true); err != nil {
+			return err
+		}
+		return applySQLiteMigrations(ctx, p, migrations, false)
+	}
+	return err
+}
+
+var errSQLiteRebuild = errors.New("SQLite migration requires table rebuild")
+
+func applySQLiteMigrations(ctx context.Context, p *sqliteBackend, migrations []migration, rebuild bool) error {
 	// BEGIN IMMEDIATE serializes migration runners across API/Jobs processes.
-	tx, err := p.db.BeginTx(ctx, nil)
+	// SQLite rebuilds tables to change CHECK constraints. Keep this connection
+	// isolated until the migration has checked the rebuilt table and restored enforcement.
+	conn, err := p.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if rebuild {
+		if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+			return err
+		}
+		defer func() {
+			if _, restoreErr := conn.ExecContext(context.Background(), "PRAGMA foreign_keys=ON"); restoreErr != nil {
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+		}()
+	}
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return sqliteError(err)
 	}
@@ -56,9 +89,36 @@ func migrateSQLite(ctx context.Context, p *sqliteBackend) error {
 		if !errors.Is(err, ErrNoRows) {
 			return err
 		}
+		if (migration.name == "0011_drawing.sql") != rebuild {
+			if err := tx.Commit(); err != nil {
+				return sqliteError(err)
+			}
+			if rebuild {
+				return nil
+			}
+			return errSQLiteRebuild
+		}
 		start := time.Now()
 		if _, err = tx.ExecContext(ctx, migration.sql); err != nil {
 			return fmt.Errorf("apply SQLite migration %s: %w", migration.name, err)
+		}
+		// The rebuild copies every primary key verbatim and fails on conflicts.
+		// Check outgoing references without scanning unrelated artifact history.
+		if rebuild {
+			rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check(documents)")
+			if err != nil {
+				return err
+			}
+			broken := rows.Next()
+			if err = rows.Close(); err != nil {
+				return err
+			}
+			if err = rows.Err(); err != nil {
+				return err
+			}
+			if broken {
+				return errors.New("SQLite migration would leave broken foreign keys")
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(version,checksum,execution_ms) VALUES(?,?,?)`, migration.name, migration.checksum, time.Since(start).Milliseconds()); err != nil {
 			return err

@@ -51,7 +51,7 @@ export function InsertDocumentDialog({ targetID, rootID, targetFolderID,busy, re
     setScope(nextScope); setFolderID(id); setQuery(""); setSearch(""); setPage(1); setError(undefined);
   };
   const visibleDocuments = scope === "selected" ? selectedPageSnapshot.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-    : documents.data?.documents ?? [];
+    : documents.data?.documents.filter(item=>item.type!=="DRAWING") ?? [];
   const pending = submitting || busy;
   const confirm = async () => {
     if (pending || submittingRef.current || !selected.length) return;

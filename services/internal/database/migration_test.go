@@ -20,7 +20,7 @@ func TestMigrationCatalogValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(migrations) != 10 || migrations[0].name != "0001_baseline.sql" || migrations[1].name != "0002_automation_tasks.sql" || migrations[2].name != "0003_assistant.sql" || migrations[3].name != "0004_assistant_preferences.sql" || migrations[4].name != "0005_assistant_budget.sql" || migrations[5].name != "0006_assistant_runs.sql" || migrations[6].name != "0007_document_presentation.sql" || migrations[7].name != "0008_part_checkpoints.sql" || migrations[8].name != "0009_shared_dependency_edges.sql" || migrations[9].name != "0010_import_document_issues.sql" {
+		if len(migrations) != 12 || migrations[0].name != "0001_baseline.sql" || migrations[1].name != "0002_automation_tasks.sql" || migrations[2].name != "0003_assistant.sql" || migrations[3].name != "0004_assistant_preferences.sql" || migrations[4].name != "0005_assistant_budget.sql" || migrations[5].name != "0006_assistant_runs.sql" || migrations[6].name != "0007_document_presentation.sql" || migrations[7].name != "0008_part_checkpoints.sql" || migrations[8].name != "0009_shared_dependency_edges.sql" || migrations[9].name != "0010_import_document_issues.sql" || migrations[10].name != "0011_drawing.sql" || migrations[11].name != "0012_drawing_mounts.sql" {
 			t.Fatalf("unexpected baseline: %v", migrations)
 		}
 	}
@@ -166,5 +166,39 @@ func testMigrationBaseline(t *testing.T, url, directory string) {
 	}
 	if err = Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDrawingMigrationPreservesSQLiteReferences(t *testing.T) {
+	ctx := t.Context()
+	pool, err := Open(ctx, "sqlite:"+filepath.Join(t.TempDir(), "drawing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	migrations, err := readMigrations("sqlite_migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = applySQLiteMigrations(ctx, pool.backend.(*sqliteBackend), migrations[:10], false); err != nil {
+		t.Fatal(err)
+	}
+	owner := "00000000-0000-7000-8000-000000000001"
+	id, copyID := uuid.NewString(), uuid.NewString()
+	if _, err = pool.Exec(ctx, `INSERT INTO occccad.documents(id,document_type,name,owner_user_id,copied_from_document_id) VALUES($1,'PART','original',$3,NULL),($2,'PART','copy',$3,$1)`, id, copyID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err = Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var original string
+	if err = pool.QueryRow(ctx, `SELECT copied_from_document_id FROM occccad.documents WHERE id=$1`, copyID).Scan(&original); err != nil || original != id {
+		t.Fatalf("copy lost its original: %s %v", original, err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO occccad.documents(id,document_type,name,owner_user_id) VALUES($1,'DRAWING','new',$2)`, uuid.NewString(), owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO occccad.documents(id,document_type,name,owner_user_id) VALUES($1,'DRAWING','bad owner',$2)`, uuid.NewString(), uuid.NewString()); err == nil {
+		t.Fatal("foreign key checks disabled")
 	}
 }

@@ -14,6 +14,13 @@
       "helpText": "产品与装配",
       "iconKey": "product",
       "adapter": "PRODUCT"
+    },
+    {
+      "id": "DRAWING",
+      "name": "工程图",
+      "helpText": "独立二维制图与单页出图",
+      "iconKey": "sketch",
+      "adapter": "DRAWING"
     }
   ],
   "commands": [

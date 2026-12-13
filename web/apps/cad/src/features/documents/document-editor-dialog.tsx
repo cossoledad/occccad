@@ -7,7 +7,7 @@ import { CadIcon } from "../../cad/overlay/cad-icons";
 import type { DocumentSummary, ToolbarCatalog } from "../../types";
 import { defaultDocumentName } from "./document-utils";
 
-export type DocumentForm = { name: string; description?: string; type: "PART" | "PRODUCT" };
+export type DocumentForm = { name: string; description?: string; type: "PART" | "PRODUCT" | "DRAWING" };
 
 /** Mount on open: the form is interactive before optional name suggestions arrive. */
 export function DocumentEditorDialog({ editing, documents = [], documentTypes, title, busy, onClose, onSave, createAndOpen = false }: {
@@ -31,10 +31,10 @@ export function DocumentEditorDialog({ editing, documents = [], documentTypes, t
     <Form form={form} layout="vertical" requiredMark={false} initialValues={{ type: editing?.type ?? "PART", name: initialName, description: editing?.description ?? "" }} onFinish={onSave}>
       <Form.Item name="type" label="文档类型" rules={[{ required: true }]}><Segmented block disabled={Boolean(editing)}
         onChange={value => {
-          const next = defaultDocumentName(value as "PART" | "PRODUCT", catalog.data?.documents ?? documents);
+          const next = defaultDocumentName(value as "PART" | "PRODUCT" | "DRAWING", catalog.data?.documents ?? documents);
           suggested.current = next; form.setFieldValue("name", next);
         }} options={documentTypes?.length ? documentTypes.map(type => ({ label: type.name, value: type.id, icon: <CadIcon name={type.iconKey} /> }))
-          : [{ value: "PART", label: "零件" }, { value: "PRODUCT", label: "装配" }]} /></Form.Item>
+          : [{ value: "PART", label: "零件" }, { value: "PRODUCT", label: "装配" }, { value: "DRAWING", label: "工程图" }]} /></Form.Item>
       <Form.Item name="name" label={createAndOpen ? "名称" : "文档名称"} rules={[{ required: true, max: 120 }]}><Input autoFocus aria-label={createAndOpen ? "名称" : "文档名称"} /></Form.Item>
       <Form.Item name="description" label="说明" style={{ marginBottom: 24 }}><Input.TextArea rows={2} maxLength={500} /></Form.Item>
       {createAndOpen && <Button type="primary" htmlType="submit" loading={busy}>创建并打开</Button>}

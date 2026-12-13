@@ -2,6 +2,7 @@ find_package(GTest REQUIRED CONFIG)
 include(GoogleTest)
 
 add_executable(occcad_geometry_scenarios test_main.cpp geometry_exchange_scenarios.cpp exchange_mass_scenarios.cpp fillet_boundary_scenarios.cpp assembly_support_scenarios.cpp sketch_curve_scenarios.cpp dmu_scenarios.cpp measurement_scenarios.cpp geometry_feature_scenarios.cpp surface_feature_scenarios.cpp)
+target_sources(occcad_geometry_scenarios PRIVATE drawing_projection_scenarios.cpp)
 target_sources(occcad_geometry_scenarios PRIVATE edge_profile_scenarios.cpp)
 target_sources(occcad_geometry_scenarios PRIVATE surface_display_scenarios.cpp)
 target_sources(occcad_geometry_scenarios PRIVATE fill_accuracy_scenarios.cpp)

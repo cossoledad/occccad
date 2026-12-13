@@ -1106,6 +1106,15 @@
     ]
   },
   {
+    "path": "services/internal/workspace/drawing_integration_test.go",
+    "resources": [
+      "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#newSketchWorkflowFixture",
+      "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#workflowEntity",
+      "configured Worker executable",
+      "configured testsupport.OpenDevelopmentDatabase"
+    ]
+  },
+  {
     "path": "services/internal/workspace/geometric_feature_integration_test.go",
     "resources": [
       "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#newSketchWorkflowFixture"

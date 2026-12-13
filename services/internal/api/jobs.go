@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,10 +46,15 @@ func exchangeFormat(value string) (string, string, string, bool) {
 	}
 }
 
+// The export dialog and server-side validation use the same format list.
+// Import remains a separate, narrower contract.
+var exportFormats = map[string][]string{"PART": {"STEP", "BREP"}, "PRODUCT": {"STEP", "BREP"}, "DRAWING": {"PDF", "DXF"}}
+
 func (server *Server) exchangeCapabilities(writer http.ResponseWriter, _ *http.Request) {
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"formats": []string{"STEP", "BREP"}, "documentTypes": []string{"PART", "PRODUCT"},
 		"maxUploadBytes": exchangeUploadLimit(),
+		"exportFormats":  exportFormats,
 	})
 }
 
@@ -129,14 +135,22 @@ func (server *Server) startExchangeExport(writer http.ResponseWriter, request *h
 		return
 	}
 	format, extension, _, ok := exchangeFormat(input.Format)
-	if !ok {
-		writeError(writer, http.StatusBadRequest, "format must be STEP or BREP")
+	requested := strings.ToUpper(strings.TrimSpace(input.Format))
+	drawing := slices.Contains(exportFormats["DRAWING"], requested)
+	if drawing {
+		if input.StepSchema != "" || input.ExcludeHidden != nil {
+			writeError(writer, http.StatusBadRequest, "drawing export does not accept model options")
+			return
+		}
+		format, extension = requested, "."+strings.ToLower(requested)
+	} else if !ok {
+		writeError(writer, http.StatusBadRequest, "unsupported export format")
 		return
 	}
-	if input.StepSchema == "" {
+	if !drawing && input.StepSchema == "" {
 		input.StepSchema = "AP242"
 	}
-	if input.StepSchema != "AP242" && input.StepSchema != "AP214IS" {
+	if !drawing && input.StepSchema != "AP242" && input.StepSchema != "AP214IS" {
 		writeError(writer, http.StatusBadRequest, "stepSchema must be AP242 or AP214IS")
 		return
 	}
@@ -145,9 +159,13 @@ func (server *Server) startExchangeExport(writer http.ResponseWriter, request *h
 		writeAccessError(writer, err)
 		return
 	}
-	view, err := server.workspace.GetDocument(request.Context(), input.DocumentID)
+	view, err := server.workspace.GetDocument(request.Context(), input.DocumentID, principal(request).ID)
 	if err != nil {
 		writeWorkspaceResult(writer, workspace.DocumentView{}, err)
+		return
+	}
+	if !slices.Contains(exportFormats[view.Document.Type], format) {
+		writeError(writer, http.StatusBadRequest, "export format does not match document type")
 		return
 	}
 	fileName, versionID := view.Document.Name, &view.Document.VersionID
@@ -158,11 +176,16 @@ func (server *Server) startExchangeExport(writer http.ResponseWriter, request *h
 	} else {
 		idempotencyKey = "export-" + principal(request).ID + "-" + idempotencyKey
 	}
+	payload := map[string]any{"fileName": fileName + extension, "format": format, "requestId": idempotencyKey}
+	if !drawing {
+		payload["excludeHidden"] = excludeHidden
+		payload["stepSchema"] = input.StepSchema
+	}
 	job, err := server.jobs.Enqueue(request.Context(), jobs.EnqueueRequest{Type: "EXCHANGE_EXPORT",
 		DocumentID: view.Document.ID, VersionID: versionID,
 		RequestedBy: principal(request).ID, IdempotencyKey: idempotencyKey,
 		UserVisible: true,
-		Payload:     map[string]any{"fileName": fileName + extension, "format": format, "requestId": idempotencyKey, "excludeHidden": excludeHidden, "stepSchema": input.StepSchema}})
+		Payload:     payload})
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
@@ -172,7 +195,7 @@ func (server *Server) startExchangeExport(writer http.ResponseWriter, request *h
 		ExcludeHidden      bool
 	}
 	_ = json.Unmarshal(job.Payload, &exported)
-	if job.DocumentID == nil || *job.DocumentID != input.DocumentID || job.VersionID == nil || *job.VersionID != *versionID || exported.Format != format || exported.StepSchema != input.StepSchema || exported.ExcludeHidden != excludeHidden {
+	if job.DocumentID == nil || *job.DocumentID != input.DocumentID || job.VersionID == nil || *job.VersionID != *versionID || exported.Format != format || exported.StepSchema != input.StepSchema || (!drawing && exported.ExcludeHidden != excludeHidden) {
 		writeError(writer, http.StatusConflict, "export request ID was already used for a different snapshot or options")
 		return
 	}
@@ -321,6 +344,17 @@ func (server *Server) downloadJob(writer http.ResponseWriter, request *http.Requ
 	if job.State != "SUCCEEDED" || job.ResultObjectID == nil {
 		writeError(writer, http.StatusConflict, "job result is not ready")
 		return
+	}
+	var export struct{ Format string }
+	if job.Type == "EXCHANGE_EXPORT" && json.Unmarshal(job.Payload, &export) == nil && (export.Format == "PDF" || export.Format == "DXF") {
+		if job.DocumentID == nil || job.VersionID == nil {
+			writeError(writer, http.StatusConflict, "missing drawing revision")
+			return
+		}
+		if _, err := server.workspace.DrawingForExport(request.Context(), *job.DocumentID, *job.VersionID, principal(request).ID); err != nil {
+			writeAccessError(writer, err)
+			return
+		}
 	}
 	object, reader, err := server.artifacts.Open(request.Context(), *job.ResultObjectID)
 	if err != nil {

@@ -11,7 +11,7 @@ func TestCatalogReferencesAndPositionOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Documents) != 2 || len(c.Commands) < 100 {
+	if len(c.Documents) != 3 || len(c.Commands) < 100 {
 		t.Fatal("existing capabilities lost")
 	}
 	c.Placements = append(c.Placements, Placement{TabID: "PART_DESIGN.document", GroupID: "view-navigation", Order: -10})

@@ -1,4 +1,5 @@
 #include <internal/geometry_numbers.hpp>
+#include <internal/drawing_projection.hpp>
 #include "internal/named_boundary_index.hpp"
 #include "internal/body_validation.hpp"
 #include "internal/plane_partition.hpp"
@@ -7527,6 +7528,15 @@ std::vector<uint64_t> OcctKernel::expandEdges(const GeometryId& id, const std::s
     for (const auto& edge : expand_dressup_edges(stock,seeds(static_cast<int>(local_id)),scope))
         ids.push_back(edges.FindIndex(edge));
     return ids;
+}
+
+std::vector<DrawingCurve> OcctKernel::project_drawing(
+    const std::vector<std::pair<std::string, GeometryId>>& bodies,
+    const std::string& direction, const std::function<bool()>& cancelled) {
+    std::vector<std::pair<std::string, TopoDS_Shape>> shapes;
+    for (const auto& [body, id] : bodies)
+        shapes.emplace_back(body, impl_->find(id));
+    return detail::orthographic_projection(shapes, direction, cancelled);
 }
 
 TopologyInfo OcctKernel::getTopologySummary(const GeometryId& id) {

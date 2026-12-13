@@ -41,7 +41,7 @@ function ThumbnailImageView({ document, source }: { document: DocumentSummary; s
 export const DocumentThumbnail = memo(function DocumentThumbnail({ document }: { document: DocumentSummary }) {
   const host = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
-  const source = previewURL(document.id, document.versionId);
+  const source = document.type==="DRAWING" ? undefined : previewURL(document.id, document.versionId);
   useEffect(() => {
     if (isMockMode || !source || !host.current) return;
     const observer = new IntersectionObserver(entries => {
@@ -51,6 +51,6 @@ export const DocumentThumbnail = memo(function DocumentThumbnail({ document }: {
     return () => observer.disconnect();
   }, [source]);
   return <span ref={host} className="document-thumbnail">
-    {visible && source ? <ThumbnailImageView key={source} document={document} source={source} /> : <span className="empty-scene-preview" aria-label="空场景" />}
+    {document.type==="DRAWING" ? <FileImageOutlined aria-label="工程图" style={{fontSize:36,color:"#457098"}}/> : visible && source ? <ThumbnailImageView key={source} document={document} source={source} /> : <span className="empty-scene-preview" aria-label="空场景" />}
   </span>;
 });

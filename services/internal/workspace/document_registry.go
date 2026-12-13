@@ -67,6 +67,7 @@ func init() { documentAdapters = mustDocumentRegistry() }
 
 func mustDocumentRegistry() *DocumentRegistry {
 	r, err := NewDocumentRegistry(
+		drawingAdapter(),
 		DocumentAdapter{ID: "PART", PrepareCommandModel: preparePartCommandModel, EvaluateHistory: evaluatePartHistory, Persist: persistPartDocument, HistoryValues: partHistoryValues, ApplyHistoryValues: applyPartHistoryValues, Preview: previewPartDocument, Initialize: initializePartDocument, Prepare: preparePartDocument, Project: projectPartDocument, Structure: projectPartStructure, Evaluate: evaluatePartDocument, AdaptCommand: adaptPartDocumentCommand},
 		DocumentAdapter{ID: "PRODUCT", PrepareCommandModel: prepareProductCommandModel, EvaluateHistory: evaluateProductHistory, Persist: persistProductDocument, HistoryValues: productHistoryValues, ApplyHistoryValues: applyProductHistoryValues, Preview: previewProductDocument, Initialize: initializeProductDocument, Prepare: prepareProductDocument, Project: projectProductDocument, Structure: projectProductStructure, Evaluate: evaluateProductDocument, AdaptCommand: adaptProductDocumentCommand},
 	)

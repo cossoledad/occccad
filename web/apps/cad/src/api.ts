@@ -131,6 +131,7 @@ async function executeDocumentCommand(documentId: string, command: Record<string
 	}
 }
 
+export type ExportFormat = "STEP" | "BREP" | "PDF" | "DXF";
 export const restApi = {
  surfaceSupports:(id:string,revisionId:string,inputs:import("./types").GeometricInput[],signal?:AbortSignal)=>request<{input:import("./types").GeometricInput;geometryKey?:string;localId?:number}[][]>(`/api/documents/${id}/surface-supports`,{method:"POST",body:JSON.stringify({revisionId,inputs}),signal}),
  bindTopologySelection:(id:string,input:{sourceVersionId:string;geometryKey:string;kind:"EDGE"|"FACE"|"VERTEX";localId:number})=>request<import("./types").PersistentSelection>(`/api/documents/${id}/persistent-selections/bind`,{method:"POST",body:JSON.stringify(input)}),
@@ -263,6 +264,10 @@ export const restApi = {
   getProductSolveResult: (id:string,solveRequestId:string) => request<AssemblySolveManifestResult>(
     `/api/documents/${id}/solve-results?requestId=${encodeURIComponent(solveRequestId)}`),
   shapeQuality:(id:string,input:{revisionId:string;input:import('./types').GeometricInput;sampleCount:number},signal?:AbortSignal)=>request<import('./cad/analysis/shape-quality').ShapeQualityReport>(`/api/documents/${id}/shape-quality`,{method:'POST',body:JSON.stringify(input),signal}),
+  drawingSource: (id:string,signal?:AbortSignal) => request<Pick<DocumentSummary,"id"|"name"|"type"|"versionId">>(`/api/documents/${id}/drawing-source`,{signal}),
+  drawingMounts: (id:string,signal?:AbortSignal) => request<Pick<DocumentSummary,"id"|"name"|"type"|"versionId">[]>(`/api/documents/${id}/drawing-mounts`,{signal}),
+  editDrawingMount: (partId:string,drawingId:string,mounted:boolean) => request<{mounted:boolean}>(`/api/documents/${partId}/drawing-mounts`,{method:"POST", body:JSON.stringify({requestId: requestId(),drawingId,mounted})}),
+  previewPartProjection:(id:string,revisionId:string,direction:string,signal?:AbortSignal)=>request<import("./features/drawing/projection").Projection>(`/api/documents/${id}/drawing-projection`,{method:"POST",body:JSON.stringify({revisionId,direction}),signal}),
   measure:(id:string,input:{revisionId:string;definition:import('./cad/measurement/measurement').Measurement},signal?:AbortSignal)=>request<import('./cad/measurement/measurement').MeasurementReport>(`/api/documents/${id}/measure`,{method:'POST',body:JSON.stringify(input),signal}),
   analyzeSpatial:(id:string,input:{revisionId:string;definition:import("./cad/assembly/spatial-analysis").SpatialAnalysis},signal?:AbortSignal)=>request<import("./cad/assembly/spatial-analysis").SpatialReport>(`/api/documents/${id}/spatial-analysis`,{method:"POST",body:JSON.stringify(input),signal}),
   getSpatialResult:(id:string,rev:string,analysisId:string,signal?:AbortSignal)=>request<import("./cad/assembly/spatial-analysis").SpatialReport>(`/api/documents/${id}/spatial-analyses/${analysisId}/result?revisionId=${encodeURIComponent(rev)}`,{signal}),
@@ -313,10 +318,10 @@ export const restApi = {
     (await request<{ history: HistoryEntry[] }>(`/api/documents/${id}/versions`, {
       method: "POST", body: JSON.stringify({ requestId: requestId(), name, description }),
     })).history,
-  createDocument: (type: "PART" | "PRODUCT", name: string, description = "", folderId?: string) =>
+  createDocument: (type: "PART" | "PRODUCT" | "DRAWING", name: string, description = "", folderId?: string, mountPartId?:string) =>
     requestDocumentView("/api/documents", {
       method: "POST", headers: workspaceHeaders(),
-      body: JSON.stringify({ requestId: requestId(), type, name, description, folderId: folderId || null,...(type==="PART"?{defaultAppearance:{...useUIPreferences.getState().creationDefaults.solid}}:{}) }),
+      body: JSON.stringify({ requestId: requestId(), type, name, description, mountPartId, folderId: folderId || null,...(type==="PART"?{defaultAppearance:{...useUIPreferences.getState().creationDefaults.solid}}:{}) }),
     }),
   updateDocument: (id: string, name: string, description: string, versionId: string) =>
     requestDocumentView(`/api/documents/${id}`, {
@@ -488,9 +493,9 @@ export const restApi = {
     return value;
     });
   },
-  exchangeCapabilities: (): Promise<{ maxUploadBytes: number }> => request("/api/exchange/capabilities"),
-  startExport: (documentId: string, format: "STEP" | "BREP", options: { excludeHidden?: boolean; stepSchema?: "AP242" | "AP214IS" } = {}): Promise<Job> => request<Job>("/api/exchange/exports", {
-    method: "POST", headers: { "X-Request-ID": requestId() }, body: JSON.stringify({ documentId, format, excludeHidden: options.excludeHidden ?? true, stepSchema: options.stepSchema ?? "AP242" }),
+  exchangeCapabilities: (): Promise<{ maxUploadBytes: number; exportFormats:Record<string,ExportFormat[]> }> => request("/api/exchange/capabilities"),
+  startExport: (documentId: string, format: ExportFormat, options: { excludeHidden?: boolean; stepSchema?: "AP242" | "AP214IS" } = {}): Promise<Job> => request<Job>("/api/exchange/exports", {
+    method: "POST", headers: { "X-Request-ID": requestId() }, body: JSON.stringify(format === "PDF" || format === "DXF" ? {documentId, format} : { documentId, format, excludeHidden: options.excludeHidden ?? true, stepSchema: options.stepSchema ?? "AP242" }),
   }),
   planMotionApply:(documentId:string,baseRevisionId:string,input:import("./cad/assembly/motion-study").MotionApplyRequest):Promise<import("./cad/assembly/motion-study").MotionApplyPlan>=>request(`/api/documents/${documentId}/motion-apply-plan`,{method:"POST",body:JSON.stringify({baseRevisionId,...input})}),
   prepareMechanismApplication:(documentId:string,input:import("./cad/assembly/motion-study").MechanismApplicationRequest):Promise<import("./cad/assembly/motion-study").MechanismApplication>=>request(`/api/documents/${documentId}/mechanism-application`,{method:"POST",body:JSON.stringify(input)}),
