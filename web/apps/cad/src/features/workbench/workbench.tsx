@@ -2530,7 +2530,7 @@ function SolidShortcuts({view,items,last,enabled,run}:{view:DocumentView;items:S
   const item=items.length===1?items[0]:undefined;
   const source=item&&["feature","pad"].includes(item.kind)?view.part?.features.find(f=>f.id===(item.entityId??item.id)&&!f.evaluationStatus):undefined;
   const copy=source&&creationCommand(source),repeat=last&&creationCommand(last);
-  const canCopy=copy&&enabled(copy),canRepeat=repeat&&!ids.includes(repeat)&&enabled(repeat);
+  const canCopy=copy&&enabled(copy),canRepeat=repeat&&repeat!=="part.shell"&&!ids.includes(repeat)&&enabled(repeat);
   if(!canCopy&&!canRepeat&&!ids.length)return null;
   return <div role="group" aria-label="实体快捷操作" className="solid-shortcuts">
     {ids.map(id=><button key={id} onClick={()=>run(id)}>{labels[id]}</button>)}

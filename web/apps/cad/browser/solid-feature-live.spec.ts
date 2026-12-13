@@ -438,6 +438,7 @@ for (const round of [false, true]) test(`shell ${round ? 'cylinder' : 'box'} own
  },round);
  await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,20]);
  await openCommand(page,'抽壳');const dialog=page.getByRole('dialog',{name:'创建 抽壳',exact:true});
+ await expectViewport(viewportProbe(page,"viewport-feature-selection")).toHaveAttribute("data-role","face");
  await expect.poll(async()=>{
   const p=await worldScreen(page,[2,2,20]);
   return page.evaluate(p=>{const e=(window as any).__cameraEngine,r=e.renderer.domElement.getBoundingClientRect();return e.hitTest(p.x-r.x,p.y-r.y)?.kind},p);
@@ -449,14 +450,31 @@ for (const round of [false, true]) test(`shell ${round ? 'cylinder' : 'box'} own
  const row=()=>page.locator(`[role=treeitem][data-tree-key$="feature:${shell.id}"]`);
  const checkHighlight=async()=>{
   await revealTree(shell.name);await row().click();
-  await expect(async()=>{
-   const counts=await page.evaluate(id=>{
-    const e=(window as any).__cameraEngine,b=[...e.solidBindings.values()][0] as any,a=b.artifact;
-    const ids=new Set(a.visualization.featureAssociations.elements.filter((v:any)=>v.kind==='FACE'&&v.primary.includes(id)).map((v:any)=>v.localId));
-    return {faces:ids.size,expected:a.mesh.faceIds.filter((n:number)=>ids.has(n)).length*3,actual:e.selectedOverlays.filter((o:any)=>o.isMesh).reduce((n:number,o:any)=>n+o.geometry.attributes.position.count,0)};
-   },shell.id);
-   expect(counts.faces).toBe(round?2:5);expect(counts.expected).toBeGreaterThan(0);expect(counts.actual).toBe(counts.expected);
-  }).toPass();
+  await expect.poll(()=>page.evaluate(async ({id,bodyId})=>{
+   // @ts-ignore production Vite module
+   const {meshTopologyIndex}=await import('/src/cad/rendering/mesh-topology-index.ts');
+   const e=(window as any).__cameraEngine;
+   const binding=[...e.solidBindings.values()].find(b=>b.context.bodyId===bodyId);
+   if(!binding)return;
+   const {mesh,visualization}=binding.artifact,index=meshTopologyIndex(mesh);
+   const ids=(kind:string)=>new Set<number>(visualization.featureAssociations.elements
+    .filter((v:any)=>v.kind===kind&&v.primary?.includes(id)).map((v:any)=>v.localId));
+   const faces=ids('FACE'),edges=ids('EDGE');
+   const camera=binding.group.matrixWorld.clone().invert().multiply(e.camera.matrixWorld);
+   const perspective=e.camera.isPerspectiveCamera===true,offset=perspective?12:8;
+   const [x,y,z]=camera.elements.slice(offset,offset+3);
+   // LineSegments2 shares a template mesh. The actual segments live in per-instance attributes.
+   const matches=(silhouette:boolean,expected:Float32Array)=>{
+    const line=e.selectedOverlays.find((o:any)=>o.parent===binding.group&&o.material?.userData.cadSilhouette===silhouette);
+    if(!expected.length||!line?.visible||line.geometry.instanceCount*6!==expected.length)return false;
+    const {instanceStart,instanceEnd}=line.geometry.attributes;
+    return expected.every((value,i)=>
+     (i%6<3?instanceStart:instanceEnd).getComponent(Math.floor(i/6),i%3)===value);
+   };
+   return {faces:faces.size,overlays:e.selectedOverlays.length,
+    contours:matches(true,index.contours(faces,{x,y,z,perspective}).positions),
+    edges:matches(false,index.edgeSegments(edges))};
+  },{id:shell.id,bodyId:shell.bodyId})).toEqual({faces:round?2:5,overlays:2,contours:true,edges:true});
  };
  await checkHighlight();await page.keyboard.press('Escape');await revealTree('');
  await page.getByRole('button',{name:'顶视图',exact:true}).click();
@@ -3978,6 +3996,21 @@ async function openQuickInputBlock(page:Page){
  await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);
  return seed;
 }
+
+test("shell creation keeps the toolbar command without a repeat shortcut",async({page})=>{
+ const seed=await openQuickInputBlock(page);
+ await openCommand(page,"抽壳");
+ const dialog=page.getByRole("dialog",{name:"创建 抽壳",exact:true});
+ await expectViewport(viewportProbe(page,"viewport-feature-selection")).toHaveAttribute("data-role","face");
+ await clickWorld(page,[2,2,10]);
+ await ready(page,dialog);
+ await dialog.getByRole("button",{name:confirmCommandName}).click();
+ await expect(dialog).toHaveCount(0);
+ expect((await current(page,seed.id)).part.features.at(-1).type).toBe("SHELL");
+ await page.keyboard.press("Escape");
+ await expect(page.getByRole("button",{name:"重复抽壳",exact:true})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"抽壳",exact:true})).toBeEnabled();
+});
 
 test("solid edge scopes bind an outer wire, allow exclusions and repeat with fresh inputs",async({page})=>{
  const seed=await openQuickInputBlock(page);
