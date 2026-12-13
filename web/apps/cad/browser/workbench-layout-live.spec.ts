@@ -89,7 +89,13 @@ test("real workbench keeps the canvas stable and commands reachable across deskt
         expect(strip.outside).toEqual([]); expect(strip.pageOverflow).toBe(false); expect(strip.targetHeight).toBeGreaterThanOrEqual(32);
         await expect(page.locator(".workbench-page-control")).toHaveCount(0);
         await expect(page.getByRole("button", { name: "搜索工具", exact: true })).toBeVisible();
-        if (name === "实体") await expect(page.locator(".workbench-toolbar-scroll .cad-split-arrow")).toHaveCount(0);
+        if (name === "实体") {
+          const strip = page.locator(".workbench-toolbar-scroll");
+          // Edge finishes share the single configured split control when the group is on the ribbon.
+          const hasFinish = await strip.getByRole("button", { name: "圆角", exact: true }).isVisible();
+          await expect(strip.locator(".cad-split-arrow")).toHaveCount(hasFinish ? 1 : 0);
+          if (hasFinish) await expect(strip.getByRole("button", {name:"圆角与倒角方式",exact:true})).toBeVisible();
+        }
         if (width >= 1280) await expect(page.getByRole("button", { name: "更多工具", exact: true })).toHaveCount(0);
         if (width === 1440) await page.screenshot({ path: info.outputPath(name === "实体" ? "part-desktop.png" : "surfaces-desktop.png") });
       }

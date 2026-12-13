@@ -40,17 +40,36 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
   const [activeTab,setTab]=useWorkbenchTab(documentSessions,hostDocumentId,workbench,tabs);
   const tabID=activeTab?.id;
   const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cursor,setCursor]=useState<string>();
+  const resultList=useRef<HTMLDivElement>(null);
   const focusToolAfterSearch=useRef(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   useLayoutEffect(() => {
-    const removeSearch = registry.bindUI("ui.command-search", () => { setQuery(""); setSearchOpen(true); });
+    const removeSearch = registry.bindUI("ui.command-search", () => { setQuery(""); setCursor(undefined); setSearchOpen(true); });
     const removeHelp = registry.bindUI("ui.shortcut-help", () => setShortcutHelpOpen(true));
     return () => { removeSearch(); removeHelp(); };
   }, [registry]);
-  const [query, setQuery] = useState("");
-  const results = searchCommands(toolbars, query, (id) => registry.state(id));
   const groups = toolbars.filter((toolbar) => toolbar.tabIds?.includes(tabID??""))
     .filter((toolbar) => toolbar.items.some((item) => registry.state(item.commandId).visible));
+  const current=new Set(groups.flatMap(group=>group.items.map(item=>item.commandId)));
+  const results=searchOpen?searchCommands(toolbars,query,id=>registry.state(id),current):[];
+  const available=results.filter(item=>item.state.enabled||uiHelp.active);
+  const active=available.find(item=>item.commandId===cursor)
+    ?? (query.trim()&&available[0]===results[0]?available[0]:undefined);
+  useLayoutEffect(()=>{
+    if(!searchOpen)return;
+    const list=resultList.current;
+    if(!cursor&&list)list.scrollTop=0;
+    else list?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+  },[cursor,query,searchOpen,active?.commandId]);
+  const choose=(item:typeof results[number])=>{
+    if(!item.state.enabled&&!uiHelp.active)return;
+    focusToolAfterSearch.current=!uiHelp.active&&declaration(item.commandId)?.implementation==="tool";
+    setSearchOpen(false);
+    if(uiHelp.active){uiHelp.explain({toolbarName:item.toolbarName,commandName:item.name,helpText:item.helpText});return;}
+    void registry.execute(item.commandId,{continuous:false}).catch(error=>feedback(error,"命令"));
+  };
   const ribbon=useRef<HTMLDivElement>(null);
   const [availableWidth,setAvailableWidth]=useState(0);
   const [,refreshLayout]=useState(0);
@@ -84,7 +103,7 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
       </Tooltip>
     </div>
     <div className="workbench-ribbon">
-     <div ref={ribbon} className="workbench-toolbar-scroll" role="toolbar" aria-label="工作台命令"><div className="workbench-command-groups">
+     <div ref={ribbon} className="workbench-toolbar-scroll" role="toolbar" aria-label="工作台命令"><div className="workbench-command-groups" style={{gap:toolbarMetrics.groupGap}}>
       {layout.groups.map(toolbar=><section key={toolbar.id} className="workbench-command-group" aria-label={toolbar.label} style={{width:toolbar.width}}>
         <div className="workbench-command-items" style={{gridTemplateRows:`repeat(2, ${toolbarMetrics.rowHeight}px)`,gridTemplateColumns:toolbar.columns.map(width=>`${width}px`).join(" ")}}>
           {toolbar.controls.map(control=><div className={`workbench-tool-slot${control.iconOnly?" icon-only":""}`} key={control.key} style={{width:control.width}}>
@@ -100,22 +119,31 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
     <Modal width={640} title={declaration("ui.command-search")?.name} open={searchOpen} onCancel={() => setSearchOpen(false)} footer={null} destroyOnHidden
       focusable={{focusTriggerAfterClose:false}} afterOpenChange={(open) => { if (open) document.getElementById("workbench-tool-search")?.focus(); else if(focusToolAfterSearch.current){focusToolAfterSearch.current=false;if(!document.querySelector('[role="dialog"]')&&!document.activeElement?.closest('[data-quantity-input="true"]'))document.querySelector<HTMLCanvasElement>('canvas')?.focus({preventScroll:true});} }}>
       <Input id="workbench-tool-search" aria-label="搜索工具名称或用途" prefix={<SearchOutlined />} allowClear
-        placeholder="输入工具名称或用途…" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div className="workbench-command-results">
-        {results.map((item) => <button key={item.commandId} className="workbench-command-result" data-command-id={item.commandId}
-          data-current-context={groups.some(group=>group.items.some(command=>command.commandId===item.commandId))}
-          disabled={!item.state.enabled && !uiHelp.active} title={item.helpText} onClick={() => {
-            focusToolAfterSearch.current=!uiHelp.active&&declaration(item.commandId)?.implementation==="tool";
-            setSearchOpen(false);
-            if (uiHelp.active) { uiHelp.explain({ toolbarName: item.toolbarName, commandName: item.name, helpText: item.helpText }); return; }
-            void registry.execute(item.commandId, { continuous: false }).catch((error) => feedback(error,"命令"));
-          }}>
+        aria-controls="workbench-results" aria-activedescendant={active?'tool-'+active.commandId:undefined}
+        placeholder="输入工具名称或用途…" value={query} onChange={event=>{setCursor(undefined);setQuery(event.target.value)}}
+        onKeyDown={event=>{
+          if(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229||event.altKey||event.metaKey||event.ctrlKey)return;
+          if(event.key==='Enter'){
+            event.preventDefault();event.stopPropagation();
+            if(active&&!event.repeat)choose(active);
+          }else if(available.length&&(event.key==='ArrowUp'||event.key==='ArrowDown')){
+            event.preventDefault();event.stopPropagation();
+            const step=event.key==='ArrowDown'?1:-1;
+            const index=active?available.indexOf(active):step===1?-1:0;
+            setCursor(available[(index+step+available.length)%available.length].commandId);
+          }
+        }}/>
+      <div ref={resultList} id="workbench-results" role="listbox" aria-label="工具搜索结果" className="workbench-command-results">
+        {results.map(item=><button key={item.commandId} id={'tool-'+item.commandId} role="option" aria-selected={item===active}
+          className="workbench-command-result" data-command-id={item.commandId} data-current-context={current.has(item.commandId)}
+          disabled={!item.state.enabled&&!uiHelp.active} title={item.helpText} onClick={()=>choose(item)}>
           <CadIcon name={item.iconKey as CadIconName} /><span><strong>{item.name}</strong><small>{item.toolbarName}{uiHelp.active && ` · ${item.helpText}`}</small></span>
           {commandShortcutLabel(item.commandId) && <kbd>{commandShortcutLabel(item.commandId)}</kbd>}
-          <small>{uiHelp.active ? "帮助" : item.state.enabled ? "" : "当前不可用"}</small>
+          {!uiHelp.active&&!item.state.enabled&&<small>当前不可用</small>}
         </button>)}
-        {!results.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的工具" />}
       </div>
+      {!results.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的工具" />:
+        <div className="command-search-keys"><kbd>↑</kbd><kbd>↓</kbd>选择<kbd>Enter</kbd>{uiHelp.active?"查看帮助":"执行"}<kbd>Esc</kbd>关闭</div>}
     </Modal>
     <Modal title={declaration("ui.shortcut-help")?.name} open={shortcutHelpOpen} onCancel={() => setShortcutHelpOpen(false)} footer={null}>
       <div className="shortcut-list">{COMMAND_SHORTCUTS.map((shortcut) => <Fragment key={shortcut.display}>

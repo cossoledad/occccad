@@ -20,6 +20,10 @@ try {
       for (const group of plan.groups) for (const control of group.controls) assert(control.width >= toolbarMetrics.iconWidth, "density never shrinks hit targets");
       if (["PART_DESIGN.model", "ASSEMBLY_DESIGN.model"].includes(tab.id) && width >= 1280) assert.equal(plan.overflowGroups.length, 0, `${tab.id} has direct access to every command`);
     }
+    if(tab.id==="PART_DESIGN.wireframe-surface"){
+      const desktop=layoutToolbar(input,1280-2*12);
+      assert.equal(desktop.overflowGroups.length,0,"surface commands fit the 1280 px window after ribbon padding");
+    }
     const wide = layoutToolbar(input, 10000);
     assert.equal(wide.groups.flatMap(group => group.controls).length, input.reduce((sum, group) => sum + group.variants.length, 0), "wide screens keep related variants together");
   }

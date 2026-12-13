@@ -37,7 +37,7 @@ export function WorkbenchStatus({ busy, canEdit, selectionCount, toolName, lengt
     </div>}
     {sketchReceipt?.status==="unknown"&&<Button size="small" onClick={onSketchReceiptCheck}>确认草图结果</Button>}
     {prompt&&!sketchCommand&&<span role="status" className="workbench-sketch-role" title={prompt}>{prompt}</span>}
-    {!sketchCommand&&!prompt&&<span className="workbench-selection-count">{selectionCount ? `已选择 ${selectionCount} 项` : "未选择对象"}</span>}
+    {!sketchCommand&&!prompt&&selectionCount>0&&<span className="workbench-selection-count">已选择 {selectionCount} 项</span>}
     <span className="workbench-status-spacer" />
     {sketchActive&&<Tooltip title="切换全部几何约束与当前相关约束"><Button type="text" size="small" aria-label="显示全部几何约束"
       aria-pressed={preferences.showAllSketchConstraints} onClick={()=>preferences.setShowAllSketchConstraints(!preferences.showAllSketchConstraints)}>

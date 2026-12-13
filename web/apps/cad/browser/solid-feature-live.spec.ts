@@ -2537,9 +2537,8 @@ test('Sweep aligns a displaced profile and fixes its attitude along an arc',asyn
  await d.getByText('对齐路径起点',{exact:true}).click();
  await d.getByText('固定姿态',{exact:true}).click();
  await clickWorld(page,[0,0,12]);
- await d.getByRole('button',{name:'选择路径草图',exact:true}).click();
+ // The only region completes the section. One click selects the curve and its source sketch.
  const mid:[number,number,number]=[10,20-10*Math.sqrt(3),0];
- await clickWorld(page,mid);
  await expect(d.getByRole('button',{name:'选择路径曲线',exact:true})).toHaveAttribute('aria-pressed','true');
  await clickWorld(page,mid);await ready(page,d);
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
@@ -3996,6 +3995,38 @@ async function openQuickInputBlock(page:Page){
  await page.goto(`/documents/${seed.id}`);await worldScreen(page,[0,0,0]);
  return seed;
 }
+
+test("keyboard command discovery keeps modeling dialogs inside the viewport",async({page})=>{
+ await page.setViewportSize({width:1366,height:768});
+ const seed=await openQuickInputBlock(page);
+ for(const name of ["拉伸","孔","扫掠"]){
+  await page.getByRole("button",{name:"搜索工具",exact:true}).click();
+  const box=page.getByRole("textbox",{name:"搜索工具名称或用途"});
+  const selected=page.getByRole("option",{selected:true}).locator("strong");
+  await box.press("Enter");
+  await expect(box).toBeVisible();
+  await box.press("ArrowDown");
+  await expect(selected).toHaveCount(1);
+  await box.fill(name);
+  await expect(selected).toHaveText(name);
+  await box.press("ArrowDown");
+  await box.press("ArrowUp");
+  await expect(selected).toHaveText(name);
+  await box.press("Enter");
+  const dialog=page.getByRole("dialog",{name:"创建 "+name,exact:true});
+  await expect(dialog).toBeVisible();
+  await expect(page.locator(".workbench-current-tool")).toHaveText(name);
+  await expect(dialog.locator(".cad-command-dialog-footer")).toContainText("连续创建");
+  await expect.poll(()=>dialog.evaluate(element=>{
+   const panel=element.getBoundingClientRect(),viewport=document.querySelector(".viewport-frame")!.getBoundingClientRect();
+   const body=element.querySelector(".cad-command-dialog-body")!;
+   return panel.top>=viewport.top&&panel.bottom<=viewport.bottom&&body.scrollHeight<=body.clientHeight+1&&body.scrollWidth<=body.clientWidth+1;
+  })).toBe(true);
+  await dialog.getByRole("button",{name:/取\s*消/}).click();
+  await expect(dialog).toHaveCount(0);
+ }
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
+});
 
 test("shell creation keeps the toolbar command without a repeat shortcut",async({page})=>{
  const seed=await openQuickInputBlock(page);

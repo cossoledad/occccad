@@ -18,14 +18,24 @@ export function commandSection(toolbar: ToolbarCatalogEntry): CommandSection {
 }
 
 export function searchCommands(toolbars: readonly ToolbarCatalogEntry[], query: string,
-  stateOf: (id: string) => CadCommandState): DiscoverableCommand[] {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  stateOf: (id: string) => CadCommandState, current?: ReadonlySet<string>): DiscoverableCommand[] {
+  const phrase = query.trim().toLocaleLowerCase();
+  const terms = phrase.split(/\s+/).filter(Boolean);
   const seen = new Set<string>();
-  return toolbars.flatMap((toolbar) => toolbar.items.flatMap((item) => {
+  const results = toolbars.flatMap((toolbar) => toolbar.items.flatMap((item) => {
     const state = stateOf(item.commandId);
     const text = `${item.name} ${toolbar.name} ${item.helpText} ${item.commandId}`.toLocaleLowerCase();
     if (!state.visible || seen.has(item.commandId) || !terms.every((term) => text.includes(term))) return [];
     seen.add(item.commandId);
     return [{ ...item, toolbarName: toolbar.name, state }];
   }));
+  if (!phrase) return results;
+  const rank = (item: DiscoverableCommand) => {
+    const name = item.name.toLocaleLowerCase();
+    if (name === phrase || item.commandId.toLocaleLowerCase() === phrase) return 0;
+    if (name.startsWith(phrase)) return 1;
+    return name.includes(phrase) ? 2 : 3;
+  };
+  return results.sort((a,b) => rank(a)-rank(b) || Number(b.state.enabled)-Number(a.state.enabled)
+    || Number(!!current?.has(b.commandId))-Number(!!current?.has(a.commandId)));
 }

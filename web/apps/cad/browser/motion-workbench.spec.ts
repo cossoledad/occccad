@@ -28,6 +28,7 @@ async function fixture(page:Page,withDefinitions=false,duration=4){
   const state:any={saved:[],previews:[],requests:[],applied:[],inspected:[],jobs:[],blocked:false,release:undefined};
   (window as any).__motionFixture=state;
   let adopted:any;
+  const supportKinds=new Map<string,string>();
   const decorate=(source:any)=>{
    for(const m of defs.mechanisms)for(const j of m.joints)if(!j.constraints){
     const c=(id:string,name:string,kind:string,first:any,second?:any)=>({id,name,kind,first,second,relationRole:kind==='DISTANCE'?'axial-location':kind==='FIX'?'ground':'axis',evaluationStatus:'VERIFIED'});
@@ -57,6 +58,8 @@ async function fixture(page:Page,withDefinitions=false,duration=4){
    for(let n=0;n<2;n++){
     const resolved=view.resolvedInstances.find((r:any)=>r.instancePath.segments[0].instanceId===instances[n].id);
     const path=structuredClone(resolved.instancePath);path.segments[0].ownerVersionId=view.document.versionId;
+    supportKinds.set('publication-'+n+'-2','CYLINDER');
+    supportKinds.set('publication-'+n+'-3','PLANE');
     const surface=(localId:number,name:string)=>({id:'surface-'+n+'-'+localId,kind:'PUBLICATION',name,entityId:'publication-'+n+'-'+localId,documentId:instances[n].documentId,sourceDocumentId:instances[n].documentId,versionId:instances[n].versionId,instancePath:path,publication:{id:'publication-'+n+'-'+localId,type:'SURFACE',compatibilityVersion:1,target:{bodyId:resolved.bodyId},resolution:{status:'CONNECTED',topologyKind:'FACE',localId,geometryKey:resolved.geometryKey,resolvedVersionId:instances[n].versionId}}});
     view.structureTree.children.push({id:'supports-'+n,kind:'INSTANCE',name:'选择支持 '+n,documentId:instances[n].documentId,entityId:instances[n].id,instancePath:path,children:[
      {id:'axis-'+n,kind:'AXIS',name:'试验轴线 '+n,entityId:'axis-system-default',axis:'Z',documentId:instances[n].documentId,versionId:instances[n].versionId,instancePath:path},
@@ -104,7 +107,7 @@ async function fixture(page:Page,withDefinitions=false,duration=4){
   };
   api.cancelMechanismSession=async(_id,sessionId)=>{(state.closedSessions??=[]).push(sessionId);};
   api.previewMechanism=async(id,req)=>{state.previews.push(structuredClone(req));if(state.previewBlocked)await new Promise<void>(resolve=>state.previewRelease=resolve);return {baseRevisionId:req.baseRevisionId,mechanism:{...req.mechanism,poses:Object.fromEntries(instances.map((i,n)=>[i.id,{translation:n?[0,0,7]:[0,0,0],rotation:[0,0,0,1]}]))},instancePoses:instances.map((i,n)=>({instanceId:i.id,translation:n?[0,0,7]:[0,0,0],rotation:[0,0,0,1]}))} as any};
-  api.inspectAssemblySupports=async(id,refs)=>{state.inspected.push(structuredClone(refs));if(state.failInspection)throw new Error('fixture temporary inspection failure');return {supports:refs.map(reference=>({reference,descriptor:{Kind:reference.derivedRole?'AXIS':reference.kind==='AXIS'?'AXIS':reference.kind==='PLANE'||reference.topologyId===3?'PLANE':reference.topologyId===99?'SPHERE':'CYLINDER'}}))} as any;};
+  api.inspectAssemblySupports=async(id,refs)=>{state.inspected.push(structuredClone(refs));if(state.failInspection)throw new Error('fixture temporary inspection failure');return {supports:refs.map(reference=>({reference,descriptor:{Kind:reference.derivedRole?'AXIS':reference.publicationRef?supportKinds.get(reference.publicationRef.publicationId):reference.kind==='AXIS'?'AXIS':reference.kind==='PLANE'||reference.topologyId===3?'PLANE':reference.topologyId===99?'SPHERE':'CYLINDER'}}))} as any;};
 
   api.planMotionApply=async(_id,version,request)=>{state.planRequest=structuredClone(request);return {baseRevisionId:version,digest:'fixture-plan',ready:true,items:[{role:'ground',constraintId:'fixed',action:'ADD'},{role:'axis',constraintId:'coaxial',action:'ADD'},{role:'axial-location',constraintId:'offset',action:'ADD'}],poseChanges:instances.map(i=>i.id),solverStatus:'CONVERGED',degreesOfFreedom:1};};
   // A changed definition requires a new Revision, just like the live contract.
@@ -140,11 +143,17 @@ async function start(page:Page){
 test('tree edit enters an existing mechanism application without leaving a phantom form',async({page})=>{
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));await fixture(page,true);await enter(page,true);
  await expect(page.getByRole('dialog')).toHaveCount(0);
- await command(page,'旋转接合');await expect(page.getByRole('dialog',{name:/旋转/})).toBeVisible();await page.keyboard.press('Escape');
+ await command(page,'旋转接合');await expect(page.getByRole('dialog',{name:/^Revolute\.\d+$/})).toBeVisible();
+ // Escape first releases the axial pick, then closes the command.
+ await page.keyboard.press('Escape');await expect(page.getByRole('dialog',{name:/^Revolute\.\d+$/})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toHaveCount(0);
  const revealTree=treeNavigator(page);await revealTree('测试机构');
  const row=page.getByRole('treeitem').filter({hasText:'测试机构，自由度=0'}).last();await row.focus();await page.keyboard.press('Enter');
  await expect(page.getByRole('dialog')).toHaveCount(0);await revealTree('');
- await command(page,'旋转接合');await expect(page.getByRole('dialog',{name:/旋转/})).toBeVisible();await page.keyboard.press('Escape');
+ await command(page,'旋转接合');await expect(page.getByRole('dialog',{name:/^Revolute\.\d+$/})).toBeVisible();
+ // Escape first releases the axial pick, then closes the command.
+ await page.keyboard.press('Escape');await expect(page.getByRole('dialog',{name:/^Revolute\.\d+$/})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toHaveCount(0);
  expect(errors).toEqual([]);
 });
 
@@ -154,7 +163,7 @@ test('joint toolbar is flat and prismatic plane direction is saved independently
  const definition=page.getByLabel('机械装置定义',{exact:true});
  for(const name of ['旋转接合','棱形接合','圆柱接合','平面接合','刚性接合','球面接合'])await expect(definition.getByRole('button',{name,exact:true})).toBeVisible();
  await expect(definition.locator('[aria-haspopup="menu"]')).toHaveCount(0);
- await command(page,'棱形接合');const dialog=page.getByRole('dialog',{name:/^棱形\./});
+ await command(page,'棱形接合');const dialog=page.getByRole('dialog',{name:/^Prismatic\.\d+$/});
  const revealTree=treeNavigator(page);
  for(const label of ['试验轴线 0','试验轴线 1','试验定位面 0','试验定位面 1']){await revealTree(label);await page.getByText(label,{exact:true}).click();}
  await dialog.getByRole('combobox',{name:'平面方向',exact:true}).click();await page.locator('.ant-select-item-option-content').getByText('相对',{exact:true}).click();
@@ -181,7 +190,7 @@ test('mechanism entry creates without selection, edits selected mechanisms and d
 
 test('filtered tree picks advance roles and preview axes before locating planes',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await fixture(page,true);await enter(page,true);await command(page,'旋转接合');
- const dialog=page.getByRole('dialog',{name:/^旋转\./});await expect(dialog).toBeVisible();await expect(dialog.getByRole('button',{name:/^确\s*定$/})).toBeDisabled();
+ const dialog=page.getByRole('dialog',{name:/^Revolute\.\d+$/});await expect(dialog).toBeVisible();await expect(dialog.getByRole('button',{name:/^确\s*定$/})).toBeDisabled();
  const revealTree=treeNavigator(page);
  // A plane is never accepted by the axial role.
  await revealTree('试验平面 0');await page.getByText('试验平面 0',{exact:true}).click();await expect(dialog.locator('.feature-pick-field').filter({hasText:'第一轴线'})).toContainText('未选择');
@@ -205,7 +214,7 @@ test('filtered tree picks advance roles and preview axes before locating planes'
  await revealTree('试验定位面 0');await page.getByText('试验定位面 0',{exact:true}).click();await expect(dialog.getByRole('button',{name:/^确\s*定$/})).toBeEnabled();
  await expect(dialog.getByRole('button',{name:/^确\s*定$/})).toBeEnabled();await dialog.getByRole('button',{name:/^确\s*定$/}).click();await expect(dialog).toHaveCount(0);
  await expect.poll(()=>page.evaluate(()=>(window as any).__motionFixture.saved.length)).toBe(1);
- const joint=await page.evaluate(()=>(window as any).__motionFixture.saved[0].kinematics.mechanisms[0].joints.at(-1));expect(joint.first.instanceId).not.toBe(joint.second.instanceId);expect(joint.first.axis.derivedRole).toBe('cylinder-axis');expect(joint.first.plane.topologyId).toBe(3);expect(errors).toEqual([]);
+ const joint=await page.evaluate(()=>(window as any).__motionFixture.saved[0].kinematics.mechanisms[0].joints.at(-1));expect(joint.first.instanceId).not.toBe(joint.second.instanceId);expect(joint.first.axis.derivedRole).toBe('cylinder-axis');expect(joint.first.plane.publicationRef).toMatchObject({publicationId:'publication-0-3',scope:'OCCURRENCE'});expect(joint.first.plane.topologyId).toBeUndefined();expect(errors).toEqual([]);
 });
 
 test('dialog replay uses whole frames and publishes the selected frame',async({page})=>{
@@ -223,7 +232,7 @@ test('dialog replay uses whole frames and publishes the selected frame',async({p
  expect(await page.evaluate(()=>(window as any).__motionFixture.poseRequest)).toMatchObject({jobId:'fixture-run-1',timeSeconds:1});
  await page.keyboard.press('Escape');await expect(page.locator('.workbench-status')).not.toContainText('机构回放');
  await expect.poll(()=>page.evaluate(()=>(window as any).__motionFixture.saved.length)).toBe(0);
- await command(page,'旋转接合');await expect(page.getByRole('dialog',{name:/^旋转\./})).toBeVisible();await page.keyboard.press('Escape');
+ await command(page,'旋转接合');await expect(page.getByRole('dialog',{name:/^Revolute\.\d+$/})).toBeVisible();await page.keyboard.press('Escape');
  await treeNavigator(page)('结果.1');await page.getByRole('complementary',{name:'模型结构',exact:true}).getByText(/^结果\.1 ·/).dblclick();await expect(result).toBeVisible();
  await expect(page.getByRole('dialog')).toHaveCount(1);await expect(page.getByRole('button',{name:'播放',exact:true})).toHaveCount(1);
  await result.getByRole('button',{name:'终点',exact:true}).click();await expect(result.getByText(/5\/5/)).toBeVisible();

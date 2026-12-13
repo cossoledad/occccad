@@ -1981,8 +1981,9 @@ onToggleConstruction:(node)=>{
 
   const activeTabIDs=new Set(activeTabs.map(tab=>tab.id));
   const visibleToolbars = contextualToolbars(configuredToolbars, activeWorkbench).filter(toolbar=>toolbar.tabIds?.some(id=>activeTabIDs.has(id)));
+  const formCommandId=commandFormActive&&store.activeToolID==="select"?commandRegistry.activeCommandId:undefined;
   const activeToolName = visibleToolbars.flatMap((toolbar) => toolbar.items)
-    .find((item) => item.commandId === store.activeToolID)?.name ?? "选择";
+    .find((item) => item.commandId === (formCommandId??store.activeToolID))?.name ?? "选择";
 
   const applicationParams=new URLSearchParams(window.location.search);
   const restoringMechanism=!mechanismDefinition&&!motionAcceptedFrame&&applicationParams.get('application')==='mechanism'?view.product?.kinematics?.mechanisms.find(m=>m.id===applicationParams.get('mechanismId')):undefined;

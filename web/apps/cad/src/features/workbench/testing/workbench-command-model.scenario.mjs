@@ -24,6 +24,17 @@ try {
   assert.equal(searchCommands(part, "不存在", state).length, 0);
   assert.equal(searchCommands(contextualToolbars(catalog, "SKETCHER"), "拉伸", state).length, 0);
   assert.equal(searchCommands([...part, ...part], "", state).length, 2);
+  const ranked = [{name:"建模",items:[
+    {name:"说明",commandId:"help",helpText:"如何拉伸"},
+    {name:"薄壁拉伸",commandId:"thin"},
+    {name:"拉伸面",commandId:"surface"},
+    {name:"拉伸切除",commandId:"cut"},
+    {name:"拉伸",commandId:"exact"},
+    {name:"拉伸",commandId:"hidden"},
+  ]}];
+  const matches=searchCommands(ranked," 拉伸 ",id=>({visible:id!=="hidden",enabled:id!=="exact"}),new Set(["cut"]));
+  assert.deepEqual(matches.map(item=>item.commandId),["exact","cut","surface","thin","help"]);
+  assert.equal(matches[0].state.enabled,false,"keep the unavailable exact match ahead of unrelated actions");
   assert.equal(await registry.execute("part.pocket"), false);
   assert.equal(await registry.execute("part.revolve"), true, "entry visibility does not authorize execution");
   assert.equal(await registry.execute("unknown"), false);

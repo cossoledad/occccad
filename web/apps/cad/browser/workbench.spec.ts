@@ -138,6 +138,8 @@ test("paged component browser, folder breadcrumbs, insertion recovery and histor
   await page.getByRole("button", { name: "插入", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "插入组件", exact: true });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", {name:"Standard Components",exact:true})).toBeVisible();
+  await dialog.getByRole("button", { name: "全部文档", exact: true }).click();
   await expect(dialog.locator(".insert-document-card")).toHaveCount(12);
   await dialog.getByTitle("2", { exact: true }).click();
   await expect(dialog.locator(".insert-document-card")).toHaveCount(5);

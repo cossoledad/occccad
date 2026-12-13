@@ -85,6 +85,7 @@ export class CommandRegistry {
  completeTool(activeToolID:string):void {
   if(!this.operation?.preparing&&this.operationID&&this.declarations.get(this.operationID)?.implementation==='tool'&&activeToolID==='select'&&this.operationID!=='tool.select')this.cancel();
  }
+ get activeCommandId():string|undefined {return this.operation?.current?this.operationID:undefined;}
  declaration(id:string):CommandDeclaration|undefined{return this.declarations.get(id);}
  has(id:string):boolean{return this.commands.has(id);}
  state(id:string,invocation?:CadCommandInvocation):CadCommandState {
@@ -92,7 +93,7 @@ export class CommandRegistry {
   if(!command)return {enabled:false,visible:false,active:false};
   const declaration=this.declarations.get(id),facts=this.facts?.();
   return {enabled:(command.isEnabled?.(invocation)??true)&&(!declaration||!facts||matches(declaration.enabledWhen,facts)),
-   visible:!["debug.part","debug.assembly"].includes(id)&&(command.isVisible?.()??true)&&(!declaration||!facts||matches(declaration.visibleWhen,facts)),active:command.isActive?.()??Boolean(this.operation?.current&&this.operationID===id)};
+   visible:!["debug.part","debug.assembly"].includes(id)&&(command.isVisible?.()??true)&&(!declaration||!facts||matches(declaration.visibleWhen,facts)),active:command.isActive?.()??(this.activeCommandId===id)};
  }
  async execute(id:string,invocation?:CadCommandInvocation):Promise<boolean> {
   const command=this.commands.get(id);

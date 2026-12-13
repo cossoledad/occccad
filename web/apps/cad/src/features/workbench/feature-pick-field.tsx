@@ -1,17 +1,18 @@
 import {Button,Input,Tooltip} from 'antd';
-import {AimOutlined,CloseOutlined,DownOutlined,RightOutlined,SwapOutlined} from '@ant-design/icons';
+import {AimOutlined,CheckOutlined,CloseOutlined,DownOutlined,RightOutlined,SelectOutlined,SwapOutlined} from '@ant-design/icons';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import type {SelectionItem} from '../../types';
 import {CommandField,useCommandForm} from '../../cad/overlay/command-form';
 
 export type FeaturePickItem={key:string;value:ReactNode;actionLabel?:string;searchText?:string;detail?:ReactNode;error?:boolean;state?:string;active?:boolean;disabled?:boolean;selections?:SelectionItem[];onLocate?:()=>void;onSelect?:()=>void;onActivate?:()=>void;onClear?:()=>void;actions?:ReactNode;settings?:ReactNode};
-type Props={onSelect?:()=>void;onHover?:(active:boolean)=>void;compact?:boolean;label:string;value?:ReactNode;active:boolean;disabled?:boolean;onActivate?:()=>void;onCancel?:()=>void;onClear?:()=>void;onLocate?:()=>void;mode?:'single'|'multiple'|'ordered';selected?:boolean;selections?:SelectionItem[];detail?:ReactNode;error?:ReactNode;actions?:ReactNode;children?:ReactNode;items?:FeaturePickItem[]};
+type Props={pickHint?:string;onSelect?:()=>void;onHover?:(active:boolean)=>void;compact?:boolean;label:string;value?:ReactNode;active:boolean;disabled?:boolean;onActivate?:()=>void;onCancel?:()=>void;onClear?:()=>void;onLocate?:()=>void;mode?:'single'|'multiple'|'ordered';selected?:boolean;selections?:SelectionItem[];detail?:ReactNode;error?:ReactNode;actions?:ReactNode;children?:ReactNode;items?:FeaturePickItem[]};
 
 /** One reference field. Collections have bounded compact rows, retaining the
  * owning command's accepted identities, ordering and replacement session. */
-export function FeaturePickField({onSelect,onHover,compact=false,label,value,active,disabled,onActivate,onCancel,onClear,onLocate,selected,mode='single',selections,detail,error,actions,children,items}:Props){
+export function FeaturePickField({pickHint,onSelect,onHover,compact=false,label,value,active,disabled,onActivate,onCancel,onClear,onLocate,selected,mode='single',selections,detail,error,actions,children,items}:Props){
  const form=useCommandForm(),[expanded,setExpanded]=useState(true),[query,setQuery]=useState(''),[settings,setSettings]=useState<string>();const rows=useRef<HTMLDivElement>(null);
  const hasValue=selected??Boolean(onClear||selections?.length),cancel=()=>onCancel?onCancel():form.cancelPick?.();
+ const canEnd=!!(onCancel||form.cancelPick);
  const locate=(callback:(()=>void)|undefined,picks?:SelectionItem[])=>callback||picks?.length&&form.locate?()=>{cancel();if(callback)callback();else if(picks)form.locate?.(picks)}:undefined;
  const busyItem=items?.find(item=>item.active),invalid=items?.filter(item=>item.error).length??0,invalidToken=items?.filter(item=>item.error).map(item=>item.key).join('|');
  useEffect(()=>{if(busyItem){setExpanded(true);setQuery('')}},[busyItem?.key]);
@@ -22,9 +23,11 @@ export function FeaturePickField({onSelect,onHover,compact=false,label,value,act
  if(items!==undefined){
   const visible=items.filter(item=>item.active||item.error||!query.trim()||(item.searchText??[typeof item.value==='string'?item.value:'',typeof item.detail==='string'?item.detail:''].join(' ')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <div role="group" aria-label={label} className={`feature-pick-field feature-pick-collection ${active||busyItem?'is-active':''}`} data-pick-active={active||!!busyItem||undefined}>
-   <div className="feature-pick-collection-heading"><strong>{label}</strong>{items.length>0&&<span className="feature-pick-count">{items.length} 项</span>}{invalid>0&&<span className="command-field-error">{invalid} 项待修复</span>}
+   <div className="feature-pick-collection-heading"><strong>{label}</strong>{active&&!items.length&&<small className="feature-pick-hint">{pickHint??"选取中…"}</small>}{items.length>0&&<span className="feature-pick-count">{items.length} 项</span>}{invalid>0&&<span className="command-field-error">{invalid} 项待修复</span>}
     <div className="feature-pick-actions">
-     {onActivate&&<Button size="small" aria-label={`选择${label}`} aria-pressed={active} type={active?'primary':'default'} disabled={disabled} onClick={active&&items.length?cancel:onActivate}>{active&&items.length?'完成':items.length?'增减':`选择${label}`}</Button>}
+     {onActivate&&(!active||canEnd)&&(active&&!items.length
+       ?compactAction(`选择${label}`,'结束选取',<CheckOutlined/>,cancel,false,true)
+       :<Button size="small" aria-label={`选择${label}`} aria-pressed={active} type={active?'text':'default'} disabled={disabled} onClick={active?cancel:onActivate}>{active?'完成':items.length?'增减':'选择'}</Button>)}
      {onClear&&compactAction(`移除${label}`,'清空',<CloseOutlined/>,()=>{cancel();onClear()})}
      {items.length>0&&compactAction(`${expanded?'收起':'展开'}${label}`,expanded?'收起':'展开',expanded?<DownOutlined/>:<RightOutlined/>,()=>setExpanded(v=>!v))}{actions}
     </div>
@@ -51,14 +54,25 @@ export function FeaturePickField({onSelect,onHover,compact=false,label,value,act
   </div>;
  }
  const locateSingle=locate(onLocate,selections);
- return <div className={`feature-pick-field ${compact?'is-compact':''} ${active?'is-active':''}`} data-pick-active={active||undefined}>
+ const activate=disabled||active?undefined:onActivate;
+ const selectValue=disabled?undefined:onSelect??activate;
+ const placeholder=!hasValue&&!error;
+ const text=placeholder&&(!value||value===`选择${label}`)?active?pickHint??"选取中…":"点击选择":value||`选择${label}`;
+ return <div className={`feature-pick-field ${compact?'is-compact':''} ${placeholder?'is-empty':''} ${active?'is-active':''}`} data-pick-active={active||undefined}>
   <CommandField label={label} width="selection" error={error}>
-   <div className="feature-pick-content"><span className="feature-pick-value" role={onSelect?"button":undefined} tabIndex={onSelect?0:undefined} aria-label={onSelect?`高亮${label}`:undefined} onClick={onSelect} onMouseEnter={()=>onHover?.(true)} onMouseLeave={()=>onHover?.(false)} onKeyDown={e=>{if(onSelect&&!e.nativeEvent.isComposing&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();onSelect()}}} title={typeof value==='string'?value:undefined}>{value||`选择${label}`}</span>
+   <div className="feature-pick-content">
+    <span className="feature-pick-value" role={selectValue?'button':undefined} tabIndex={selectValue?0:undefined}
+     aria-label={selectValue&&onSelect?`高亮${label}`:activate?`指定${label}`:undefined} onClick={selectValue}
+     onMouseEnter={()=>onHover?.(true)} onMouseLeave={()=>onHover?.(false)}
+     onKeyDown={event=>{if(selectValue&&!event.nativeEvent.isComposing&&(event.key==='Enter'||event.key===' ')){event.preventDefault();event.stopPropagation();selectValue()}}}
+     title={typeof text==='string'?text:undefined}>{text}</span>
     {detail&&<small className="feature-pick-detail">{detail}</small>}
     <div className="feature-pick-actions">
-     {compact?<>{locateSingle&&compactAction(`定位${label}`,'定位',<AimOutlined/>,locateSingle,!hasValue)}{onActivate&&compactAction(`选择${label}`,active?'取消选择':hasValue?'更换':'选择',<SwapOutlined/>,active?cancel:onActivate,false,active)}{onClear&&compactAction(`移除${label}`,'移除',<CloseOutlined/>,()=>{cancel();onClear()})}{actions}</>:<>{locateSingle&&<Button size="small" disabled={disabled||!hasValue} aria-label={`定位${label}`} onClick={locateSingle}>定位</Button>}
-     {onActivate&&<Button size="small" disabled={disabled} aria-label={`选择${label}`} aria-pressed={active} type={active?'primary':'default'} onClick={active?cancel:onActivate}>{active?'取消选择':hasValue?mode==='single'?'更换':'增减':'选择'}</Button>}
-     {onClear&&<Button size="small" disabled={disabled} aria-label={`移除${label}`} onClick={()=>{cancel();onClear()}}>清除</Button>}{actions}</>}
+     {locateSingle&&compactAction(`定位${label}`,'定位',<AimOutlined/>,locateSingle,!hasValue)}
+     {onActivate&&(!active||canEnd)&&compactAction(`选择${label}`,active?'结束选取':hasValue?'更换':'选择',
+       active?<CheckOutlined/>:hasValue?<SwapOutlined/>:<SelectOutlined/>,active?cancel:onActivate,false,active)}
+     {onClear&&compactAction(`移除${label}`,'移除',<CloseOutlined/>,()=>{cancel();onClear()})}
+     {actions}
     </div>
    </div>{children}
   </CommandField>

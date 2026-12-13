@@ -513,6 +513,11 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
             if(regionReplacement&&ids.includes(selection.regionId)&&regionReplacement!==selection.regionId){setError("该区域已在输入中，请选择其他区域或明确移除失效项");return;}
             const next=regionReplacement?ids.map(id=>id===regionReplacement?selection.regionId:id):ids.includes(selection.regionId)?ids.filter(id=>id!==selection.regionId):[...ids,selection.regionId];
             edit({profile:selection.featureId,profileMemberSlot:undefined,profileSelection:{mode:"REGIONS",regionIds:next}});setRegionReplacement(undefined);if(regionReplacement)setRole(undefined);
+            else if(!ids.length&&candidate.regions.length===1){
+                // A sole region completes the profile. Keep multi-region picking open for holes and partitions.
+                if(feature.type==="REVOLVE"&&!draft.axisEntityId&&!draft.axisReference)setRole("axis");
+                else if(sweep&&!draft.sweep?.path.geometry&&!draft.sweep?.path.entityIds.length)setRole("geometry");
+            }
             return;
         }
         if (chosenRole === "profile") {
@@ -750,7 +755,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
           <Segmented value={follow??"EXACT"} options={[{value:"EXACT",label:"逐条"},{value:"CONTINUOUS",label:"连续链",disabled:ids.length!==1},{value:"TANGENT",label:"相切链",disabled:ids.length!==1}]}
             onChange={m=>onChange(m==="EXACT"?undefined:m as import('../../types').ChainFollow)}/>
           {follow&&resolvedMembers&&<small>已连接 {resolvedMembers.length} 条曲线 · </small>}
-          <small>{follow?sweep?"从所选首段跟随后续曲线，保持截面起点":"从所选曲线向两端跟随增删":ids.length!==1?"选择一条基准曲线可启用动态跟随":""}</small>
+          {(follow||ids.length>1)&&<small>{follow?sweep?"从首段向后跟随，保持截面起点":"向两端跟随曲线增删":"动态跟随需单选基准曲线"}</small>}
         </CommandField>;
     const chainField = draft.thinWall&&thinChains&&<FeaturePickField label={rib?"筋中心线":"薄壁线链"} mode="multiple" active={role==='geometry'&&!thinReplacement} onActivate={()=>{setThinReplacement(undefined);setRole('geometry')}} onClear={draft.thinWall.entityIds?.length?()=>editThin({entityIds:[],directions:undefined}):undefined} items={(draft.thinWall.entityIds??[]).map((id,i)=>{
      const entity=upstream.find(f=>f.id===draft.profile&&!f.suppressed)?.sketch?.entities.find(e=>e.id===id&&!e.suppressed);
@@ -790,30 +795,36 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
         });
         edit({filletStations:[...stations,{position,radius:draft.length||1}].sort((a,b)=>a.position-b.position)});
     };
-    return <DimensionSources.Provider value={upstream}><CommandDialog setPreviewField={preview.setPreviewField} id="solid-feature-editor" open title={`${feature.id ? "编辑" : "创建"} ${rib?"加强筋":solidFeatureNames[feature.type] ?? feature.type}`} size="S" confirmText={feature.id?"保存":"创建"} onClose={onClose} onCancelPick={cancelPick} commandStatus={<CommandStatus pending={!!binding||loadingInput||preview.pending}/>} onConfirm={apply} confirmLoading={committing} confirmDisabled={!input || !preview.ready || committing}>
+    const createProfile=onSketch&&<Button size="small" disabled={committing||!!binding} onClick={()=>onSketch(sketchDraft())}>新建草图</Button>;
+    const inlineProfile=!draft.profile&&!rib;
+    const hasPath=!!(draft.sweep?.path.geometry||draft.sweep?.path.entityIds.length);
+    const createPath=onSketch&&<Button size="small" disabled={committing} onClick={()=>onSketch({...sketchDraft(),inputRole:'SWEEP_PATH'})}>创建路径草图</Button>;
+    const previewStatus=binding||loadingInput||preview.pending ? <CommandStatus pending/> :
+      preview.result?.artifact&&<div className="solid-preview-summary" role="status">
+        <span>{preview.repairRequired?.length?"当前步骤":({NEW_BODY:"新实体",ADD:"加料",REMOVE:"切除",INTERSECT:"交集"} as Record<string,string>)[draft.operation??""]??"预览"}</span>
+        <span title={preview.result.resultBodyName}>{preview.result.resultBodyName} · {preview.result.artifact.topology.solids} 个实体</span>
+        {!!preview.repairRequired?.length&&<span>下游需要修复</span>}
+      </div>;
+    return <DimensionSources.Provider value={upstream}><CommandDialog setPreviewField={preview.setPreviewField} id="solid-feature-editor" open title={`${feature.id ? "编辑" : "创建"} ${rib?"加强筋":solidFeatureNames[feature.type] ?? feature.type}`} size="S" confirmText={feature.id?"保存":"创建"} onClose={onClose} onCancelPick={cancelPick} headerStatus={previewStatus}
+    secondaryActions={onCreated&&<><label className="solid-continuous"><input type="checkbox" disabled={committing} checked={keepCreating} onChange={event=>setKeepCreating(event.target.checked)}/>连续创建</label>{inherited&&<small>已沿用尺寸</small>}</>}
+    onConfirm={apply} confirmLoading={committing} confirmDisabled={!input || !preview.ready || committing}>
   <fieldset disabled={committing} aria-busy={loadingInput} onBlurCapture={feedback.onBlurCapture} className="instance-pattern-fields feature-input-fields">
-   {onCreated&&<label style={{display:"flex",alignItems:"center",gap:6}}><input type="checkbox" checked={keepCreating} onChange={event=>setKeepCreating(event.target.checked)}/>连续创建{inherited&&<small>已沿用尺寸，请指定新输入</small>}</label>}
    {modifier&&input&&!!preview.failure&&validRevision&&!binding&&<ModifierIsolation
       view={view} command={input} failure={preview.failure} members={picks}
       exclude={ids=>{setPicks(current=>current.filter(p=>!ids.has(p.id)));setReplacement(undefined);}}/>}
    {modifier&&input&&!!preview.failure&&validRevision&&!boundSlot(angular?"angle":"length")&&<ModifierRecovery view={view} command={input} failure={preview.failure} text={angular?angle:length} unit={unit} adopt={angular?setAngle:setLength}/>}
    {!modifier&&!rib&&(draft.operation==="REMOVE"||draft.operation==="ADD")&&<MaterialScopeField view={view} feature={draft} upstream={upstream} result={preview.result} onChange={materialScope=>edit({materialScope})}/>}
    {preview.result?.memberChanges?.filter(c=>c.role==="实体边").map(c=><small role="status" key={c.featureId}>{c.name} · 动态边集新增 {c.added?.length??0} 条，移除 {c.removed?.length??0} 条</small>)}
-   {preview.result?.artifact&&<div className="solid-preview-summary" role="status">
-    <span>{preview.repairRequired?.length?"当前步骤":({NEW_BODY:"新实体",ADD:"加料",REMOVE:"切除",INTERSECT:"交集"} as Record<string,string>)[draft.operation??""]??"预览"}</span>
-    {preview.result.resultBodyName} · {preview.result.artifact.topology.solids} 个实体
-    {preview.repairRequired?.length?" · 下游需要修复":""}
-   </div>}
    {rib&&chainField}
    {thinChains&&chainMode(draft.thinWall?.follow,draft.thinWall?.entityIds??[],follow=>editThin({follow}))}
    {faceMode&&<FeaturePickField label="轮廓面" active={role==="face"} selected={!!draft.profileFace}
       value={faceResolution&&faceResolution.status!=="RESOLVED"?inputStatusText(faceResolution):draft.profileFace?"已选平面 · 保留内孔":"选择实体平面"}
       selections={faceVisual?[faceVisual]:[]} disabled={loadingInput||!!binding} onActivate={()=>setRole("face")}
       onClear={draft.profileFace?()=>{edit({profileFace:undefined});setFaceResolution(undefined);setFaceVisual(undefined);setRole("face")}:undefined}/>}
-   {!faceMode && !rib && !modifier && !loft && !hole && <FeaturePickField mode={explicitRegions?"multiple":"single"} label="轮廓" value={draft.profile ? name(draft.profile) : explicitRegions?"选择闭合区域":"选择草图"} selected={!!draft.profile} selections={highlights.filter(s=>s.kind==='sketch'||s.kind==='profile-region'&&s.featureId===draft.profile)} items={explicitRegions?regionIDs.map((id,i)=>({key:id,actionLabel:`区域 ${i+1}`,value:`${name(draft.profile!)} / 区域 ${i+1}`,state:availableRegionIDs.includes(id)?'RESOLVED':'MISSING',error:!availableRegionIDs.includes(id),detail:availableRegionIDs.includes(id)?profileAnalysis?.regionViews?.some(r=>r.id===id&&r.interior)?'内区 · 与周围区域合选会填孔':profileAnalysis?.regionViews?.find(r=>r.id===id)?.holes?.length?'保留内孔':undefined:profileAnalysisError?'上游草图不可用':'区域已失效',active:role==='profile-region'&&regionReplacement===id,selections:highlights.filter(s=>s.kind==='profile-region'&&s.featureId===draft.profile&&s.regionId===id),onActivate:()=>{setRegionReplacement(id);setRole('profile-region')},onClear:()=>{edit({profileSelection:{mode:'REGIONS',regionIds:regionIDs.filter(r=>r!==id)}});setRegionReplacement(undefined)}})):undefined} active={role === profileRole&&!regionReplacement&&!extraPick} onActivate={() => {setSweepPickingSketch(false);setRole(profileRole)}} onClear={draft.profile ? () => {edit({ profile: undefined,profileMemberSlot:undefined,profileSelection:explicitRegions?{mode:"REGIONS",regionIds:[]}:draft.profileSelection });setRegionReplacement(undefined);} : undefined} actions={regionActions}
+   {!faceMode && !rib && !modifier && !loft && !hole && <FeaturePickField mode={explicitRegions?"multiple":"single"} label="轮廓" pickHint="选择闭合区域" value={draft.profile ? name(draft.profile) : explicitRegions?"选择闭合区域":"选择草图"} selected={!!draft.profile} selections={highlights.filter(s=>s.kind==='sketch'||s.kind==='profile-region'&&s.featureId===draft.profile)} items={explicitRegions?regionIDs.map((id,i)=>({key:id,actionLabel:`区域 ${i+1}`,value:`${name(draft.profile!)} / 区域 ${i+1}`,state:availableRegionIDs.includes(id)?'RESOLVED':'MISSING',error:!availableRegionIDs.includes(id),detail:availableRegionIDs.includes(id)?profileAnalysis?.regionViews?.some(r=>r.id===id&&r.interior)?'内区 · 与周围区域合选会填孔':profileAnalysis?.regionViews?.find(r=>r.id===id)?.holes?.length?'保留内孔':undefined:profileAnalysisError?'上游草图不可用':'区域已失效',active:role==='profile-region'&&regionReplacement===id,selections:highlights.filter(s=>s.kind==='profile-region'&&s.featureId===draft.profile&&s.regionId===id),onActivate:()=>{setRegionReplacement(id);setRole('profile-region')},onClear:()=>{edit({profileSelection:{mode:'REGIONS',regionIds:regionIDs.filter(r=>r!==id)}});setRegionReplacement(undefined)}})):undefined} active={role === profileRole&&!regionReplacement&&!extraPick} onActivate={() => {setSweepPickingSketch(false);setRole(profileRole)}} onClear={draft.profile ? () => {edit({ profile: undefined,profileMemberSlot:undefined,profileSelection:explicitRegions?{mode:"REGIONS",regionIds:[]}:draft.profileSelection });setRegionReplacement(undefined);} : undefined} actions={inlineProfile?createProfile:regionActions}
      detail={explicitRegions&&innerCount>0 ? <span role="status">已选 {innerCount} 个内区，与周围区域合选会填孔</span> : undefined}/>}
    {!modifier&&!loft&&!hole&&<>
-    {!faceMode&&onSketch&&<CommandField label="输入草图" width="content">{draft.profile&&<Button size="small" disabled={!upstream.some(f=>f.id===draft.profile&&f.sketch)||committing||!!binding} onClick={()=>onSketch(sketchDraft(),draft.profile)}>编辑草图</Button>}{<Button size="small" disabled={committing||!!binding} onClick={()=>onSketch(sketchDraft())}>新建草图</Button>}</CommandField>}
+    {!faceMode&&onSketch&&!inlineProfile&&<CommandField label="输入草图" width="content">{draft.profile&&<Button size="small" disabled={!upstream.some(f=>f.id===draft.profile&&f.sketch)||committing||!!binding} onClick={()=>onSketch(sketchDraft(),draft.profile)}>编辑草图</Button>}{createProfile}</CommandField>}
     {!rib&&<CommandField label="轮廓范围" width="content">
       <Segmented value={faceMode?"FACE":explicitRegions?"REGIONS":"WHOLE_SKETCH"}
         options={[{value:"REGIONS",label:"选定区域"},{value:"WHOLE_SKETCH",label:"整张草图"},...(linear&&!draft.thinWall?[{value:"FACE",label:"实体面"}]:[])]}
@@ -851,13 +862,13 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
 
    </>}
    {sweep&&draft.sweep&&<>
-    {!draft.sweep.path.geometry&&<FeaturePickField label="路径草图" value={draft.sweep.path.sketchId?name(draft.sweep.path.sketchId):'选择草图'} selected={!!draft.sweep.path.sketchId} active={role==='profile'&&sweepPickingSketch} onActivate={()=>{setSweepPickingSketch(true);setSweepReplacement(undefined);setRole('profile')}} onClear={draft.sweep.path.sketchId?()=>editSweep({path:{sketchId:'',entityIds:[]}}):undefined}/>}
-    <FeaturePickField label={draft.sweep.path.geometry?"路径":"路径曲线"} mode={draft.sweep.path.geometry?"single":"multiple"} value={draft.sweep.path.geometry?geometryInputName(view,draft.sweep.path.geometry):`${draft.sweep.path.entityIds.length} 条曲线`} selected={!!draft.sweep.path.geometry||!!draft.sweep.path.entityIds.length} active={role==='geometry'&&!sweepReplacement} onActivate={()=>{setSweepPickingSketch(false);setSweepReplacement(undefined);setRole('geometry')}} onClear={draft.sweep.path.geometry||draft.sweep.path.entityIds.length?()=>editSweep({path:{sketchId:"",entityIds:[]}}):undefined} items={draft.sweep.path.geometry?undefined:draft.sweep.path.entityIds.map((id,i)=>{
+    {!draft.sweep.path.geometry&&<FeaturePickField label="路径草图" actions={!draft.sweep.path.sketchId&&createPath} value={draft.sweep.path.sketchId?name(draft.sweep.path.sketchId):'选择草图'} selected={!!draft.sweep.path.sketchId} active={role==='profile'&&sweepPickingSketch} onActivate={()=>{setSweepPickingSketch(true);setSweepReplacement(undefined);setRole('profile')}} onClear={draft.sweep.path.sketchId?()=>editSweep({path:{sketchId:'',entityIds:[]}}):undefined}/>}
+    <FeaturePickField label={draft.sweep.path.geometry?"路径":"路径曲线"} pickHint="直接选择曲线" mode={draft.sweep.path.geometry?"single":"multiple"} value={draft.sweep.path.geometry?geometryInputName(view,draft.sweep.path.geometry):`${draft.sweep.path.entityIds.length} 条曲线`} selected={!!draft.sweep.path.geometry||!!draft.sweep.path.entityIds.length} active={role==='geometry'&&!sweepReplacement} onActivate={()=>{setSweepPickingSketch(false);setSweepReplacement(undefined);setRole('geometry')}} onClear={draft.sweep.path.geometry||draft.sweep.path.entityIds.length?()=>editSweep({path:{sketchId:"",entityIds:[]}}):undefined} items={draft.sweep.path.geometry?undefined:draft.sweep.path.entityIds.map((id,i)=>{
      const entity=upstream.find(f=>f.id===draft.sweep!.path.sketchId&&!f.suppressed)?.sketch?.entities.find(e=>e.id===id&&!e.suppressed);
      return {key:id,actionLabel:`路径曲线 ${i+1}`,value:entity?.name??`曲线 ${i+1}`,state:entity?'RESOLVED':'MISSING',error:!entity,active:role==='geometry'&&sweepReplacement===id,selections:highlights.filter(s=>s.kind==='visual'&&s.entityId===id),onActivate:()=>{setSweepReplacement(id);setRole('geometry')},onClear:()=>editSweep({path:{...draft.sweep!.path,entityIds:draft.sweep!.path.entityIds.filter(value=>value!==id),direction:draft.sweep!.path.direction?.entityId===id?undefined:draft.sweep!.path.direction}})};
     })}/>
-    {!draft.sweep.path.geometry&&chainMode(draft.sweep.path.follow,draft.sweep.path.entityIds,follow=>editSweep({path:{...draft.sweep!.path,follow,direction:undefined}}))}
-    <CommandField label="路径方向" width="content"><Switch aria-label="反转扫掠路径" checked={draft.sweep.path.reversed} onChange={reversed=>editSweep({path:{...draft.sweep!.path,reversed}})}/>{!draft.sweep.path.geometry&&<Button size="small" onClick={()=>editSweep({path:{...draft.sweep!.path,direction:undefined}})}>重设路径起点</Button>}</CommandField>
+    {hasPath&&!draft.sweep.path.geometry&&chainMode(draft.sweep.path.follow,draft.sweep.path.entityIds,follow=>editSweep({path:{...draft.sweep!.path,follow,direction:undefined}}))}
+    {hasPath&&<CommandField label="反转路径" width="content"><Switch aria-label="反转扫掠路径" checked={draft.sweep.path.reversed} onChange={reversed=>editSweep({path:{...draft.sweep!.path,reversed}})}/>{draft.sweep.path.direction&&<Button size="small" onClick={()=>editSweep({path:{...draft.sweep!.path,direction:undefined}})}>重设路径起点</Button>}</CommandField>}
     <CommandField label="截面定位" width="content">
      <Segmented value={draft.sweep.alignProfile?"START":"ORIGINAL"} options={[{value:"ORIGINAL",label:"原位"},{value:"START",label:"对齐路径起点"}]}
        onChange={mode=>editSweep({alignProfile:mode==="START"})}/>
@@ -866,9 +877,9 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
     <CommandField label="截面姿态" width="content"><Segmented value={draft.sweep.frameMode} options={[{value:'CORRECTED_FRENET',label:'修正标架'},{value:'FRENET',label:'曲率标架'},{value:'FIXED',label:'固定姿态'}]} onChange={value=>editSweep({frameMode:value as NonNullable<Feature['sweep']>['frameMode']})}/></CommandField>
     {draft.sweep.frameMode==="FIXED"&&<small>截面保持平行。适用于沿初始方向持续前进的光滑直线或圆弧，截面不能含内孔。</small>}
     {draft.sweep.frameMode!=="FIXED"&&!draft.sweep.path.geometry&&<CommandField label="路径转角" width="content"><Segmented value={draft.sweep.cornerMode} options={[{value:'MITER',label:'直线斜接'},{value:'G1_ONLY',label:'仅光滑连接'}]} onChange={value=>editSweep({cornerMode:value as NonNullable<Feature['sweep']>['cornerMode']})}/></CommandField>}
-    {onSketch&&<Button size="small" disabled={committing||!!binding||!draft.sweep.path.geometry&&!draft.sweep.path.entityIds.length}
+    {onSketch&&hasPath&&<Button size="small" disabled={committing||!!binding}
      onClick={()=>onSketch({...sketchDraft(),inputRole:"SWEEP_NORMAL"})}>在路径起点新建截面</Button>}
-    {onSketch&&!draft.sweep.path.geometry&&<CommandField label="路径输入" width="content"><Button size="small" disabled={!draft.sweep.path.sketchId||committing} onClick={()=>onSketch({...sketchDraft(),inputRole:'SWEEP_PATH'},draft.sweep!.path.sketchId)}>编辑路径草图</Button><Button size="small" disabled={committing} onClick={()=>onSketch({...sketchDraft(),inputRole:'SWEEP_PATH'})}>创建路径草图</Button></CommandField>}
+    {onSketch&&!draft.sweep.path.geometry&&draft.sweep.path.sketchId&&<CommandField label="路径输入" width="content"><Button size="small" disabled={committing} onClick={()=>onSketch({...sketchDraft(),inputRole:'SWEEP_PATH'},draft.sweep!.path.sketchId)}>编辑路径草图</Button>{createPath}</CommandField>}
    </>}
    {insertion&&<CommandField label="插入位置" width="expression"><span>{insertion.label} 之后</span></CommandField>}
    {hole&&<>
@@ -880,14 +891,16 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
       <Select aria-label="定位草图" value={group.sketchId||undefined} placeholder="选择来源草图" options={upstream.filter(s=>s.sketch&&!s.suppressed).map(s=>({value:s.id,label:s.name}))} onChange={id=>setGroup(group.kind,id)}/>
       <small>{holeRefs.length} 个孔位 · 跟随增删，排除构造和投影元素</small>
     </CommandField>:<>
-    <CommandField label="多点孔组" width="option"><Switch aria-label="多点孔组" checked={!!draft.holePoints} disabled={committing||!!draft.holePoints&&draft.holePoints.length>1} onChange={group=>{edit(group?{holePoints:draft.holePoint?[draft.holePoint]:[],holePoint:undefined}:{holePoint:draft.holePoints?.[0],holePoints:undefined});setPointResolution(undefined);setRole('point')}}/></CommandField>
-    <FeaturePickField label="定位点" mode={draft.holePoints?'multiple':'single'} value={draft.holePoints?`${holeRefs.length} 个定位点`:draft.holePoint?holeReady?`${draft.holePoint.geometry?geometryInputName(view,draft.holePoint.geometry):name(draft.holePoint.sketchId)} · 已选择定位点`:pointResolution?inputStatusText(pointResolution):'原定位点已失效':'选择定位点'} selected={!!holeRefs.length} selections={highlights} active={role==='point'&&!holeReplacement} onActivate={()=>{setHoleReplacement(undefined);setRole('point')}} onClear={holeRefs.length?()=>{pointReplaced.current=true;edit(draft.holePoints?{holePoints:[]}:{holePoint:undefined});setPointResolution(undefined)}:undefined}
+    <FeaturePickField label="定位点" pickHint="选择点或圆心" mode={draft.holePoints?'multiple':'single'} value={draft.holePoints?`${holeRefs.length} 个定位点`:draft.holePoint?holeReady?`${draft.holePoint.geometry?geometryInputName(view,draft.holePoint.geometry):name(draft.holePoint.sketchId)} · 已选择定位点`:pointResolution?inputStatusText(pointResolution):'原定位点已失效':'选择定位点'} selected={!!holeRefs.length} selections={highlights} active={role==='point'&&!holeReplacement} onActivate={()=>{setHoleReplacement(undefined);setRole('point')}} onClear={holeRefs.length?()=>{pointReplaced.current=true;edit(draft.holePoints?{holePoints:[]}:{holePoint:undefined});setPointResolution(undefined)}:undefined}
       items={draft.holePoints?.map((p,i)=>({key:holeKey(p),actionLabel:`孔位 ${i+1}`,value:`${p.geometry?geometryInputName(view,p.geometry):name(p.sketchId)} / 孔位 ${i+1}`,state:validHoleRef(p)?'RESOLVED':'MISSING',error:!validHoleRef(p),active:role==='point'&&holeReplacement===holeKey(p),onActivate:()=>{setHoleReplacement(holeKey(p));setRole('point')},onClear:()=>{pointReplaced.current=true;edit({holePoints:draft.holePoints!.filter(q=>holeKey(q)!==holeKey(p))});setPointResolution(undefined)}}))}/>
     </>}
-    {onSketch&&<CommandField label="孔位草图" width="content">
+    {(!group||onSketch)&&<div className="solid-inline-options">
+     {!group&&<span>多点孔组<Switch aria-label="多点孔组" checked={!!draft.holePoints} disabled={committing||!!draft.holePoints&&draft.holePoints.length>1} onChange={group=>{edit(group?{holePoints:draft.holePoint?[draft.holePoint]:[],holePoint:undefined}:{holePoint:draft.holePoints?.[0],holePoints:undefined});setPointResolution(undefined);setRole('point')}}/></span>}
+     {onSketch&&<>
      {holeSource&&<Button size="small" disabled={!upstream.some(s=>s.id===holeSource&&s.sketch)} onClick={()=>onSketch(sketchDraft(),holeSource)}>编辑定位草图</Button>}
      <Button size="small" onClick={()=>onSketch({...sketchDraft(),inputRole:"HOLE_GROUP"})}>新建{group?.kind==="CIRCLE"?"圆心":"定位点"}草图</Button>
-    </CommandField>}
+     </>}
+    </div>}
     {(holeRefs.some(p=>!!p.geometry)||draft.holeDirection)&&<FeaturePickField label="孔轴方向" value={draft.holeDirection?geometryInputName(view,draft.holeDirection):'选择轴、直线或平面'} selected={!!draft.holeDirection} active={role==='direction'} onActivate={()=>setRole('direction')} onClear={draft.holeDirection?()=>edit({holeDirection:undefined}):undefined}/>}
     <FeaturePickField label="目标实体" value={view.part?.bodies.find(b=>b.id===draft.bodyId)?.name??"选择实体"} disabled={!!feature.id} selected={!!draft.bodyId} active={role==="body"} onActivate={()=>setRole("body")} onClear={!feature.id&&draft.bodyId?()=>edit({bodyId:undefined}):undefined}/>
     <CommandField label="孔型" width="content"><Segmented value={draft.holeKind??'SIMPLE'} options={[{value:'SIMPLE',label:'普通孔'},{value:'COUNTERBORE',label:'圆柱沉孔'},{value:'COUNTERSINK',label:'锥沉孔'}]} onChange={kind=>edit({holeKind:kind as Feature['holeKind']})}/></CommandField>
@@ -899,11 +912,14 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
     {!draft.holeStandard&&<CommandField actions={<ContextInputSource view={view} binding={boundSlot("diameter")}/>}  label={<>直径</>} unit={unit} width="expression"><ParameterReferenceInput value={diameter} disabled={committing||!!boundSlot("diameter")} onChange={setDiameter} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
     <CommandField  label={<>终止</>} width="content"><Segmented value={draft.extent} options={[{value:"BLIND",label:"平底盲孔"},{value:"THROUGH_ALL",label:"单向贯穿"},{value:"TO_PLANE",label:"平面"},{value:"TO_NEXT",label:"下一面"},{value:"TO_LAST",label:"最后面"},{value:"TO_SURFACE",label:"曲面"}]} onChange={extent=>{edit({extent:extent as Feature["extent"],terminationSurface:undefined,terminationPlane:undefined,terminationPlaneId:undefined});setTerminationResolution(undefined);setTerminationLoadError(undefined);setTerminationVisual(undefined);setRole(extent==="TO_PLANE"||extent==="TO_SURFACE"?"plane":undefined);}}/></CommandField>
     {draft.extent==="BLIND"&&<CommandField actions={<ContextInputSource view={view} binding={boundSlot("depth")}/>}  label={<>深度</>} unit={unit} width="expression"><ParameterReferenceInput value={depth} disabled={committing||!!boundSlot("depth")} onChange={setDepth} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
+    <div className="solid-inline-options">
+     <span>反向<Switch aria-label="反向" checked={draft.reversed} disabled={committing} onChange={reversed=>edit({reversed})}/></span>
+     {draft.extent==='BLIND'&&<span>钻尖<Switch aria-label="锥形钻尖" checked={!!draft.drillTipAngle} onChange={enabled=>edit({drillTipAngle:enabled?118:undefined,depthConvention:enabled?'CYLINDER':undefined})}/></span>}
+     <span>螺纹工程标注<Switch aria-label="螺纹工程标注" checked={!!draft.thread} onChange={enabled=>edit({thread:enabled?{mode:'ANNOTATION',designation:'M6x1',hand:'RIGHT',majorDiameter:6,pitch:1,depth:5}:undefined})}/></span>
+    </div>
     {draft.extent==='BLIND'&&<>
-     <CommandField label="钻尖" width="option"><Switch aria-label="锥形钻尖" checked={!!draft.drillTipAngle} onChange={enabled=>edit({drillTipAngle:enabled?118:undefined,depthConvention:enabled?'CYLINDER':undefined})}/></CommandField>
      {!!draft.drillTipAngle&&<><CommandField label="钻尖夹角（°）" width="expression"><ParameterReferenceInput value={tipAngle} onChange={setTipAngle} disabled={!!boundSlot('drillTipAngle')} parameters={view.part?.parameters??[]} onConfirm={()=>void apply()}/></CommandField><CommandField label="盲孔深度定义" width="content"><Segmented value={draft.depthConvention} options={[{value:'CYLINDER',label:'完整圆柱深度'},{value:'TIP',label:'到钻尖总深度'}]} onChange={value=>edit({depthConvention:value as 'CYLINDER'|'TIP'})}/></CommandField></>}
     </>}
-    <CommandField label="螺纹工程标注" width="option"><Switch aria-label="螺纹工程标注" checked={!!draft.thread} onChange={enabled=>edit({thread:enabled?{mode:'ANNOTATION',designation:'M6x1',hand:'RIGHT',majorDiameter:6,pitch:1,depth:5}:undefined})}/></CommandField>
     {draft.thread&&<>
      <CommandField label="螺纹规格标记" width="expression"><Input aria-label="螺纹规格标记" value={draft.thread.designation} maxLength={128} onChange={e=>edit({thread:{...draft.thread!,designation:e.target.value}})}/></CommandField>
      <CommandField label="螺纹旋向" width="content"><Segmented value={draft.thread.hand} options={[{value:'RIGHT',label:'右旋'},{value:'LEFT',label:'左旋'}]} onChange={value=>edit({thread:{...draft.thread!,hand:value as 'RIGHT'|'LEFT'}})}/></CommandField>
@@ -966,7 +982,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
    {modifier&&!splitBody&&draft.mergeScope!=="BODY"&&<FeaturePickField mode="multiple" label={wholeFace?(feature.type==='FILLET'?'圆角面':'倒角面'):pickRole==='edge'?'边集':'面集'} detail={loadingInput?'正在恢复选择…':undefined} active={role===pickRole&&!replacement} disabled={loadingInput||!!inputError||!!binding} onActivate={()=>{setReplacement(undefined);setRole(pickRole)}} onClear={!edgeSet&&edgeOrFacePicks.length&&!binding?()=>{setPicks(chamferSupport?[chamferSupport]:[]);setReplacement(undefined)}:undefined} items={edgeOrFacePicks.map((p,i)=>({key:p.id,actionLabel:`${pickRole==='edge'?'边':'面'} ${i+1}`,
     actions:draft.filletMode==="TWO_RADII"?<Button size="small" aria-label={`切换边 ${i+1} 的半径组`} aria-pressed={!!p.definition.secondaryFillet} onClick={()=>setPicks(all=>all.map(item=>item.id===p.id?{...item,definition:{...item.definition,secondaryFillet:item.definition.secondaryFillet?undefined:true}}:item))}>{p.definition.secondaryFillet?"B":"A"}</Button>:localAction(p,i),
     value:`${view.part?.features.find(f=>f.id===p.definition.sourceFeatureId)?.name??'上游几何'} / ${pickRole==='edge'?'边':'面'} ${i+1}`,state:p.resolution.status,error:p.resolution.status!=='RESOLVED',detail:p.resolution.status==='RESOLVED'?undefined:inputStatusText(p.resolution),active:role===pickRole&&replacement===p.id,selections:p.visual?[p.visual]:[],onActivate:edgeSet?undefined:()=>{setReplacement(p.id);setRole(pickRole)},onClear:edgeSet?()=>toggleExclusion(p):()=>{setPicks(previous=>previous.filter(item=>item.id!==p.id));setReplacement(undefined)}}))}/>}
-   {feature.type==="SHELL"&&!draft.reversed&&<small>点“开口”可改为保留壁并单设厚度。局部壁厚适用于凸多面体，至少保留一个开口。</small>}
+   {feature.type==="SHELL"&&!draft.reversed&&picks.length>0&&<small>凸多面体可点“开口”单设壁厚，至少保留一个开口。</small>}
    {localLabel&&picks.map((p,i)=>{
         const local=p.definition.localValue;
         if(local===undefined)return null;
@@ -1038,7 +1054,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
       })}
      </CommandField>}
     </div>}
-    <FeaturePickField mode="ordered" label="截面" active={role==='profile'&&sectionReplacement===undefined} onActivate={()=>{setSectionReplacement(undefined);setRole('profile')}} onClear={draft.sections?.length?()=>edit({sections:[]}):undefined} items={(preview.loftSections??draft.sections??[]).map((section,i)=>({
+    <FeaturePickField mode="ordered" label="截面" pickHint="按顺序选择截面" active={role==='profile'&&sectionReplacement===undefined} onActivate={()=>{setSectionReplacement(undefined);setRole('profile')}} onClear={draft.sections?.length?()=>edit({sections:[]}):undefined} items={(preview.loftSections??draft.sections??[]).map((section,i)=>({
      key:`${section.sketchId}/${section.memberSlot??''}/${JSON.stringify(section.point??'')}/${i}`,actionLabel:`截面 ${i+1}`,value:section.point?`点端 · ${section.point.geometry?geometryInputName(view,section.point.geometry):section.point.axisEntityId?view.part?.axisSystems.find(a=>a.id===section.point?.axisEntityId?.split(':')[1])?.name??'引用原点已丢失':name(section.sketchId)}`:name(section.sketchId),selections:highlights[i]?[highlights[i]]:[],active:sectionReplacement===i&&(role==='profile'||role==='point'),onActivate:()=>{setSectionReplacement(i);setRole(section.point?'point':'profile')},onClear:()=>edit({sections:draft.sections?.filter((_,j)=>j!==i)}),
      actions:<>{onSketch&&upstream.some(f=>f.id===section.sketchId&&f.sketch)&&<Button size="small" onClick={()=>onSketch({...sketchDraft(),inputRole:"LOFT_SECTION"},section.sketchId)}>编辑草图</Button>}<Button size="small" aria-label={`上移截面 ${i+1}`} disabled={!i} onClick={()=>{const sections=[...draft.sections!];[sections[i-1],sections[i]]=[sections[i],sections[i-1]];edit({sections});}}>↑</Button><Button size="small" aria-label={`下移截面 ${i+1}`} disabled={i===(draft.sections?.length??0)-1} onClick={()=>{const sections=[...draft.sections!];[sections[i+1],sections[i]]=[sections[i],sections[i+1]];edit({sections});}}>↓</Button></>,
      settings:section.point?undefined:<>
@@ -1114,7 +1130,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
     {(draft.oppositeExtent==="FINITE" || draft.extent === "TWO_SIDED" || draft.chamferMode==="TWO_DISTANCES" || draft.filletMode==="VARIABLE_MIDPOINT") && <CommandField actions={<ContextInputSource view={view} binding={boundSlot("length2")}/>}  label={draft.filletMode?"中点半径":draft.chamferMode?"第二距离":"反向长度"} unit={unit} width="expression"><ParameterReferenceInput value={second} disabled={committing||!!boundSlot("length2")} onChange={setSecond} parameters={view.part?.parameters??[]} unit={unit} onConfirm={()=>void apply()}/></CommandField>}
    </>)}
    {draft.chamferMode==="DISTANCE_ANGLE"&&<CommandField label="倒角角度" unit="°" width="expression"><ParameterReferenceInput value={angle} disabled={committing||!!boundSlot("angle")} onChange={setAngle} parameters={view.part?.parameters??[]} onConfirm={()=>void apply()}/></CommandField>}
-   {!loft && !sweep && !["CHAMFER","FILLET","SPLIT_FACE","SPLIT_BODY","MERGE_FACES"].includes(feature.type) && <CommandField  label={<>反向</>} width="option"><Switch checked={draft.reversed} disabled={committing||feature.type==="SHELL"&&picks.some(p=>p.definition.localValue!==undefined)} onChange={reversed => edit({ reversed })}/></CommandField>}
+   {!hole && !loft && !sweep && !["CHAMFER","FILLET","SPLIT_FACE","SPLIT_BODY","MERGE_FACES"].includes(feature.type) && <CommandField  label={<>反向</>} width="option"><Switch checked={draft.reversed} disabled={committing||feature.type==="SHELL"&&picks.some(p=>p.definition.localValue!==undefined)} onChange={reversed => edit({ reversed })}/></CommandField>}
    {(linear||feature.type==="REVOLVE")&&<details className="command-advanced" open={advancedOpen} onToggle={event=>setAdvancedOpen(event.currentTarget.open)}><summary>{rib?"筋截面":"更多参数"}</summary>
    {linear&&<>
       <CommandField label={rib?"筋方向":"拉伸方向"} width="content"><Segmented

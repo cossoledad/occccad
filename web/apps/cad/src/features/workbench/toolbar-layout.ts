@@ -1,7 +1,7 @@
 import type { ToolbarCatalogItem } from "../../types";
 import type { ToolbarVariantGroup } from "./toolbar-variants";
 
-export const toolbarMetrics = { rows: 2, rowHeight: 32, rowGap: 6, columnGap: 6, groupGap: 10, groupPadding: 8, arrowWidth: 22, iconWidth: 40, moreWidth: 64 } as const;
+export const toolbarMetrics = { rows: 2, rowHeight: 32, rowGap: 6, columnGap: 6, groupGap: 8, groupPadding: 8, arrowWidth: 22, iconWidth: 40, moreWidth: 64 } as const;
 export type ToolbarLayoutInput = { id: string; name: string; variants: (ToolbarVariantGroup & { displayCommandId?: string })[] };
 export type ToolbarControl = { key: string; toolbarName: string; family: ToolbarVariantGroup; items: ToolbarCatalogItem[]; width: number; iconOnly: boolean };
 export type ToolbarLayoutGroup = { id: string; name: string; label: string; sourceIds: string[]; controls: ToolbarControl[]; columns: number[]; width: number };

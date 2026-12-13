@@ -5,7 +5,7 @@ import {commandPanelWidths,type CommandPanelSize} from "../../design/visual-toke
 import { CloseOutlined } from "@ant-design/icons";
 import {createPortal} from "react-dom";
 import { App, Button } from "antd";
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent,
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent, type PropsWithChildren, type ReactNode } from "react";
 import { normalizeToolbarLayout, useUIPreferences, type ToolbarLayout, type ToolbarOrientation } from "../../state/ui-preferences";
 
@@ -98,9 +98,9 @@ export function ToolbarGroup({ children }: PropsWithChildren) {
 
 export function ToolbarSeparator() { return <span className="cad-toolbar-separator" aria-hidden />; }
 
-export function CommandDialog({ id, open, title, children, onClose, onConfirm, confirmText="确定",cancelText="取消", confirmLoading = false, confirmDisabled = false, size = "M",width:preferredWidth,footer=true,placement,onCancelPick,secondaryActions,commandStatus,setPreviewField,bodyClassName="",scrollBody=true }: PropsWithChildren<{
+export function CommandDialog({ id, open, title, children, onClose, onConfirm, confirmText="确定",cancelText="取消", confirmLoading = false, confirmDisabled = false, size = "M",width:preferredWidth,footer=true,placement,onCancelPick,secondaryActions,headerStatus,commandStatus,setPreviewField,bodyClassName="",scrollBody=true }: PropsWithChildren<{
   setPreviewField?:(field:HTMLElement|null)=>void;bodyClassName?:string;scrollBody?:boolean;id: string; open: boolean; title: ReactNode; onClose: () => void; onConfirm: () => void | Promise<void>;
-  confirmText?:string;cancelText?:string;confirmLoading?: boolean; confirmDisabled?: boolean; size?:CommandPanelSize;width?:number;footer?:boolean;placement?:'left'|'right';onCancelPick?:()=>boolean;secondaryActions?:ReactNode;commandStatus?:ReactNode;
+  confirmText?:string;cancelText?:string;confirmLoading?: boolean; confirmDisabled?: boolean; size?:CommandPanelSize;width?:number;footer?:boolean;placement?:'left'|'right';onCancelPick?:()=>boolean;secondaryActions?:ReactNode;headerStatus?:ReactNode;commandStatus?:ReactNode;
 }>) {
   const feedback=useOperationFeedback(),parentForm=useCommandForm();
   const openRef=useRef(open);openRef.current=open;
@@ -108,7 +108,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
   const savedPosition = useUIPreferences((state) => state.commandDialogPositions[id]);
   const savePosition = useUIPreferences((state) => state.setCommandDialogPosition);
   const width=preferredWidth??commandPanelWidths[size];
-  const placed=useRef(Boolean(normalizePanelPosition(savedPosition)));
+  const manuallyPlaced=useRef(Boolean(normalizePanelPosition(savedPosition)));
   const [position, setPosition] = useState(() => normalizePanelPosition(savedPosition) ?? { x: 16, y: 16 });
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -120,18 +120,21 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
   useEffect(()=>{if(open)setOverlayHost(document.querySelector<HTMLElement>('[data-command-overlay-host]')??document.body);},[open]);
   const positionRef = useRef(position); positionRef.current = position;
   const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number } | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !overlayHost || dialog.current?.parentElement !== overlayHost) return;
     const element = dialog.current;
     const parent = element.parentElement!;
+    const viewportElement=parent.querySelector<HTMLElement>(".viewport-frame");
     const keepInBounds = () => {
-      const host=parent.getBoundingClientRect(),panel=element.getBoundingClientRect();
+      const host=parent.getBoundingClientRect(),viewport=viewportElement?.getBoundingClientRect()??host;
       // DOM rectangles include CSS/browser zoom; saved positions are host-local CSS pixels.
       const scale=host.width/parent.clientWidth||1;
+      // Keep the ribbon and status bar usable. Large or very short layouts need the full host.
+      const available=viewport.height/scale-32;
+      element.style.maxHeight=scrollBody&&size!=="L"&&available>=320 ? Math.floor(available)+"px" : "";
+      const panel=element.getBoundingClientRect();
       const hostSize={width:host.width/scale,height:host.height/scale},panelSize={width:panel.width/scale,height:panel.height/scale};
-      const viewport=parent.querySelector<HTMLElement>(".viewport-frame")?.getBoundingClientRect()??host;
-      const next=placed.current?clampPanelPosition(positionRef.current,panelSize,hostSize):placement?clampPanelPosition({x:placement==='left'?16:hostSize.width-panelSize.width-16,y:(viewport.top-host.top)/scale+16},panelSize,hostSize):initialCommandPanelPosition(panelSize,hostSize,{left:(viewport.left-host.left)/scale,top:(viewport.top-host.top)/scale,width:viewport.width/scale,height:viewport.height/scale},size==="L");
-      placed.current=true;
+      const next=manuallyPlaced.current?clampPanelPosition(positionRef.current,panelSize,hostSize):placement?clampPanelPosition({x:placement==='left'?16:hostSize.width-panelSize.width-16,y:(viewport.top-host.top)/scale+16},panelSize,hostSize):initialCommandPanelPosition(panelSize,hostSize,{left:(viewport.left-host.left)/scale,top:(viewport.top-host.top)/scale,width:viewport.width/scale,height:viewport.height/scale},size==="L");
       if (next.x !== positionRef.current.x || next.y !== positionRef.current.y) {
         positionRef.current = next; setPosition(next);
       }
@@ -139,6 +142,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
     keepInBounds();
     const observer = new ResizeObserver(keepInBounds);
     observer.observe(parent); observer.observe(element);
+    if(viewportElement)observer.observe(viewportElement);
     const previousFocus = document.activeElement;
     element.querySelector<HTMLElement>(".cad-command-dialog-body input:not(:disabled):not([readonly]):not([type=hidden]), .cad-command-dialog-body textarea:not(:disabled):not([readonly]), .cad-command-dialog-body select:not(:disabled), .cad-command-dialog-body button:not(:disabled)")?.focus({preventScroll:true});
     const keyDown = (event: globalThis.KeyboardEvent) => {
@@ -153,7 +157,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
       observer.disconnect(); window.removeEventListener("keydown", keyDown);
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
-  }, [open,overlayHost,size,preferredWidth,placement]);
+  }, [open,overlayHost,size,preferredWidth,placement,scrollBody]);
   if (!open) return null;
   const pointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -164,6 +168,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
   const pointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     if (drag.current?.pointerId !== event.pointerId || !dialog.current?.parentElement) return;
     const parent = dialog.current.parentElement.getBoundingClientRect(),scale=parent.width/dialog.current.parentElement.clientWidth||1;
+    manuallyPlaced.current=true;
     const panel=dialog.current.getBoundingClientRect();
     const next = clampPanelPosition({ x: (event.clientX - parent.left - drag.current.offsetX)/scale,
       y: (event.clientY - parent.top - drag.current.offsetY)/scale }, {width:panel.width/scale,height:panel.height/scale}, {width:parent.width/scale,height:parent.height/scale});
@@ -185,7 +190,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
     } finally { submittingRef.current = false; setSubmitting(false); }
   };
   confirmRef.current=confirm;
-  const content=<section ref={dialog} className="cad-command-dialog" role="dialog" aria-modal="false" aria-label={String(title)} data-panel-size={size}
+  const content=<section ref={dialog} className="cad-command-dialog" data-command-panel={id} role="dialog" aria-modal="false" aria-label={String(title)} data-panel-size={size}
     onInputCapture={event=>{
       const field=event.target;
       if(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement &&
@@ -207,7 +212,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
     style={{ left: position.x, top: position.y, width }}>
     <header className="cad-command-dialog-header" style={{flexShrink:0}} onPointerDown={pointerDown} onPointerMove={pointerMove}
       onPointerUp={pointerUp} onPointerCancel={pointerUp} onLostPointerCapture={pointerUp}>
-      <strong>{title}</strong><button aria-label="关闭" onPointerDown={(event) => {event.preventDefault();event.stopPropagation();}}
+      <strong>{title}</strong>{headerStatus}<button aria-label="关闭" onPointerDown={(event) => {event.preventDefault();event.stopPropagation();}}
         onClick={onClose}><CloseOutlined /></button>
     </header>
     <div className={`cad-command-dialog-body command-form ${bodyClassName}`} style={{overflowY:scrollBody?"auto":"hidden",minHeight:0}}>{children}</div>
