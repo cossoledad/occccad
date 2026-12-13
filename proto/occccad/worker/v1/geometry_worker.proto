@@ -835,6 +835,16 @@ message ProfilePadSpec {
     SemanticTopologyRef profile_face = 64;
     // A resolved edge rule is authoritative, including its exclusions.
     bool bounded_edge_set = 65;
+    message LocalValue {
+      SemanticTopologyRef selection = 1;
+      double value = 2; // mm, or radians for draft
+    }
+    repeated LocalValue local_values = 66;
+    message FilletStation {
+      double position = 1; // normalised along the selected edge
+      double radius = 2;
+    }
+    repeated FilletStation fillet_stations = 67;
     string chamfer_mode = 51; // empty: equal distance; TWO_DISTANCES or DISTANCE_ANGLE require one adjacent reference face
 
 

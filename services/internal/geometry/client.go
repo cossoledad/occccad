@@ -106,7 +106,17 @@ type LoftBoundary struct {
 	Supports  []modelcore.SemanticTopologyRef
 }
 
+type LocalValue struct {
+	Selection modelcore.SemanticTopologyRef
+	Value     float64
+}
+type FilletStation struct {
+	Position float64 `json:"position"`
+	Radius   float64 `json:"radius"`
+}
 type ProfilePad struct {
+	LocalValues                                         []LocalValue
+	FilletStations                                      []FilletStation
 	Rib                                                 bool
 	ChamferMode                                         string
 	GeometryGenerator                                   *workerv1.GeometryFeatureSpec
@@ -197,6 +207,13 @@ func profilePadsProto(pads []ProfilePad) []*workerv1.ProfilePadSpec {
 			value.Tools = append(value.Tools, &workerv1.BodyToolInput{Brep: artifactProto(tool.BRep), Naming: artifactProto(tool.Naming), BodyId: tool.BodyID, FeatureId: tool.FeatureID})
 		}
 		value.BoundedEdgeSet = pad.BoundedEdgeSet
+		for _, local := range pad.LocalValues {
+			ref := local.Selection
+			value.LocalValues = append(value.LocalValues, &workerv1.ProfilePadSpec_LocalValue{Selection: &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs}, Value: local.Value})
+		}
+		for _, station := range pad.FilletStations {
+			value.FilletStations = append(value.FilletStations, &workerv1.ProfilePadSpec_FilletStation{Position: station.Position, Radius: station.Radius})
+		}
 		for _, ref := range pad.SecondaryFilletEdges {
 			value.SecondaryFilletEdges = append(value.SecondaryFilletEdges, &workerv1.SemanticTopologyRef{FeatureId: ref.FeatureID, OutputSlot: ref.OutputSlot, SourceIds: ref.SourceIDs})
 		}

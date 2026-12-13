@@ -98,6 +98,9 @@ func ensureFeatureParameters(model *PartModel) {
 		for _, p := range append(extrudeParameters(feature), thinWallParameters(feature)...) {
 			add(feature.ID, p.slot, p.label, "mm", p.value, modelcore.LengthDimension, false)
 		}
+		if feature.Type == "SPLIT_BODY" || feature.Type == "SPLIT_FACE" {
+			add(feature.ID, "splitOffset", "Split offset", "mm", feature.SplitOffset, modelcore.LengthDimension, false)
+		}
 		if feature.ExtrusionDraft != nil {
 			add(feature.ID, "extrusionDraft", "Extrusion draft", "deg", *feature.ExtrusionDraft, modelcore.AngleDimension, false)
 		}
@@ -522,6 +525,9 @@ func validateAndResolvePartParameters(model *PartModel) error {
 			if err := validateThinWall(*feature); err != nil {
 				return err
 			}
+		}
+		if feature.Type == "SPLIT_BODY" || feature.Type == "SPLIT_FACE" {
+			feature.SplitOffset = values["parameter:"+feature.ID+":splitOffset"].SIValue * 1000
 		}
 		for _, p := range extrudeParameters(*feature) {
 			v := values["parameter:"+feature.ID+":"+p.slot].SIValue * 1000

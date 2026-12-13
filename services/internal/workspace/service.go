@@ -1919,6 +1919,12 @@ func (service *Service) buildBody(ctx context.Context, reqID string, model PartM
 			if err != nil {
 				return "", fmt.Errorf("FEATURE_FAILED[%s]: %w", feature.ID, err)
 			}
+			if feature.Extent == "TO_SURFACE" {
+				spec.TerminationSurface, spec.Tools, err = service.resolveTerminationSurface(ctx, reqID, fullModel, feature)
+				if err != nil {
+					return "", fmt.Errorf("FEATURE_FAILED[%s]: TO_SURFACE_REFERENCE_UNRESOLVED: %w", feature.ID, err)
+				}
+			}
 			if feature.Extent == "TO_PLANE" {
 				spec.TerminationOrigin, spec.TerminationNormal, err = service.resolveReferencedPlane(ctx, reqID, fullModel, feature.ID, feature.TerminationPlaneID, feature.TerminationPlane)
 				if err != nil {

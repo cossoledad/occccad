@@ -39,14 +39,14 @@ export function extrusionVector(text: string): [number,number,number] {
     return [v[0],v[1],v[2]];
 }
 
-export function solidParameterEdit(slot: "length" | "filletRadius2" | "length2" | "startOffset" | "endOffset" | "extrusionDraft" | "oppositeOffset" | "thin:thickness" | "thin:thickness2" | "angle" | "angle2" | "diameter" | "depth" | "recessDiameter" | "recessDepth" | "countersinkAngle" | "drillTipAngle" | "thread:majorDiameter" | "thread:pitch" | "thread:depth" | "loft:startMagnitude" | "loft:endMagnitude", text: string, initialText: string, unit: string): {
+export function solidParameterEdit(slot: "length" | "filletRadius2" | "length2" | "splitOffset" | "startOffset" | "endOffset" | "extrusionDraft" | "oppositeOffset" | "thin:thickness" | "thin:thickness2" | "angle" | "angle2" | "diameter" | "depth" | "recessDiameter" | "recessDepth" | "countersinkAngle" | "drillTipAngle" | "thread:majorDiameter" | "thread:pitch" | "thread:depth" | "loft:startMagnitude" | "loft:endMagnitude", text: string, initialText: string, unit: string): {
     value?: number;
     expression?: string;
 } {
     if (text === initialText)
         return {};
     if(slot==='loft:startMagnitude'||slot==='loft:endMagnitude') {const parsed=parseParameterSource(text,'1');if(parsed.kind==='EXPRESSION'){if(!parsed.expression)throw new CommandInputError('请输入影响系数或公式');return {expression:parsed.expression}};if(!['','1'].includes(parsed.unit)||!Number.isFinite(parsed.value)||parsed.value<.01||parsed.value>10)throw new CommandInputError('影响系数须为0.01至10的无量纲值');return {value:parsed.value};}
-    if(slot==='startOffset' ||slot==='endOffset'||slot==='oppositeOffset') {
+    if(slot==='splitOffset'||slot==='startOffset' ||slot==='endOffset'||slot==='oppositeOffset') {
         const parsed=parseParameterSource(text,unit);
         if(parsed.kind==='EXPRESSION'){if(!parsed.expression)throw new CommandInputError('请输入偏移或表达式');return {expression:parsed.expression};}
         const scale=({mm:1,cm:10,m:1000,in:25.4} as Record<string,number>)[parsed.unit];

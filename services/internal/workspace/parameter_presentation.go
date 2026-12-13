@@ -112,6 +112,8 @@ func presentPartParameter(model PartModel, parameter modelcore.ParameterDefiniti
 		group, name = "薄壁", "厚度"
 	case "thin:thickness2":
 		group, name = "薄壁", "第二侧厚度"
+	case "splitOffset":
+		group, name = "分割平面", "偏移"
 	case "startOffset":
 		group, name = "起始限制", "偏移"
 	case "endOffset":

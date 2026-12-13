@@ -1712,7 +1712,8 @@ std::string ref_key(const SemanticTopologyRef& ref) {
 }
 
 ToolBuild make_hole_tool(const ProfilePadSpec& spec, const TopoDS_Shape& target,
-                         const gp_Trsf& placement = gp_Trsf(), bool require_material=false);
+                         const gp_Trsf& placement = gp_Trsf(), bool require_material=false,
+                         const std::vector<NamedShape>& stock_names = {});
 ToolBuild rebuild_through_hole(const ThroughHoleTool& source, const TopoDS_Shape& target);
 
 gp_Trsf pattern_transform(const PatternPlacement& placement) {
@@ -3841,7 +3842,8 @@ ComposedModifier sequential_inward_face_shell(const TopoDS_Shape& input,
 // Boolean stage retain their real generated/modified/deleted history.
 ComposedModifier convex_planar_shell(const TopoDS_Shape& input,
                                     const std::vector<TopoDS_Shape>& removed,
-                                    double thickness) {
+                                    double thickness,
+                                    const std::function<double(const TopoDS_Shape&, double)>& local_value) {
     if (solid_count(input) != 1) throw std::invalid_argument("SHELL_PLANAR_FALLBACK_UNSUPPORTED");
     Bnd_Box bounds;
     BRepBndLib::Add(input, bounds);
@@ -3866,7 +3868,7 @@ ComposedModifier convex_planar_shell(const TopoDS_Shape& input,
         if (minDistance < -1e-6 && maxDistance > 1e-6) throw std::invalid_argument("SHELL_PLANAR_FALLBACK_NONCONVEX");
         if (maxDistance > 1e-6) normal.Reverse();
         if (std::any_of(removed.begin(), removed.end(), [&](const auto& r) { return r.IsSame(face); })) continue;
-        plane.SetLocation(point.Translated(gp_Vec(normal) * -thickness));
+        plane.SetLocation(point.Translated(gp_Vec(normal) * -local_value(face, thickness)));
         const auto offsetFace = BRepBuilderAPI_MakeFace(plane).Face();
         const auto halfspace = BRepPrimAPI_MakeHalfSpace(offsetFace, plane.Location().Translated(gp_Vec(normal) * -extent)).Solid();
         history->AddGenerated(face, offsetFace);
@@ -3948,6 +3950,33 @@ ToolBuild add_hole_recess(ToolBuild tool, const ProfilePadSpec& spec) {
         recessShape = builder.Shape();
         record(builder.Cone());
     }
+    if (spec.extent=="TO_NEXT" || spec.extent=="TO_LAST" || spec.extent=="TO_SURFACE") {
+        // Check every trimmed end patch in the drilling frame. The shoulder
+        // must leave a positive cylindrical part even at the nearest limit.
+        gp_Trsf to_axis;
+        to_axis.SetTransformation(gp_Ax3(axes));
+        Bnd_Box ends;
+        for (const auto& item : tool.named) {
+            if (item.ref.output_slot.rfind("END_CAP/",0)!=0 || item.shape.ShapeType()!=TopAbs_FACE) continue;
+            BRepBuilderAPI_Transform placed(item.shape,to_axis,Standard_True);
+            BRepBndLib::AddOptimal(placed.Shape(),ends,Standard_False,Standard_False);
+            BRepAdaptor_Surface support(TopoDS::Face(item.shape));
+            if (support.GetType()==GeomAbs_Plane) {
+                const auto plane=support.Plane();
+                const gp_Vec normal(plane.Axis().Direction());
+                const double direction=normal.Dot(gp_Vec(axis));
+                const double distance=normal.Dot(gp_Vec(frame.origin,plane.Location()));
+                const double slope=std::sqrt(std::max(0.,1-direction*direction));
+                const double end_radius=kind=="COUNTERBORE"?recess:radius;
+                if (std::abs(direction)<=Precision::Angular() ||
+                    distance/direction <= std::max(recess*slope/std::abs(direction),
+                         depth+end_radius*slope/std::abs(direction))+Precision::Confusion())
+                    throw std::invalid_argument("HOLE_RECESS_EXCEEDS_DEPTH");
+            }
+        }
+        if (ends.IsVoid() || ends.CornerMin().Z()<=depth+Precision::Confusion())
+            throw std::invalid_argument("HOLE_RECESS_EXCEEDS_DEPTH");
+    }
     if (spec.extent == "TO_PLANE") {
         // Bound the complete exact recess in the terminal plane frame. The
         // centre ray alone misses an inclined plane intersecting the wide mouth.
@@ -3990,8 +4019,10 @@ ToolBuild add_hole_recess(ToolBuild tool, const ProfilePadSpec& spec) {
     return tool;
 }
 
+ToolBuild build_generator_side(const ProfilePadSpec&, const TopoDS_Shape&, const std::vector<NamedShape>&,
+                               const PartRuntimeOptions*, bool, const FaceProfile*);
 ToolBuild make_hole_tool(const ProfilePadSpec& spec, const TopoDS_Shape& target,
-                         const gp_Trsf& placement,bool require_material) {
+                         const gp_Trsf& placement,bool require_material, const std::vector<NamedShape>& stock_names) {
     if (spec.body_operation!="REMOVE" || target.IsNull())
         throw std::invalid_argument("HOLE_REQUIRES_TARGET_BODY");
     if(!spec.hole_positions.empty()) {
@@ -4000,7 +4031,7 @@ ToolBuild make_hole_tool(const ProfilePadSpec& spec, const TopoDS_Shape& target,
         for(const auto& p:spec.hole_positions) {
             if(!ids.insert(p.region.id).second)throw std::invalid_argument("HOLE_POSITION_DUPLICATE");
             auto single=spec;single.hole_positions.clear();single.profile_feature_id=p.profile_feature_id;single.regions={p.region};single.plane_origin=p.origin;single.plane_normal=p.normal;single.plane_u_direction=p.u_direction;
-            auto tool=make_hole_tool(single,target,placement,require_material);
+            auto tool=make_hole_tool(single,target,placement,require_material,stock_names);
             if(group.shape.IsNull()){group=std::move(tool);continue;}
             BRepAlgoAPI_Fuse fuse(group.shape,tool.shape);fuse.Build();if(!fuse.IsDone())throw std::invalid_argument("HOLE_GROUP_FUSE_FAILED");
             group.named.insert(group.named.end(),tool.named.begin(),tool.named.end());group.named=map_named_shapes(group.named,fuse,fuse.Shape());group.generated.insert(group.generated.end(),tool.generated.begin(),tool.generated.end());group.shape=fuse.Shape();
@@ -4034,8 +4065,9 @@ ToolBuild make_hole_tool(const ProfilePadSpec& spec, const TopoDS_Shape& target,
         // A BREP bound in the transformed ray frame, with a tolerance margin.
         // The origin is never shifted behind its start plane.
         generator_spec.pad_length=high+std::max(1e-5,high*1e-6);
-    } else if (spec.extent=="TO_PLANE") {
-        generator_spec.extent="TO_PLANE";
+    } else if (spec.extent=="TO_PLANE" || spec.extent=="TO_SURFACE" ||
+               spec.extent=="TO_NEXT" || spec.extent=="TO_LAST") {
+        generator_spec.extent=spec.extent;
     } else throw std::invalid_argument("HOLE_EXTENT_INVALID");
     auto effective=spec;
     double tip_height=0;
@@ -4046,7 +4078,8 @@ ToolBuild make_hole_tool(const ProfilePadSpec& spec, const TopoDS_Shape& target,
         if(generator_spec.pad_length<=1e-7)throw std::invalid_argument("HOLE_TIP_EXCEEDS_DEPTH");
         effective.pad_length=generator_spec.pad_length;
     }
-    auto tool=make_profile_tool(generator_spec);
+    auto tool = generator_spec.extent=="FINITE" ? make_profile_tool(generator_spec)
+        : build_generator_side(generator_spec,target,stock_names,nullptr,false,nullptr);
     if(tip_height>0) {
         const auto frame=profile_frame(spec);gp_Dir axis=frame.normal;if(spec.reversed)axis.Reverse();
         const auto origin=frame.origin.Translated(gp_Vec(axis).Multiplied(generator_spec.pad_length));
@@ -4107,7 +4140,7 @@ FaceProfile prepare_face_profile(ProfilePadSpec& spec) {
 ToolBuild build_generator_side(const ProfilePadSpec& spec,const TopoDS_Shape& input_shape,const std::vector<NamedShape>& input_named,const PartRuntimeOptions* runtime, bool directional, const FaceProfile* exact) {
  if(spec.generator=="SWEEP")return make_sweep_tool(spec,runtime);
  if(spec.generator=="LOFT")return make_loft_tool(spec,runtime);
- if(spec.generator=="HOLE")return make_hole_tool(spec,input_shape,gp_Trsf(),true);
+ if(spec.generator=="HOLE")return make_hole_tool(spec,input_shape,gp_Trsf(),true,input_named);
                 auto generator_spec = spec;
                 if (spec.generator == "LINEAR_EXTRUDE" || spec.generator.empty()) {
                     auto frame = profile_frame(spec);
@@ -4652,6 +4685,34 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                          [&](const auto& shape) { return shape.IsSame(matches.front()); }))
             selected.push_back(matches.front());
     }
+    // Bind to unique shapes in this input stage before any sorting, copying
+    // or implicit tangent propagation changes the algorithm's input order.
+    std::vector<std::pair<TopoDS_Shape,double>> overrides;
+    const auto local_value = [&](const TopoDS_Shape& shape, double fallback) {
+        for (const auto& [source, value] : overrides)
+            if (source.IsSame(shape)) return value;
+        return fallback;
+    };
+    for (const auto& local : spec.local_values) {
+        const auto& ref = local.selection;
+        const auto match = std::find_if(named.begin(), named.end(), [&](const auto& item) {
+            return same_ref(item.ref, {ref.feature_id,ref.output_slot,ref.source_ids});
+        });
+        const bool edge = spec.generator=="FILLET" || spec.generator=="CHAMFER";
+        const bool draft = spec.generator=="DRAFT";
+        if ((!edge && !draft && (spec.generator!="SHELL" || spec.reversed)) ||
+            spec.bounded_edge_set || !spec.chamfer_mode.empty() || !spec.secondary_fillet_edges.empty() ||
+            spec.second_length!=0 || selected.size()!=spec.selections.size() ||
+            match==named.end() || match->shape.ShapeType()!=(edge?TopAbs_EDGE:TopAbs_FACE) ||
+            std::none_of(selected.begin(),selected.end(),[&](const auto& s){return s.IsSame(match->shape);}) ||
+            local_value(match->shape,0)!=0 || !std::isfinite(local.value) ||
+            (draft ? local.value==0 || std::abs(local.value)>=std::acos(0.) : local.value<=0))
+            throw std::invalid_argument("MODIFIER_LOCAL_INVALID");
+        overrides.emplace_back(match->shape,local.value);
+    }
+    if (!spec.fillet_stations.empty() && (spec.generator!="FILLET" || spec.second_length<=0 ||
+            !spec.secondary_fillet_edges.empty() || spec.fillet_stations.size()>30))
+        throw std::invalid_argument("FILLET_STATIONS_INVALID");
     if (spec.generator == "MERGE_FACES") {
         if (selected.size() < 2 || selected.size() != spec.selections.size())
             throw std::invalid_argument("MERGE_FACES_SCOPE_INVALID");
@@ -4813,7 +4874,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             if (selected.size() != 1 || BRep_Tool::IsClosed(selected.front()))
                 throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
         }
-        if (!variable && !grouped)
+        if (!variable && !grouped && overrides.empty())
             try {
                 auto corner = planar_bevel_corner_fillets(input, selected, spec.pad_length);
                 if (corner.IsDone())
@@ -4825,27 +4886,37 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         BRepBuilderAPI_Copy attempt(input, Standard_True, Standard_False);
         BRepFilletAPI_MakeFillet algorithm(attempt.Shape());
         TopTools_IndexedMapOfShape permitted;
-        std::map<int, bool> contour_groups;
+        std::map<int, double> contour_groups;
         for (const auto& shape : selected) {
             auto edge = TopoDS::Edge(attempt.ModifiedShape(shape));
             if (spec.bounded_edge_set) permitted.Add(edge);
             if (variable) {
-                TColgp_Array1OfPnt2d law(1, 3);
-                law.SetValue(1, {0, spec.pad_length});
-                law.SetValue(2, {0.5, spec.second_length});
-                law.SetValue(3, {1, spec.pad_length});
+                TColgp_Array1OfPnt2d law(1, 3 + static_cast<int>(spec.fillet_stations.size()));
+                int index = 1;
+                law.SetValue(index++, {0, spec.pad_length});
+                double previous = 0;
+                for (const auto& station : spec.fillet_stations) {
+                    if (!(station.position>previous && station.position<1 && station.position!=.5))
+                        throw std::invalid_argument("FILLET_STATIONS_INVALID");
+                    validate_positive(station.radius,"fillet station radius");
+                    if (previous<.5 && station.position>.5) law.SetValue(index++, {.5,spec.second_length});
+                    law.SetValue(index++, {station.position,station.radius});
+                    previous = station.position;
+                }
+                if (previous<.5) law.SetValue(index++, {.5,spec.second_length});
+                law.SetValue(index, {1, spec.pad_length});
                 algorithm.Add(law, edge);
                 if (algorithm.NbContours() != 1 || algorithm.NbEdges(1) != 1)
                     throw std::invalid_argument("FILLET_VARIABLE_SINGLE_OPEN_EDGE_REQUIRED");
-            } else if (grouped) {
-                const bool second = is_secondary(shape);
+            } else if (grouped || !overrides.empty()) {
+                const double radius = local_value(shape, is_secondary(shape) ? spec.second_length : spec.pad_length);
                 if (!algorithm.Contour(edge))
-                    algorithm.Add(second ? spec.second_length : spec.pad_length, edge);
+                    algorithm.Add(radius, edge);
                 const auto contour = algorithm.Contour(edge);
                 if (!contour)
                     throw std::invalid_argument("FILLET_GROUP_INVALID");
-                const auto [entry, inserted] = contour_groups.emplace(contour, second);
-                if (!inserted && entry->second != second)
+                const auto [entry, inserted] = contour_groups.emplace(contour, radius);
+                if (!inserted && entry->second != radius)
                     throw std::invalid_argument("FILLET_GROUP_CONTOUR_CONFLICT");
             } else if (!algorithm.Contour(edge))
                 algorithm.Add(spec.pad_length, edge);
@@ -4878,7 +4949,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
             return finish(composed, &copied_sources);
         }
         // Single-radius recovery would discard the second group.
-        if (grouped) throw std::invalid_argument("FILLET_GROUP_BUILD_FAILED");
+        if (grouped || !overrides.empty()) throw std::invalid_argument("FILLET_GROUP_BUILD_FAILED");
         if (variable) throw std::invalid_argument("FILLET_VARIABLE_BUILD_FAILED");
         for (int i = 1; i <= algorithm.NbFaultyContours(); ++i)
             std::clog << "fillet stage=generic contour_status="
@@ -4973,9 +5044,18 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         if (spec.chamfer_mode.empty()) {
             if (!whole_face && edges.Extent() != static_cast<int>(selected.size()))
                 throw std::invalid_argument("CHAMFER_SELECTION_INVALID");
-            for (int i = 1; i <= edges.Extent(); ++i)
-                if (!algorithm.Contour(TopoDS::Edge(edges(i))))
-                    algorithm.Add(spec.pad_length, TopoDS::Edge(edges(i)));
+            std::map<int,double> distances;
+            for (int i = 1; i <= edges.Extent(); ++i) {
+                const auto edge = TopoDS::Edge(edges(i));
+                const auto distance = local_value(edge,spec.pad_length);
+                if (!algorithm.Contour(edge)) algorithm.Add(distance,edge);
+                if (!overrides.empty()) {
+                    const int contour = algorithm.Contour(edge);
+                    const auto [entry,inserted] = distances.emplace(contour,distance);
+                    if (!contour || (!inserted && entry->second!=distance))
+                        throw std::invalid_argument("CHAMFER_CONTOUR_CONFLICT");
+                }
+            }
         } else {
             if (spec.chamfer_mode != "TWO_DISTANCES" && spec.chamfer_mode != "DISTANCE_ANGLE")
                 throw std::invalid_argument("CHAMFER_MODE_INVALID");
@@ -5054,7 +5134,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         BRepOffsetAPI_DraftAngle algorithm(input);
         for (const auto& shape : selected) {
             algorithm.Add(TopoDS::Face(shape), pull,
-                          spec.reversed ? -spec.revolve_angle : spec.revolve_angle, neutral);
+                          (spec.reversed ? -1 : 1) * local_value(shape,spec.revolve_angle), neutral);
             if (!algorithm.AddDone())
                 throw std::invalid_argument("DRAFT_FACE_FAILED");
         }
@@ -5063,6 +5143,9 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
     }
     if (spec.generator == "SHELL") {
         validate_positive(spec.pad_length, "shell thickness");
+        selected.erase(std::remove_if(selected.begin(),selected.end(),
+            [&](const auto& face){return local_value(face,0)>0;}),selected.end());
+        if (selected.empty()) throw std::invalid_argument("SHELL_OPENING_REQUIRED");
         const double toleranceLimit = std::max(1e-5, shell_input_tolerance(input) * 1.01);
         const auto removed_material_witness = [&](const TopoDS_Shape& shape) {
             TopExp_Explorer sourceSolid(input,TopAbs_SOLID),resultSolid(shape,TopAbs_SOLID);
@@ -5090,7 +5173,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
         };
         if (!spec.reversed) {
             try {
-                auto planar = convex_planar_shell(input, selected, spec.pad_length);
+                auto planar = convex_planar_shell(input, selected, spec.pad_length, local_value);
                 auto result = finish(planar);
                 // A strict material-removal witness rejects unchanged/full
                 // results without deriving global mass as a validity proxy.
@@ -5102,6 +5185,7 @@ BodyOperationResult apply_local_modifier(const TopoDS_Shape& upstream,
                 return result;
             } catch (const std::invalid_argument& error) {
                 const std::string code = error.what();
+                if (!overrides.empty()) throw std::invalid_argument("SHELL_LOCAL_REQUIRES_CONVEX_PLANAR");
                 if (code != "SHELL_PLANAR_FALLBACK_UNSUPPORTED" && code != "SHELL_PLANAR_FALLBACK_NONCONVEX") throw;
             }
         }
@@ -6063,7 +6147,7 @@ ProfileEvaluationResult OcctKernel::evaluateProfilePadsWithHistory(
         try {
             if ((!spec.opposite_extent.empty() || spec.opposite_offset != 0 || spec.extrusion_draft != 0 ||
                  spec.extrusion_direction.x != 0 || spec.extrusion_direction.y != 0 || spec.extrusion_direction.z != 0) &&
-                (spec.generator != "LINEAR_EXTRUDE" || spec.rib))
+                (spec.generator != "LINEAR_EXTRUDE" || (spec.rib && (!spec.opposite_extent.empty() || spec.opposite_offset!=0 || spec.extrusion_draft!=0))))
                 throw std::invalid_argument("LINEAR_EXTRUSION_REQUIRED");
             if(spec.extent=="TO_PLANE"||spec.extent=="TO_NEXT" || spec.extent=="TO_LAST"||spec.extent=="TO_SURFACE") {
                 if(spec.generator!="LINEAR_EXTRUDE" && spec.generator!="HOLE" && !spec.generator.empty())throw std::invalid_argument("TO_PLANE_REQUIRES_LINEAR_EXTRUDE");

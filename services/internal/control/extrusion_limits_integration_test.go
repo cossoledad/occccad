@@ -123,7 +123,23 @@ func TestExtrusionLimitsThroughRouter(t *testing.T) {
 	}
 	cut := workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "LINEAR_EXTRUDE", Operation: "REMOVE", BodyID: body, Extent: "SYMMETRIC", Length: 6, SketchID: rectangle("datum-xy", 12)}
 	apply(cut)
-	cut.SketchID = rectangle(plane(-8), 1)
+	holePlane := plane(-8)
+	apply(workspace.CommandRequest{Type: "CREATE_SKETCH", DatumPlaneID: holePlane})
+	centers := view.Part.Features[len(view.Part.Features)-1].ID
+	circle := workspace.SketchEntity{ID: "pilot", Kind: "CIRCLE", Role: "CONSTRUCTION", Center: &workspace.SketchPoint2{}, Radius: 1}
+	apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: centers, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &circle}}})
+	hole := workspace.Feature{Type: "HOLE", BodyID: body, Operation: "REMOVE", Diameter: 2, Extent: "TO_NEXT", HolePoint: &workspace.PatternPointReference{SketchID: centers, Reference: workspace.SketchGeometryRef{Target: "ENTITY", EntityID: "pilot", SubElement: "CENTER"}}}
+	check(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &hole}, 5600-5*math.Pi)
+	hole.HoleKind = "COUNTERBORE"
+	hole.RecessDiameter = 4
+	hole.RecessDepth = 5
+	invalid(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &hole})
+	hole.RecessDepth = 2
+	check(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &hole}, 5600-11*math.Pi)
+	hole.RecessDiameter, hole.RecessDepth, hole.HoleKind = 0, 0, "SIMPLE"
+	hole.Extent = "TO_LAST"
+	check(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &hole}, 5600-12*math.Pi)
+	cut.SketchID = rectangle(holePlane, 1)
 	cut.Extent = "TO_NEXT"
 	cut.OppositeExtent = "FINITE"
 	cut.Length2 = 1

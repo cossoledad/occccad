@@ -822,3 +822,92 @@ func TestTransferSolidThroughRouter(t *testing.T) {
 	x.apply(workspace.CommandRequest{Type: "UNDO"})
 	check(7970, 4000)
 }
+
+func TestEngineeringModifierValuesThroughRouter(t *testing.T) {
+	for _, kind := range []string{"FILLET", "VARIABLE", "CHAMFER", "SHELL", "DRAFT", "SPLIT_BODY", "SPLIT_FACE"} {
+		t.Run(kind, func(t *testing.T) {
+			x := newInsertionScene(t)
+			x.apply(workspace.CommandRequest{Type: "UNDO"})
+			body := x.base.BodyID
+			edge := func(xc, yc float64) workspace.FeatureSelection {
+				p, _ := x.pick(x.base.ID, [3]float64{xc, yc, 10})
+				return p
+			}
+			face := func(xc, yc, zc float64) workspace.FeatureSelection {
+				p, _ := x.face(x.base.ID, body, body, [3]float64{xc, yc, zc}, false)
+				return p
+			}
+			local := func(p workspace.FeatureSelection, v float64) workspace.FeatureSelection { p.LocalValue = &v; return p }
+			f := workspace.Feature{Type: kind, BodyID: body}
+			want := 0.
+			switch kind {
+			case "FILLET", "CHAMFER":
+				f.Length = 1
+				f.Selections = []workspace.FeatureSelection{local(edge(10, 10), 2), edge(-10, 10), local(edge(-10, -10), 3)}
+				want = 8000 - 20.*14/2
+				if kind == "FILLET" {
+					want = 8000 - 20.*14*(1-math.Pi/4)
+				}
+			case "VARIABLE":
+				f.Type = "FILLET"
+				f.Length = 1
+				f.Length2 = 2
+				f.FilletMode = "VARIABLE_MIDPOINT"
+				f.Selections = []workspace.FeatureSelection{edge(10, 10)}
+				f.FilletStations = []geometry.FilletStation{{Position: .25, Radius: 1.8}, {Position: .75, Radius: 1.8}}
+			case "SHELL":
+				f.Length = 1
+				f.Selections = []workspace.FeatureSelection{face(0, 0, 20), local(face(10, 0, 10), 3), local(face(0, 0, 0), 2)}
+				want = 8000 - 16*18*18
+			case "DRAFT":
+				f.Angle = 2
+				f.NeutralPlaneID = "datum-xy"
+				f.Selections = []workspace.FeatureSelection{face(10, 0, 10), local(face(-10, 0, 10), -2)}
+				want = 8000
+			case "SPLIT_BODY", "SPLIT_FACE":
+				f.NeutralPlaneID = "datum-xy"
+				f.SplitOffset = 6
+				if kind == "SPLIT_BODY" {
+					f.SplitKeepSide = "POSITIVE"
+					want = 5600
+				} else {
+					f.Selections = []workspace.FeatureSelection{face(10, 0, 10)}
+					want = 8000
+				}
+			}
+			req := x.request(workspace.CommandRequest{Type: "CREATE_MODIFY_FEATURE", Feature: &f})
+			preview, err := x.s.PreviewCommand(t.Context(), x.v.Document.ID, req)
+			if err != nil || preview.Artifact == nil {
+				t.Fatalf("preview %v", err)
+			}
+			x.apply(req)
+			check := func() {
+				for _, b := range x.v.Part.Bodies {
+					a := x.v.Artifacts[b.GeometryKey]
+					v := measuredArtifactVolume(t, &a)
+					target := want
+					if b.ID != body {
+						target = 8000 - want
+					}
+					if target == 0 && !(v < 8000 && v > 7960) || target != 0 && math.Abs(v-target) > 1e-4 {
+						t.Fatalf("%s volume %.8g want %g", b.ID, v, target)
+					}
+				}
+			}
+			check()
+			x.apply(workspace.CommandRequest{Type: "UNDO"})
+			x.apply(workspace.CommandRequest{Type: "REDO"})
+			check()
+			if kind == "SPLIT_BODY" {
+				for _, owner := range x.v.Part.Features {
+					if owner.Type != "SPLIT_BODY" {
+						continue
+					}
+					x.apply(workspace.CommandRequest{Type: "SET_PARAMETER_VALUE", ParameterID: "parameter:" + owner.ID + ":splitOffset", Unit: "mm", Value: 8})
+					want = 4800
+					check()
+				}
+			}
+		})
+	}
+}

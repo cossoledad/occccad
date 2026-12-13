@@ -198,7 +198,7 @@ export type Feature = {
  loftStart?:LoftBoundaryDefinition;loftEnd?:LoftBoundaryDefinition;
  sweep?:{path:{follow?:ChainFollow;geometry?:GeometricInput;sketchId:string;entityIds:string[];direction?:{entityId:string;reversed:boolean};reversed?:boolean};frameMode:"CORRECTED_FRENET"|"FRENET";cornerMode:"MITER"|"G1_ONLY"};
  mergeScope?:"SELECTED"|"BODY";
- filletMode?:"VARIABLE_MIDPOINT"|"TWO_RADII";filletRadius2?:number;
+ splitOffset?:number;filletStations?:{position:number;radius:number}[];filletMode?:"VARIABLE_MIDPOINT"|"TWO_RADII";filletRadius2?:number;
  chamferMode?:"TWO_DISTANCES"|"DISTANCE_ANGLE";
  thinWall?:ThinWallDefinition;
  order?:number;
@@ -224,7 +224,7 @@ export type Feature = {
   sections?:{sketchId:string;bore?:{loopId:string;seamEntityId:string;seamAngle?:number;reversed?:boolean};memberSlot?:number;reversed?:boolean;seamEntityId?:string;seamAngle?:number;correspondenceResolved?:boolean;point?:SolidPointReference}[];
   ruled?:boolean;
   edgeScope?:"TANGENT"|"CONTINUOUS"|"LOOP"|"SIMILAR"|"OUTER"|"INNER";
-  selections?:{edgeExcluded?:boolean;secondaryFillet?:boolean;selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
+  selections?:{localValue?:number;edgeExcluded?:boolean;secondaryFillet?:boolean;selection:PersistentSelection;sourceVersionId:string;sourceFeatureId?:string}[];
   neutralPlaneId?:string;
   neutralPlane?: NonNullable<Feature["selections"]>[number];
   extent?: "FINITE"|"TWO_SIDED"|"SYMMETRIC"|"THROUGH_ALL"|"TO_PLANE"|"TO_NEXT"|"TO_LAST"|"TO_SURFACE"|"BLIND";

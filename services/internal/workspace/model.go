@@ -510,6 +510,7 @@ type FeatureStageRef struct {
 }
 
 type FeatureSelection struct {
+	LocalValue      *float64                      `json:"localValue,omitempty"`
 	EdgeExcluded    bool                          `json:"edgeExcluded,omitempty"`
 	SecondaryFillet bool                          `json:"secondaryFillet,omitempty"`
 	Selection       modelcore.PersistentSelection `json:"selection"`
@@ -551,12 +552,16 @@ type Feature struct {
 	Geometry           *GeometricFeatureDefinition `json:"geometry,omitempty"`
 	Result             *FeatureGeometryResult      `json:"result,omitempty"`
 
-	LoftStart          *LoftBoundaryDefinition `json:"loftStart,omitempty"`
-	LoftEnd            *LoftBoundaryDefinition `json:"loftEnd,omitempty"`
-	Sweep              *SweepDefinition        `json:"sweep,omitempty"`
-	FilletRadius2      float64                 `json:"filletRadius2,omitempty"`
-	MergeScope         string                  `json:"mergeScope,omitempty"`
-	EdgeScope          string                  `json:"edgeScope,omitempty"`
+	LoftStart     *LoftBoundaryDefinition `json:"loftStart,omitempty"`
+	LoftEnd       *LoftBoundaryDefinition `json:"loftEnd,omitempty"`
+	Sweep         *SweepDefinition        `json:"sweep,omitempty"`
+	FilletRadius2 float64                 `json:"filletRadius2,omitempty"`
+	MergeScope    string                  `json:"mergeScope,omitempty"`
+	EdgeScope     string                  `json:"edgeScope,omitempty"`
+	SplitOffset   float64                 `json:"splitOffset,omitempty"`
+
+	FilletStations []geometry.FilletStation `json:"filletStations,omitempty"`
+
 	FilletMode         string                  `json:"filletMode,omitempty"`
 	ChamferMode        string                  `json:"chamferMode,omitempty"`
 	HoleStandard       string                  `json:"holeStandard,omitempty"`

@@ -37,7 +37,54 @@ func isBodyFeature(kind string) bool {
 	return kind == "SCOPE_RESULT" || kind == "PATTERN_RESULT" || kind == "SPLIT_RESULT" || isGeometryBodyFeature(kind) || kind == "HOLE" || kind == "SOLID_PATTERN" || kind == "LOFT" || isLocalModifier(kind) || isSolidGenerator(kind) || kind == "IMPORT_BODY" || kind == "BOOLEAN"
 }
 
+func validateModifierValues(f Feature) error {
+	if len(f.FilletStations) > 0 {
+		if f.Type != "FILLET" || f.FilletMode != "VARIABLE_MIDPOINT" || len(f.FilletStations) > 30 {
+			return fmt.Errorf("%w: FILLET_STATIONS_INVALID", ErrValidation)
+		}
+		previous := 0.
+		for _, s := range f.FilletStations {
+			if !positiveFinite(s.Radius) || !finite(s.Position) || s.Position <= previous || s.Position >= 1 || s.Position == 0.5 {
+				return fmt.Errorf("%w: FILLET_STATIONS_INVALID", ErrValidation)
+			}
+			previous = s.Position
+		}
+	}
+	local := 0
+	for _, pick := range f.Selections {
+		if pick.LocalValue == nil {
+			continue
+		}
+		local++
+		v := *pick.LocalValue
+		valid := positiveFinite(v)
+		switch f.Type {
+		case "FILLET", "CHAMFER":
+			valid = valid && f.EdgeScope == "" && f.FilletMode == "" && f.ChamferMode == "" && pick.Selection.ExpectedType == modelcore.PersistentTopologyEdge
+		case "SHELL":
+			valid = valid && !f.Reversed && pick.Selection.ExpectedType == modelcore.PersistentTopologyFace
+		case "DRAFT":
+			valid = finite(v) && v != 0 && math.Abs(v) < 90 && pick.Selection.ExpectedType == modelcore.PersistentTopologyFace
+		default:
+			valid = false
+		}
+		if !valid {
+			return fmt.Errorf("%w: MODIFIER_LOCAL_INVALID", ErrValidation)
+		}
+	}
+	if f.Type == "SHELL" && local > 0 && local == len(f.Selections) {
+		return fmt.Errorf("%w: SHELL_OPENING_REQUIRED", ErrValidation)
+	}
+	if f.SplitOffset != 0 && (!finite(f.SplitOffset) || f.Type != "SPLIT_BODY" && f.Type != "SPLIT_FACE") {
+		return fmt.Errorf("%w: SPLIT_OFFSET_INVALID", ErrValidation)
+	}
+	return nil
+}
+
 func validateSolidStage(f Feature, earlier map[string]Feature) error {
+	if err := validateModifierValues(f); err != nil {
+		return err
+	}
 	if f.Type == "SCOPE_RESULT" {
 		parent, ok := earlier[f.ScopeOwnerID]
 		if !ok || f.BodyID == parent.BodyID || f.ID != scopeResultID(parent.ID, f.BodyID) {
@@ -52,7 +99,7 @@ func validateSolidStage(f Feature, earlier map[string]Feature) error {
 	if err := validateExtrusionInputs(f, earlier); err != nil {
 		return err
 	}
-	if (f.ExtrusionDraft != nil || f.ExtrusionVector != nil || f.OppositeExtent != "" || f.OppositeOffset != 0) && (!linearExtrudeFeature(f) || f.ThinWall != nil && f.ThinWall.Rib) {
+	if (f.ExtrusionDraft != nil || f.ExtrusionVector != nil || f.OppositeExtent != "" || f.OppositeOffset != 0) && (!linearExtrudeFeature(f) || f.ThinWall != nil && f.ThinWall.Rib && (f.ExtrusionDraft != nil || f.OppositeExtent != "" || f.OppositeOffset != 0)) {
 		return fmt.Errorf("%w: LINEAR_EXTRUSION_REQUIRED", ErrValidation)
 	}
 
@@ -460,6 +507,8 @@ func editSolidDefinition(model PartModel, current *Feature, replacement Feature,
 			oldValue, newValue = extrusionDraftDegrees(before), extrusionDraftDegrees(replacement)
 		case "oppositeOffset":
 			oldValue, newValue = before.OppositeOffset, replacement.OppositeOffset
+		case "splitOffset":
+			oldValue, newValue = before.SplitOffset, replacement.SplitOffset
 		case "startOffset":
 			oldValue, newValue = before.StartOffset, replacement.StartOffset
 		case "endOffset":
@@ -647,6 +696,10 @@ func featureParameterExpressions(model PartModel, feature Feature, expressions m
 				return nil, fmt.Errorf("%w: inactive loft boundary magnitude", ErrValidation)
 			}
 			dimension = modelcore.Dimensionless
+		} else if slot == "splitOffset" {
+			if feature.Type != "SPLIT_BODY" && feature.Type != "SPLIT_FACE" {
+				return nil, fmt.Errorf("%w: SPLIT_OFFSET_INVALID", ErrValidation)
+			}
 		} else if slot == "filletRadius2" {
 			if feature.FilletMode != "TWO_RADII" {
 				return nil, fmt.Errorf("%w: FILLET_GROUP_INACTIVE", ErrValidation)
@@ -722,11 +775,19 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 			return spec, fmt.Errorf("%w: %s: %s", ErrValidation, resolution.Status, resolution.DiagnosticCode)
 		}
 		spec.Selections = append(spec.Selections, resolution.Candidates[0].SemanticRef)
+		if pick.LocalValue != nil {
+			v := *pick.LocalValue
+			if feature.Type == "DRAFT" {
+				v *= math.Pi / 180
+			}
+			spec.LocalValues = append(spec.LocalValues, geometry.LocalValue{Selection: resolution.Candidates[0].SemanticRef, Value: v})
+		}
 		if pick.SecondaryFillet {
 			spec.SecondaryFilletEdges = append(spec.SecondaryFilletEdges, resolution.Candidates[0].SemanticRef)
 			spec.Length2 = feature.FilletRadius2
 		}
 	}
+	spec.FilletStations = feature.FilletStations
 	if feature.Type == "DRAFT" && feature.AxisReference != nil {
 		axis, err := s.solidAxisFrame(ctx, requestID+"/pull", prefix, *feature.AxisReference)
 		if err != nil {
@@ -738,6 +799,9 @@ func (s *Service) modifierInput(ctx context.Context, requestID string, model Par
 		spec.NeutralOrigin, spec.NeutralNormal, err = s.resolveReferencedPlane(ctx, requestID, model, feature.ID, feature.NeutralPlaneID, feature.NeutralPlane)
 		if err != nil {
 			return spec, err
+		}
+		if feature.Type == "SPLIT_FACE" {
+			offsetSplitPlane(&spec, feature.SplitOffset)
 		}
 	}
 

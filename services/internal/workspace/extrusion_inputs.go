@@ -36,7 +36,7 @@ func validateExtrusionInputs(f Feature, earlier map[string]Feature) error {
 	if f.ProfileFace == nil && len(f.AdditionalProfiles) == 0 && f.ExtrusionDirection == nil && f.OppositePlaneID == "" && f.OppositePlane == nil && f.OppositeSurface == nil && f.OppositeExtent == "" {
 		return nil
 	}
-	if !linearExtrudeFeature(f) || f.ThinWall != nil && f.ThinWall.Rib {
+	if !linearExtrudeFeature(f) || f.ThinWall != nil && f.ThinWall.Rib && (f.ProfileFace != nil || len(f.AdditionalProfiles) > 0 || f.OppositeExtent != "") {
 		return fmt.Errorf("%w: LINEAR_EXTRUSION_REQUIRED", ErrValidation)
 	}
 	if f.ExtrusionDirection != nil && f.ExtrusionVector != nil {

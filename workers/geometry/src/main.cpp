@@ -1881,6 +1881,17 @@ public:
                 pad.bounded_edge_set = input.bounded_edge_set();
                 if (pad.bounded_edge_set && input.generator() != "FILLET" && input.generator() != "CHAMFER")
                     throw std::invalid_argument("EDGE_SCOPE_INVALID");
+                if (input.local_values_size() > 128 || input.fillet_stations_size() > 30)
+                    throw std::invalid_argument("MODIFIER_INPUT_BUDGET");
+                for (const auto& local : input.local_values()) {
+                    const auto& ref = local.selection();
+                    if (!std::isfinite(local.value()) || ref.feature_id().empty() || ref.output_slot().empty())
+                        throw std::invalid_argument("MODIFIER_LOCAL_INVALID");
+                    pad.local_values.push_back({{ref.feature_id(), ref.output_slot(),
+                        {ref.source_ids().begin(), ref.source_ids().end()}}, local.value()});
+                }
+                for (const auto& station : input.fillet_stations())
+                    pad.fillet_stations.push_back({station.position(), station.radius()});
                 if (input.secondary_fillet_edges_size() > 128 ||
                     (input.secondary_fillet_edges_size() && input.generator() != "FILLET"))
                     throw std::invalid_argument("FILLET_GROUP_INVALID");

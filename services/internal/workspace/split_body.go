@@ -71,6 +71,13 @@ func (s *Service) splitBodyInput(ctx context.Context, reqID string, model PartMo
 	}
 	origin, normal, err := s.resolveReferencedPlane(ctx, reqID, model, parent.ID, parent.NeutralPlaneID, parent.NeutralPlane)
 	spec.NeutralOrigin, spec.NeutralNormal = origin, normal
+	offsetSplitPlane(&spec, parent.SplitOffset)
 	spec.Reversed = (parent.SplitKeepSide == "NEGATIVE") != (feature.Type == "SPLIT_RESULT")
 	return spec, err
+}
+
+func offsetSplitPlane(spec *geometry.ProfilePad, offset float64) {
+	for i, n := range spec.NeutralNormal {
+		spec.NeutralOrigin[i] += n * offset
+	}
 }

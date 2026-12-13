@@ -276,6 +276,10 @@ struct ProfilePadSpec {
     std::vector<FeatureTopologyRef> selections;
     std::vector<FeatureTopologyRef> secondary_fillet_edges;
     bool bounded_edge_set = false;
+    struct LocalValue { FeatureTopologyRef selection; double value; };
+    struct FilletStation { double position, radius; };
+    std::vector<LocalValue> local_values;
+    std::vector<FilletStation> fillet_stations;
     Vec3 neutral_origin, neutral_normal, draft_pull_direction;
     std::vector<LoftSectionSpec> sections;
     bool ruled{};

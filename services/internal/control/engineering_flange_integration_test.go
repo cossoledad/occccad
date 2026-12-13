@@ -14,7 +14,7 @@ import (
 
 // Exercise the same versioned commands and B-Rep artifacts as a workbench edit.
 func TestEngineeringFlangeThroughRouter(t *testing.T) {
-	for _, operation := range []string{"StandardHole", "Rib", "DraftedRib", "SplitFace", "TwoDistances", "DistanceAngle"} {
+	for _, operation := range []string{"StandardHole", "NextHole", "LastHole", "SurfaceHole", "ObliqueRib", "Rib", "DraftedRib", "SplitFace", "TwoDistances", "DistanceAngle"} {
 		t.Run(operation, func(t *testing.T) {
 			service, _, _, _, _ := featureAssociationRuntimeService(t)
 			view, err := service.CreateDocument(t.Context(), workspace.CreateDocumentRequest{ActorID: p6Actor, Type: "PART", Name: "Flange " + operation})
@@ -152,19 +152,24 @@ func TestEngineeringFlangeThroughRouter(t *testing.T) {
 			if operation == "DraftedRib" {
 				z = 8
 			}
-			if operation == "Rib" {
+			if operation == "Rib" || operation == "ObliqueRib" {
 				z = 16
 			}
 			apply(workspace.CommandRequest{Type: "CREATE_DATUM_PLANE", Origin: [3]float64{0, 0, z}, Normal: [3]float64{0, 0, 1}, UDirection: [3]float64{1, 0, 0}})
 			apply(workspace.CommandRequest{Type: "CREATE_SKETCH", DatumPlaneID: view.Part.DatumPlanes[len(view.Part.DatumPlanes)-1].ID})
 			sketch := last().ID
 			line := workspace.SketchEntity{ID: "centerline", Kind: "LINE", Role: "PROFILE", StartPointID: "a", EndPointID: "b", Start: &workspace.SketchPoint2{X: -10}, End: &workspace.SketchPoint2{X: 10}}
-			if operation == "Rib" || operation == "DraftedRib" {
+			if operation == "Rib" || operation == "DraftedRib" || operation == "ObliqueRib" {
 				if operation == "DraftedRib" {
 					line.Start.X = -21
 					line.End.X = 21
 				}
 				apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &line}}})
+				if operation == "ObliqueRib" {
+					apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: sketch, BodyID: base.BodyID, Generator: "LINEAR_EXTRUDE", Operation: "ADD", Extent: "TO_NEXT", Reversed: true, ExtrusionVector: &[3]float64{0, 3, 4}, StartOffset: 2.5, ThinWall: &workspace.ThinWallDefinition{Rib: true, Input: "CHAINS", Mode: "SYMMETRIC", Join: "MITER", Side: "LEFT", Thickness: 2, EntityIDs: []string{line.ID}}})
+					measure(16000 + 20*4*2)
+					return
+				}
 				apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", SketchID: sketch, BodyID: base.BodyID, Generator: "LINEAR_EXTRUDE", Operation: "ADD", Extent: "TO_NEXT", Reversed: true, ThinWall: &workspace.ThinWallDefinition{Rib: true, Input: "CHAINS", Mode: "SYMMETRIC", Join: "MITER", Side: "LEFT", Thickness: 2, EntityIDs: []string{line.ID}}})
 				if operation == "DraftedRib" {
 					measure(16000 - 3192 + 176)
@@ -178,6 +183,18 @@ func TestEngineeringFlangeThroughRouter(t *testing.T) {
 			apply(workspace.CommandRequest{Type: "EDIT_SKETCH", SketchID: sketch, Operations: []workspace.SketchOperation{{Type: "ADD_ENTITY", Entity: &line}, {Type: "ADD_ENTITY", Entity: &circle}}})
 			refs := []workspace.PatternPointReference{{SketchID: sketch, Reference: workspace.SketchGeometryRef{Target: "ENTITY", EntityID: line.ID, SubElement: "START", PointID: line.StartPointID}}, {SketchID: sketch, Reference: workspace.SketchGeometryRef{Target: "ENTITY", EntityID: circle.ID, SubElement: "CENTER"}}}
 			f := workspace.Feature{Type: "HOLE", BodyID: base.BodyID, Operation: "REMOVE", Extent: "THROUGH_ALL", Reversed: true, HoleStandard: "ISO273_MEDIUM_M4", HolePoints: refs}
+			switch operation {
+			case "NextHole":
+				f.Extent = "TO_NEXT"
+			case "LastHole":
+				f.Extent = "TO_LAST"
+			case "SurfaceHole":
+				f.Extent = "TO_SURFACE"
+				pick := findP7TopologyPick(t, service, view, "FACE", func(p workspace.TopologyElementProperties, _ modelcore.PersistentSelection) bool {
+					return topologyCentersNear(queriedTopologyCenter(t, p), [3]float64{})
+				})
+				f.TerminationSurface = &workspace.FeatureSelection{Selection: pick.Selection, SourceVersionID: pick.SourceVersionID, SourceFeatureID: base.ID}
+			}
 			apply(workspace.CommandRequest{Type: "CREATE_SOLID_FEATURE", Feature: &f})
 			measure(16000 - 20*math.Pi*2.25*2.25)
 			f = last()

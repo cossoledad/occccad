@@ -60,7 +60,7 @@ func validateThinWall(f Feature) error {
 	if d == nil {
 		return nil
 	}
-	if d.Rib && (f.Type != "LINEAR_EXTRUDE" || f.Operation != "ADD" || f.Extent != "TO_NEXT" || d.Input != "CHAINS" || f.StartOffset != 0 || f.EndOffset != 0) {
+	if d.Rib && (f.Type != "LINEAR_EXTRUDE" || f.Operation != "ADD" || f.Extent != "TO_NEXT" || d.Input != "CHAINS" || f.EndOffset != 0) {
 		return fmt.Errorf("%w: RIB_REQUIRES_CHAIN_TO_NEXT_MATERIAL", ErrValidation)
 	}
 	if (!linearExtrudeFeature(f) && f.Type != "REVOLVE") || !validChainFollow(d.Follow, d.EntityIDs) || !positiveFinite(d.Thickness) || (d.Input != "REGIONS" && d.Input != "CHAINS") || (d.Mode != "ONE_SIDED" && d.Mode != "TWO_SIDED" && d.Mode != "SYMMETRIC") || (d.Side != "LEFT" && d.Side != "RIGHT") || (d.Join != "MITER" && d.Join != "ROUND") {

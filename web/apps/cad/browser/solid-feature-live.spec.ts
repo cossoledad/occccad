@@ -288,7 +288,14 @@ test("preselected chamfer edge, automatic preview, input-stage edit and toggle",
  await dialog.getByRole("combobox").fill("1");await ready(page,dialog);
  await expect(page.locator(".cad-operation-notification")).toHaveCount(0);
  await clickWorld(page,[0,-10,10]);await expect(dialog.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("2 项",{exact:true})).toBeVisible();await ready(page,dialog);
- await clickWorld(page,[0,-10,10]);await expect(dialog.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("1 项",{exact:true})).toBeVisible();await ready(page,dialog);
+ await dialog.getByRole("button",{name:"局部距离 2",exact:true}).click();
+ const local=dialog.getByRole("spinbutton",{name:"距离 2",exact:true});
+ await local.fill("1000");await local.blur();
+ await dialog.getByRole("button",{name:"逐项试算边集"}).click();
+ await expect(dialog.getByRole("button",{name:"定位边 2"})).toBeVisible();
+ expect((await current(page,seed.id)).document.versionId).toBe(seed.version);
+ await dialog.getByRole("button",{name:"排除边 2 并重新预览"}).click();
+ await expect(dialog.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("1 项",{exact:true})).toBeVisible();await ready(page,dialog);
  await dialog.getByRole("button",{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
  const committed=await current(page,seed.id);const body=committed.part.bodies.find((b:{id:string})=>b.id===seed.bodyId);
  expect((await measuredArtifactVolume(page,committed.artifacts[body.geometryKey]))).toBeCloseTo(3990,5);
@@ -2631,9 +2638,15 @@ test('rib workbench picks a centerline and reopens its thickness',async({page})=
  expect(await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey])).toBeCloseTo(16240,5);
  await treeNavigator(page)(f.name);await page.getByRole('treeitem').filter({hasText:f.name}).first().dblclick();
  const edit=page.getByRole('dialog',{name:'编辑 加强筋',exact:true});
- await edit.getByLabel(quantityLabel('筋厚','mm'),{exact:true}).fill('3');await ready(page,edit);
+ await edit.getByLabel(quantityLabel('筋厚','mm'),{exact:true}).fill('3');
+ await edit.getByText('指定向量',{exact:true}).click();
+ await edit.getByRole('textbox',{name:'方向分量',exact:true}).fill('0, 3, 4');
+ await edit.getByLabel(quantityLabel('筋顶偏移','mm'),{exact:true}).fill('2.5');
+ await ready(page,edit);
  await edit.getByRole('button',{name:confirmCommandName}).click();await expect(edit).toHaveCount(0);
- const updated=await current(page,id);expect(await measuredArtifactVolume(page,updated.artifacts[updated.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey])).toBeCloseTo(16360,5);
+ const updated=await current(page,id);expect(await measuredArtifactVolume(page,updated.artifacts[updated.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey])).toBeCloseTo(16240,5);
+ expect(updated.part.features.at(-1).extrusionVector).toEqual([0,3,4]);
+ expect(updated.part.features.at(-1).startOffset).toBe(2.5);
 });
 
 test('split a flange face and drill standard holes at an endpoint and a circle center',async({page})=>{
@@ -2673,7 +2686,7 @@ test('split a flange face and drill standard holes at an endpoint and a circle c
  await hole.getByRole('switch',{name:'多点孔组',exact:true}).check();
  await hole.getByRole('combobox',{name:'孔径规格',exact:true}).click();
  await page.locator('.ant-select-dropdown:visible').getByText(/M4 ·/).click();
- await hole.getByText('单向贯穿',{exact:true}).click();
+ await hole.getByText('下一面',{exact:true}).click();
  const pick=hole.getByRole('button',{name:'选择定位点',exact:true});
  if(await pick.getAttribute('aria-pressed')!=='true') await pick.click();
  for(const [i,point] of [[-10,0,10],[8,5,10]].entries()) {
@@ -2684,7 +2697,10 @@ test('split a flange face and drill standard holes at an endpoint and a circle c
  await ready(page,hole);await hole.getByRole('button',{name:confirmCommandName}).click();await expect(hole).toHaveCount(0);
  const v=await current(page,seed.id),f=v.part.features.at(-1);
  expect(f.holePoints.map((p:any)=>p.reference.subElement)).toEqual(['START','CENTER']);
- expect(f.holeStandard).toBe('ISO273_MEDIUM_M4');
+ const line=v.part.features.find((s:any)=>s.id===f.holePoints[0].sketchId).sketch.entities.find((e:any)=>e.id==='hole-line');
+ expect(line.startPointId).toBeTruthy();
+ expect(f.holePoints[0].reference.pointId).toBe(line.startPointId);
+ expect(f.holeStandard).toBe('ISO273_MEDIUM_M4');expect(f.extent).toBe('TO_NEXT');
  expect(await measuredArtifactVolume(page,v.artifacts[v.part.bodies.find((b:any)=>b.id===f.bodyId).geometryKey])).toBeCloseTo(16000-20*Math.PI*2.25**2,5);
 });
 
@@ -2716,10 +2732,12 @@ test('gearbox split previews both Bodies and preserves their IDs on a side chang
  await page.reload();await treeNavigator(page)(owner.name);
  await page.getByRole('treeitem').filter({hasText:owner.name}).first().dblclick();
  const edit=page.getByRole('dialog',{name:'编辑 分割实体',exact:true});
- await edit.getByText('负侧',{exact:true}).click();await ready(page,edit);
+ await edit.getByText('负侧',{exact:true}).click();
+ await edit.getByLabel(quantityLabel('分割偏移','mm'),{exact:true}).fill('2 mm + 3 mm');
+ await ready(page,edit);
  await edit.getByRole('button',{name:confirmCommandName}).click();await expect(edit).toHaveCount(0);
  v=await current(page,seed.id);expect(v.part.bodies).toHaveLength(2);
- expect(await volume(v,seed.body)).toBeCloseTo(25*60*30,5);expect(await volume(v,other)).toBeCloseTo(55*60*30,5);
+ expect(await volume(v,seed.body)).toBeCloseTo(30*60*30,5);expect(await volume(v,other)).toBeCloseTo(50*60*30,5);
 });
 
 test('incomplete features stay idle and a whole-face chamfer removes the perimeter',async({page})=>{
@@ -4008,4 +4026,37 @@ test("material scope previews multiple targets and batch replacement preserves u
  expect(ids).toHaveLength(2);expect(ids).not.toContain(seed.tool);
  await page.getByRole("button",{name:"撤销",exact:true}).click();
  await expect.poll(async()=>(await current(page,seed.id)).part.features.filter((f:any)=>f.sketch?.support.datumPlaneId===seed.plane.id).length).toBe(0);
+});
+
+test("local chamfer distance stays attached to its edge through edit and reload",async({page})=>{
+ await login(page);
+ const seed=await seedInsertionStage(page);
+ await page.goto(`/documents/${seed.id}`);
+ const open=async()=>{
+   await expect(page.locator("canvas")).toBeVisible();
+   await treeNavigator(page)(seed.chamfer.name!);
+   await page.getByRole("treeitem").filter({hasText:seed.chamfer.name!}).first().dblclick();
+   const d=page.getByRole("dialog",{name:"编辑 倒角",exact:true});
+   await ready(page,d);
+   return d;
+ };
+ let d=await open();
+ await d.getByRole("button",{name:"局部距离 1",exact:true}).click();
+ const field=d.getByRole("spinbutton",{name:"距离 1",exact:true});
+ await field.fill("2");
+ await field.blur();
+ await ready(page,d);
+ await d.getByRole("button",{name:confirmCommandName}).click();
+ await expect(d).toHaveCount(0);
+ const feature=(await current(page,seed.id)).part.features.at(-1);
+ expect(feature.selections[0].localValue).toBe(2);
+ expect(feature.selections[0].selection).toEqual(seed.chamfer.selections![0].selection);
+ await page.reload();
+ d=await open();
+ await expect(d.getByRole("spinbutton",{name:"距离 1",exact:true})).toHaveValue("2");
+ await d.getByRole("button",{name:"恢复默认",exact:true}).click();
+ await ready(page,d);
+ await d.getByRole("button",{name:confirmCommandName}).click();
+ await expect(d).toHaveCount(0);
+ expect((await current(page,seed.id)).part.features.at(-1).selections[0].localValue).toBeUndefined();
 });

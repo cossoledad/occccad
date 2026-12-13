@@ -11,11 +11,14 @@ import (
 )
 
 func validateHole(f Feature, earlier map[string]Feature) error {
-	if f.StartOffset != 0 || f.EndOffset != 0 || f.TerminationSurface != nil {
+	if f.StartOffset != 0 || f.EndOffset != 0 {
 		return fmt.Errorf("%w: HOLE_EXTRUDE_FIELDS_UNSUPPORTED", ErrValidation)
 	}
 	if k := holeKind(f); k != "SIMPLE" && k != "COUNTERBORE" && k != "COUNTERSINK" {
 		return fmt.Errorf("%w: HOLE_KIND_INVALID", ErrValidation)
+	}
+	if err := validateExtrudeTermination(f, earlier); err != nil {
+		return err
 	}
 	if err := validateTerminationPlane(f, earlier); err != nil {
 		return err
@@ -33,7 +36,7 @@ func validateHole(f Feature, earlier map[string]Feature) error {
 	if err := validateHoleEngineering(f); err != nil {
 		return err
 	}
-	if f.Sketch != nil || f.ProfileMemberSlot != nil || f.KeepTools || f.Operation != "REMOVE" || f.Profile != "" || f.ProfileSelection != nil || f.NeutralPlane != nil || f.NeutralPlaneID != "" || f.AxisEntityID != "" || len(f.Tools) > 0 || len(f.Selections) > 0 || len(f.Sections) > 0 || f.Pattern != nil || (f.Extent != "BLIND" && f.Extent != "THROUGH_ALL" && f.Extent != "TO_PLANE") {
+	if f.Sketch != nil || f.ProfileMemberSlot != nil || f.KeepTools || f.Operation != "REMOVE" || f.Profile != "" || f.ProfileSelection != nil || f.NeutralPlane != nil || f.NeutralPlaneID != "" || f.AxisEntityID != "" || len(f.Tools) > 0 || len(f.Selections) > 0 || len(f.Sections) > 0 || f.Pattern != nil || (f.Extent != "BLIND" && f.Extent != "THROUGH_ALL" && !associatedExtrudeExtent(f.Extent)) {
 		return fmt.Errorf("%w: HOLE_DEFINITION_INVALID", ErrValidation)
 	}
 	for _, position := range holePositions(f) {
