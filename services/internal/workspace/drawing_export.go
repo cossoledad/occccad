@@ -1,15 +1,18 @@
 package workspace
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
-func (s *Service) DrawingForExport(ctx context.Context, id, revision, actor string) (DrawingModel, error) {
+func (s *Service) DrawingForExport(ctx context.Context, id, revision, actor string) (DrawingBook, error) {
 	var doc drawingDocument
 	if revision == "" {
 		return doc.Drawing, ErrValidation
@@ -24,6 +27,9 @@ func (s *Service) DrawingForExport(ctx context.Context, id, revision, actor stri
 	if err = json.Unmarshal(snap.Model, &doc); err != nil {
 		return doc.Drawing, err
 	}
+	if err := doc.Drawing.validate(); err != nil {
+		return doc.Drawing, err
+	}
 	return doc.Drawing, s.requireDrawingSource(ctx, actor, doc.Drawing)
 }
 
@@ -33,24 +39,81 @@ func (s *Service) DrawingExport(ctx context.Context, id, revision, format, actor
 		return nil, "", err
 	}
 	projections := map[string]*PartProjection{}
-	if len(m.Views) > 0 {
-		source := m.Views[0]
+	if source := m.source(); source != nil {
 		snap, err := s.ReadModelSnapshot(ctx, source.PartID, source.RevisionID)
 		if err != nil {
 			return nil, "", err
 		}
-		for _, v := range m.Views {
-			if projections[v.Direction] != nil {
-				continue
+		for _, page := range m.Sheets {
+			for _, v := range page.Views {
+				if projections[v.Direction] != nil {
+					continue
+				}
+				proj, err := s.drawingProjection(ctx, snap, v.Direction)
+				if err != nil {
+					return nil, "", err
+				}
+				projections[v.Direction] = proj
 			}
-			proj, err := s.drawingProjection(ctx, snap, v.Direction)
-			if err != nil {
-				return nil, "", err
-			}
-			projections[v.Direction] = proj
 		}
 	}
-	return renderDrawing(ctx, m, format, projections)
+	return renderBook(ctx, m, format, projections)
+}
+
+func renderBook(ctx context.Context, b DrawingBook, format string, projections map[string]*PartProjection) ([]byte, string, error) {
+	if err := b.validate(); err != nil {
+		return nil, "", err
+	}
+	var pdf *sheetPDF
+	var zipData bytes.Buffer
+	var archive *zip.Writer
+	if format == "DXF" && len(b.Sheets) > 1 {
+		archive = zip.NewWriter(&zipData)
+	}
+	for i, page := range b.Sheets {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		page.Sheet.number, page.Sheet.total = i+1, len(b.Sheets)
+		if format == "PDF" {
+			if pdf == nil {
+				pdf = newSheetPDF(page.Sheet)
+			} else {
+				pdf.addSheet(page.Sheet)
+			}
+			if err := emitSheet(ctx, page, pdf, projections); err != nil {
+				return nil, "", err
+			}
+			continue
+		}
+		data, media, err := renderDrawing(ctx, page, format, projections)
+		if err != nil || archive == nil {
+			return data, media, err
+		}
+		// Keep a single, portable filename per sheet. The numeric prefix
+		// disambiguates names even if sanitizing them makes them identical.
+		name := strings.Map(func(r rune) rune {
+			if strings.ContainsRune(`/\:*?"<>|`, r) || unicode.Is(unicode.Cf, r) {
+				return '_'
+			}
+			return r
+		}, strings.TrimSpace(page.Name))
+		entry, err := archive.Create(fmt.Sprintf("%02d-%s.dxf", i+1, name))
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err = entry.Write(data); err != nil {
+			return nil, "", err
+		}
+	}
+	if pdf != nil {
+		data, err := pdf.finish()
+		return data, "application/pdf", err
+	}
+	if err := archive.Close(); err != nil {
+		return nil, "", err
+	}
+	return zipData.Bytes(), "application/zip", nil
 }
 
 // Export into the sheet's model space. The local coordinates stay intact
@@ -145,14 +208,22 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 	default:
 		return nil, "", fmt.Errorf("%w: drawing export format", ErrValidation)
 	}
+	if err := emitSheet(ctx, m, w, projections); err != nil {
+		return nil, "", err
+	}
+	data, err := w.finish()
+	return data, content, err
+}
+
+func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections map[string]*PartProjection) error {
 	if len(m.Views) > 0 {
 		for _, v := range m.Views {
 			if projections[v.Direction] == nil {
-				return nil, "", ErrValidation
+				return ErrValidation
 			}
 		}
 		if err := emitProjections(ctx, w, m, projections); err != nil {
-			return nil, "", err
+			return err
 		}
 	}
 	views := append([]DrawingView{}, m.Views...)
@@ -180,7 +251,7 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 			continue
 		}
 		if err := w.layer(l); err != nil {
-			return nil, "", err
+			return err
 		}
 		for _, v := range views {
 			t := sheetTransform{m.Sheet, v}
@@ -189,10 +260,10 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 					continue
 				}
 				if err := ctx.Err(); err != nil {
-					return nil, "", err
+					return err
 				}
 				if err := w.entity(t.entity(e)); err != nil {
-					return nil, "", err
+					return err
 				}
 			}
 			for _, d := range v.Dimensions {
@@ -200,7 +271,7 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 					continue
 				}
 				if err := ctx.Err(); err != nil {
-					return nil, "", err
+					return err
 				}
 				find := func(id string) DrawingEntity {
 					if e, ok := sources[v.ID][id]; ok || v.ID == "" {
@@ -210,7 +281,7 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 				}
 				e, err := drawingMeasure(d, find(d.EntityID), find(d.SecondID))
 				if err != nil {
-					return nil, "", err
+					return err
 				}
 				g := dimensionLayout(d, e, v.Scale)
 				if d.Kind == "ANGLE" {
@@ -224,16 +295,15 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 				g.rim = t.point(g.rim)
 				d.Position = t.point(d.Position)
 				if err := w.dimension(d, t.entity(e), g); err != nil {
-					return nil, "", err
+					return err
 				}
 			}
 		}
 	}
 	if err := emitPaper(w, m.Sheet); err != nil {
-		return nil, "", err
+		return err
 	}
-	data, err := w.finish()
-	return data, content, err
+	return nil
 }
 
 func layerRGB(l DrawingLayer) (int, int, int) {

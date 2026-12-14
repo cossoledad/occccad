@@ -1,3 +1,30 @@
+.ant-select-dropdown.cad-select-popup {
+  padding: 5px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--ui-radius-panel);
+  box-shadow: var(--ui-shadow-popup);
+}
+.cad-select-popup .ant-select-item-option {
+  border-radius: var(--ui-radius);
+  align-items: center;
+}
+.cad-select-popup .ant-select-item-option-selected:not(.ant-select-item-option-disabled)::before {
+  content: "";
+  position: absolute;
+  inset: 7px auto 7px 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-primary);
+}
+.cad-select-popup .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  color: var(--color-primary);
+}
+html:not([data-cad-focus="pointer"]) .ant-select-focused:not(.ant-select-disabled) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.ant-select .ant-select-input:focus { outline: none; }
 .cad-select-popup .ant-select-item-option-content,
 .cad-select-popup .ant-select-item-group {
   white-space: normal;

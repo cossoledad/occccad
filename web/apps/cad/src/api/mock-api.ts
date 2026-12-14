@@ -1099,7 +1099,7 @@ export const mockApi: CadApi = {
     const document: DocumentSummary = { id: id("mock-document"), name, description, type, versionId: id("mock-version"),
       canUndo: false, canRedo: false, createdAt: now(), lastUpdated: now(), folderId: folderID,
       workspaceName: "Main", permission: "OWNER" };
-    const view: DocumentView = type === "DRAWING" ? {document,drawing:{schemaVersion:1,sheet:{format:"A4",portrait:false,scale:1,center:{x:0,y:0}},entities:[],dimensions:[],constraints:[],layers:[{id:"outline",name:"轮廓线",color:"#20364c",width:.5,dashed:false,hidden:false,locked:false}]}} : type === "PART" ? { document, datumPlanes, axisSystems,
+    const view: DocumentView = type === "DRAWING" ? {document,drawing:{sheets:[{id:"sheet-main",name:"图页 1",schemaVersion:1,sheet:{format:"A4",portrait:false,scale:1,center:{x:0,y:0}},entities:[],dimensions:[],constraints:[],layers:[{id:"outline",name:"轮廓线",color:"#20364c",width:.5,dashed:false,hidden:false,locked:false}]}]}} : type === "PART" ? { document, datumPlanes, axisSystems,
       part: { defaultAppearance:{...useUIPreferences.getState().creationDefaults.solid}, bodies:[{id:"body-main",name:"Body.1",visible:true}],activeBodyId:"body-main",units: "mm", datumPlanes, axisSystems, features: [] } }
       : { document, product: { instances: [] }, artifacts: {}, resolvedInstances: [] };
     summaries.unshift(document); views.set(document.id, view); histories.set(document.id, []); undoSnapshots.set(document.id, []); redoSnapshots.set(document.id, []); markDocumentOpen(document.id); return pause(view);

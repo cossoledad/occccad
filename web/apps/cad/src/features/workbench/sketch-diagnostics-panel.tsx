@@ -28,10 +28,10 @@ export function SketchDiagnosticsPanel({initialAuto,repair,feature,revision,canE
  const selected=selection?.scope===scope?selection.key:undefined;
  const choose=(row:DiagnosticRow)=>{setSelection({scope,key:row.key});onSelect?.(row.entities,row.constraints,revision)};
  const suppress=async(row:DiagnosticRow)=>{if(busy||!row.constraintId)return;setBusy(true);try{await onSuppress(row.constraintId,!row.suppressed,revision)}catch(cause){feedback(cause,'草图诊断')}finally{setBusy(false)}};
- if(initialAuto&&repair)return <CommandDialog id="sketch-auto-constraints" open title={'自动约束 · '+feature.name} size="L" placement="right" width={450} onConfirm={onClose} onClose={onClose} footer={false}>
+ if(initialAuto&&repair)return <CommandDialog id="sketch-auto-constraints" open title={'自动约束 · '+feature.name} size="L" width={450} onConfirm={onClose} onClose={onClose} footer={false}>
   <SketchAutoConstraints key={JSON.stringify([revision,repair.scope])} feature={feature} revision={revision} canEdit={canEdit} port={repair} locate={onLocate}/>
  </CommandDialog>;
- return <CommandDialog id="sketch-diagnostics" open title={`草图诊断 · ${feature.name}`} size="L" placement="right" width={tab==="repair"?490:680} onClose={onClose} onConfirm={onClose} footer={false}>
+ return <CommandDialog id="sketch-diagnostics" open title={`草图诊断 · ${feature.name}`} size="L" width={tab==="repair"?490:680} onClose={onClose} onConfirm={onClose} footer={false}>
   <Space wrap style={{marginBottom:8}}><Tag>{engineeringLabel(sketch.solve.definitionStatus??sketch.solve.status,'待求解')}</Tag><span>自由度 {unknown?'—':sketch.solve.degreesOfFreedom}</span><span>约束 {issues.length}</span><span>冲突 {issues.filter(i=>i.issue==='CONFLICTING').length}</span><span>冗余 {issues.filter(i=>i.issue==='REDUNDANT').length}</span><span>停用 {issues.filter(i=>i.constraint.suppressed).length}</span></Space>
   <Tabs size="small" activeKey={tab} onChange={value=>{setTab(value);setFilter('all');setSelection(undefined)}} items={[{key:'issues',label:`约束问题 (${issues.filter(i=>i.issue!=='NONE').length})`},{key:'all',label:'全部约束'},{key:'freedom',label:'自由度'},...(repair?[{key:'repair',label:'轮廓与引用'}]:[])]}/>
   {tab==='repair'&&repair?<SketchRepair key={JSON.stringify([revision,repair.scope])} port={repair} feature={feature} revision={revision} canEdit={canEdit} locate={onLocate}/>:<>

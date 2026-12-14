@@ -108,7 +108,7 @@ export type AssemblyComponentDof = {
 export type CommandPreview = {
   drawingDigest?:string;
   drawingIssues?:{viewId:string;supportId:string;kind:string;reason:string}[];
-  drawing?:import("./features/drawing/model").Drawing;
+  drawing?:import("./features/drawing/model").DrawingBook;
 
   previewFeatureId?:string;
   resolvedMembers?:string[];
@@ -530,7 +530,8 @@ export type SketchProfileAnalysis = {
 };
 
 export type DocumentView = {
-  drawing?:import("./features/drawing/model").Drawing;
+  drawingFrames?:Record<string,import("./features/drawing/model").Frame>;
+  drawing?:import("./features/drawing/model").DrawingBook;
 featureOrderDigest?:string;baseView?:DocumentView;contextOccurrencePath?:string;contextProduct?:DocumentView;
   sketchVisualization?: VisualizationManifest;
   bodyAppearances?: Record<string, ResolvedAppearance>;

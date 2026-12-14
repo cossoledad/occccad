@@ -12,6 +12,15 @@ export function clampPanelPosition(position: PanelPosition, panel: { width: numb
   };
 }
 
-export function initialCommandPanelPosition(panel:{width:number;height:number},host:{width:number;height:number},viewport:{left:number;top:number;width:number;height:number},large=false):PanelPosition {
- return clampPanelPosition({x:large?(host.width-panel.width)/2:viewport.left+viewport.width-panel.width-16,y:viewport.top+16},panel,host);
+export function initialCommandPanelPosition(
+  panel: { width: number; height: number }, host: { width: number; height: number },
+  viewport: { left: number; top: number; width: number; height: number }, large = false,
+): PanelPosition {
+  // Bias the panel to the left of the working centre. Keep the central
+  // picking area clear for smaller tools and the ribbon accessible.
+  const centre = viewport.left + viewport.width / 2;
+  const x = large
+    ? centre - panel.width / 2 - Math.min(80, viewport.width * 0.06)
+    : Math.min(centre - panel.width - 24, viewport.left + viewport.width * 0.32 - panel.width / 2);
+  return clampPanelPosition({ x: Math.max(Math.min(viewport.left + 16, centre - panel.width / 2 - 16), x), y: viewport.top + 16 }, panel, host);
 }

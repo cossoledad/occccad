@@ -33,7 +33,7 @@ try {
   }
   const host={width,height:720},view={left:250,top:124,width:width-510,height:596};
   const panel={width:520,height:320},position=initialCommandPanelPosition(panel,host,view);
-  assert.equal(position.y,140);assert(position.x>=16&&position.x+520<=width-16);
+  assert(position.x+panel.width/2<width/2);assert.equal(position.y,140);assert(position.x>=16&&position.x+520<=width-16);
   const saved=clampPanelPosition({x:width,y:900},panel,host);assert.equal(saved.y,384);
  }
  // Actual render textures share immutable masks and dispose evicted entries.

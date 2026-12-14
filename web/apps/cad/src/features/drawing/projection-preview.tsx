@@ -12,6 +12,7 @@ import { paper, newId, rotated, add, sub, mul, type DrawingView, type Drawing, t
 
 type Props = {
   model: Drawing;
+  sourceRevision?: string;
   snap: boolean;
   close: () => void;
   place: (views: DrawingView[], id: string, notes: PaperNote[]) => void;
@@ -35,7 +36,17 @@ function bounds(v: DrawingView, p: Projection) {
   return { center, w: (c * b.width + s * b.height) * v.scale, h: (s * b.width + c * b.height) * v.scale };
 }
 
-export function ProjectionPreview({ model, snap, close, place, busy, partID, editing, selectedID }: Props) {
+export function ProjectionPreview({
+  model,
+  sourceRevision,
+  snap,
+  close,
+  place,
+  busy,
+  partID,
+  editing,
+  selectedID,
+}: Props) {
   const [mode, setMode] = useState<Direction | "THREE">("FRONT");
   const [selected, select] = useState(editing ? selectedID : undefined);
   const [patches, update] = useState<Record<string, Draft>>({});
@@ -46,7 +57,7 @@ export function ProjectionPreview({ model, snap, close, place, busy, partID, edi
   const [width, height] = paper(model.sheet);
   const first = model.views?.[0];
   const head = usePartHead(first?.partId ?? partID);
-  const revision = first?.revisionId ?? head.data?.versionId;
+  const revision = sourceRevision ?? first?.revisionId ?? head.data?.versionId;
   const previous = useProjections(model);
   const requested: Direction[] = editing ? [] : mode === "THREE" ? ["FRONT", "TOP", "LEFT"] : [mode];
   const queries = useQueries({
@@ -141,7 +152,7 @@ export function ProjectionPreview({ model, snap, close, place, busy, partID, edi
         open
         id="drawing-view"
         width={300}
-        placement="right"
+        placement="left"
         title={editing ? "调整视图" : "放置投影"}
         onClose={() => {
           if (!busy) close();

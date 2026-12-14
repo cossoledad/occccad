@@ -1,3 +1,8 @@
+import { Select, ColorPicker } from "antd";
+import { CadIcon } from "../../cad/overlay/cad-icons";
+import { directions } from "./projection";
+import { detachedItems, type DrawingView, type Entity } from "./model";
+import { relationNames } from "./constraints";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { useState, type ReactNode } from "react";
 import {
@@ -8,15 +13,13 @@ import {
   PlusOutlined,
   DeleteOutlined,
   AimOutlined,
-  BlockOutlined,
-  FileOutlined,
   EditOutlined,
 } from "@ant-design/icons";
 import {
   type Drawing,
   type Layer,
   projectionInk,
-  type Entity,
+  type Sheet,
   type Constraint,
   measure,
   dimKind,
@@ -25,24 +28,103 @@ import {
   paper,
   sizes,
 } from "./model";
+function StrokeSample({ layer }: { layer: Pick<Layer, "color" | "width" | "dashed"> }) {
+  return (
+    <i
+      aria-hidden="true"
+      className="drawing-stroke-sample"
+      style={{
+        borderTopColor: layer.color,
+        borderTopStyle: layer.dashed ? "dashed" : "solid",
+        borderTopWidth: Math.max(1, Math.round(layer.width * 4)),
+      }}
+    />
+  );
+}
+
+export function LayerSelect({
+  layers,
+  value,
+  onChange,
+  disabled,
+  assign = false,
+}: {
+  layers: Layer[];
+  value?: string;
+  onChange: (id: string) => void;
+  disabled: boolean;
+  assign?: boolean;
+}) {
+  const options = layers.map((layer) => ({
+    value: layer.id,
+    label: layer.name,
+    layer,
+    disabled: assign && !!(layer.hidden || layer.locked),
+  }));
+  const current = layers.find((l) => l.id === value);
+  return (
+    <Select
+      aria-label={assign ? "所在图层" : "当前图层"}
+      className="drawing-layer-select"
+      disabled={disabled}
+      value={value}
+      placeholder="多个图层"
+      onChange={onChange}
+      options={options}
+      popupMatchSelectWidth={220}
+      prefix={current && <StrokeSample layer={current} />}
+      optionRender={({ data: { layer } }) => (
+        <span className="drawing-layer-option">
+          <StrokeSample layer={layer} />
+          <span>{layer.name}</span>
+          {layer.hidden && <EyeInvisibleOutlined title="已隐藏" />}
+          {layer.locked && <LockOutlined title="已锁定" />}
+          <small>{layer.width.toFixed(2)} mm</small>
+        </span>
+      )}
+    />
+  );
+}
+
+function WidthSelect({
+  layer,
+  disabled,
+  change,
+  label = "线宽",
+}: {
+  layer: Layer;
+  disabled: boolean;
+  change: (width: number) => void;
+  label?: string;
+}) {
+  return (
+    <Select
+      aria-label={label}
+      value={layer.width}
+      onChange={change}
+      disabled={disabled}
+      popupMatchSelectWidth={160}
+      options={[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((width) => ({
+        label: width.toFixed(2) + " mm",
+        value: width,
+      }))}
+      optionRender={({ data }) => (
+        <span className="drawing-layer-option">
+          <StrokeSample layer={{ ...layer, width: data.value, dashed: false }} />
+          {data.label}
+        </span>
+      )}
+    />
+  );
+}
 export const relations: Record<string, string> = {
-  HORIZONTAL: "水平",
-  VERTICAL: "竖直",
-  PARALLEL: "平行",
-  PERPENDICULAR: "垂直",
-  TANGENT: "相切",
-  EQUAL: "相等",
-  CONCENTRIC: "同心",
-  COINCIDENT: "重合",
-  FIXED: "固定",
+  ...relationNames,
   LENGTH: "长度",
   DIAMETER: "直径",
   RADIUS: "半径",
 };
-export const isRound = (e: Entity) => e.kind === "CIRCLE" || e.kind === "ARC";
 type Props = {
   children?: ReactNode;
-  root: Drawing;
   model: Drawing;
   selected: Set<string>;
   select: (ids: string[]) => void;
@@ -108,29 +190,13 @@ function Toggle({
     </button>
   );
 }
-function optionsFor(es: Entity[]) {
-  if (es.length === 1) return es[0].kind === "LINE" ? ["HORIZONTAL", "VERTICAL", "FIXED"] : ["FIXED"];
-  if (es.length !== 2) return [];
-  if (es.every((e) => e.kind === "LINE")) return ["PARALLEL", "PERPENDICULAR", "EQUAL", "COINCIDENT"];
-  if (es.every(isRound)) return ["CONCENTRIC", "EQUAL", "TANGENT"];
-  if (es.some((e) => e.kind === "POINT")) return ["COINCIDENT"];
-  return ["TANGENT"];
-}
-function choices(e: Entity) {
-  return e.kind === "LINE" ? ["START", "END"] : e.kind === "POINT" ? ["POINT"] : ["CENTER"];
-}
-const refNames: Record<string, string> = { START: "起点", END: "终点", POINT: "点", CENTER: "圆心" };
-export function DrawingInspector({ children, root, model: m, selected, select, save, disabled }: Props) {
+export function ObjectEditor({ children, model: m, selected, select, save, disabled }: Props) {
   const es = m.entities.filter((e) => selected.has(e.id)),
     ds = m.dimensions.filter((d) => selected.has(d.id));
   const selectedConstraint = m.constraints.find((c) => selected.has(c.id));
   const related = m.constraints.filter(
     (c) => selected.has(c.id) || c.references.some((r) => selected.has(r.entityId)),
   );
-  const [ends, setEnds] = useState<Record<string, string>>({});
-  const s = m.sheet,
-    [width, height] = paper(s);
-  const sheet = (patch: Partial<typeof s>) => save({ ...m, sheet: { ...s, ...patch } });
   const target =
     es.length === 1
       ? es[0]
@@ -139,16 +205,13 @@ export function DrawingInspector({ children, root, model: m, selected, select, s
         : m.entities.find((e) => e.id === (ds[0]?.entityId ?? selectedConstraint?.references[0]?.entityId));
   const driven =
     target && m.constraints.find((c) => c.value !== undefined && c.references[0].entityId === target.id);
-  function constrain(kind: string, value?: number) {
-    const targets = value === undefined ? es : target ? [target] : [];
+  function constrain(kind: string, value: number) {
+    if (!target) return;
     const c: Constraint = {
-      id: driven && value !== undefined ? driven.id : newId(),
+      id: driven?.id ?? newId(),
       kind,
       value,
-      references: targets.map((e) => ({
-        entityId: e.id,
-        subElement: kind === "COINCIDENT" ? (ends[e.id] ?? choices(e)[0]) : "WHOLE",
-      })),
+      references: [{ entityId: target.id, subElement: "WHOLE" }],
     };
     save({ ...m, constraints: [...m.constraints.filter((r) => r.id !== c.id), c] });
   }
@@ -157,176 +220,370 @@ export function DrawingInspector({ children, root, model: m, selected, select, s
       selected.has(e.id) ? { ...e, layerId } : e;
     save({ ...m, entities: m.entities.map(assign), dimensions: m.dimensions.map(assign) });
   }
-  const options = optionsFor(es);
+
   return (
-    <aside className="drawing-inspector" aria-label="制图设置">
-      {children}
-      {(es.length + ds.length > 0 || selectedConstraint) && (
-        <fieldset disabled={disabled} className="drawing-selection">
-          <h3>
-            <EditOutlined /> 当前选择 <small>{selected.size}</small>
-          </h3>
-          {es.length + ds.length > 0 && (
-            <label>
-              所在图层
-              <select
-                value={
-                  [...es, ...ds].every((e) => e.layerId === (es[0] ?? ds[0]).layerId)
-                    ? (es[0] ?? ds[0]).layerId
-                    : ""
-                }
-                onChange={(e) => reassign(e.target.value)}
-              >
-                <option value="" disabled>
-                  多个图层
-                </option>
-                {m.layers.map((a) => (
-                  <option key={a.id} disabled={a.locked || a.hidden} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {target &&
-            target.kind !== "POINT" &&
-            !m.links?.some((l) => l.entityId === target.id && l.gap !== undefined) && (
-              <div className="drive-row">
-                <span>
-                  {relations[dimKind(target)]}　{fmt(measure(target))} mm
-                </span>
-                <form
-                  key={target.id + ":" + measure(target)}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const value = Number(new FormData(e.currentTarget).get("size"));
-                    if (value > 0) constrain(dimKind(target), value);
-                  }}
-                >
-                  <input
-                    name="size"
-                    aria-label="驱动尺寸"
-                    type="number"
-                    min="0.000001"
-                    step="any"
-                    required
-                    defaultValue={driven?.value ?? fmt(measure(target))}
-                  />
-                  <button>{driven ? "修改尺寸" : "约束尺寸"}</button>
-                </form>
-              </div>
+    <div className="drawing-settings">
+      <div className="drawing-inspector">
+        {children}
+        {(es.length + ds.length > 0 || selectedConstraint) && (
+          <fieldset disabled={disabled} className="drawing-selection">
+            <h3>
+              <EditOutlined /> 当前选择 <small>{selected.size}</small>
+            </h3>
+            {es.length + ds.length > 0 && (
+              <label>
+                所在图层
+                <LayerSelect
+                  assign
+                  layers={m.layers}
+                  disabled={disabled}
+                  value={
+                    [...es, ...ds].every((e) => e.layerId === (es[0] ?? ds[0]).layerId)
+                      ? (es[0] ?? ds[0]).layerId
+                      : undefined
+                  }
+                  onChange={reassign}
+                />
+              </label>
             )}
-          {options.includes("COINCIDENT") && (
-            <div className="pen-row">
-              {es.map((e, i) => (
-                <select
-                  key={e.id}
-                  aria-label={"重合点" + (i + 1)}
-                  value={ends[e.id] ?? choices(e)[0]}
-                  onChange={(ev) => setEnds({ ...ends, [e.id]: ev.target.value })}
+            {target &&
+              target.kind !== "POINT" &&
+              !m.links?.some((l) => l.entityId === target.id && l.gap !== undefined) && (
+                <div className="drive-row">
+                  <span>
+                    {relations[dimKind(target)]}　{fmt(measure(target))} mm
+                  </span>
+                  <form
+                    key={target.id + ":" + measure(target)}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = Number(new FormData(e.currentTarget).get("size"));
+                      if (value > 0) constrain(dimKind(target), value);
+                    }}
+                  >
+                    <input
+                      name="size"
+                      aria-label="驱动尺寸"
+                      type="number"
+                      min="0.000001"
+                      step="any"
+                      required
+                      defaultValue={driven?.value ?? fmt(measure(target))}
+                    />
+                    <button>{driven ? "修改尺寸" : "约束尺寸"}</button>
+                  </form>
+                </div>
+              )}
+            {related.map((c) => (
+              <div key={c.id} className="pen-row">
+                <button onClick={() => select(c.references.map((r) => r.entityId))}>
+                  {relations[c.kind]} {c.value ?? ""}
+                </button>
+                <button
+                  aria-label={"移除" + relations[c.kind]}
+                  onClick={() => save({ ...m, constraints: m.constraints.filter((r) => r.id !== c.id) })}
                 >
-                  {choices(e).map((opt) => (
-                    <option key={opt} value={opt}>
-                      {i + 1} · {refNames[opt]}
-                    </option>
-                  ))}
-                </select>
-              ))}
-            </div>
-          )}
-          <div className="relation-row">
-            {options.map((k) => (
-              <button key={k} onClick={() => constrain(k)}>
-                {relations[k]}
-              </button>
+                  <DeleteOutlined />
+                </button>
+              </div>
             ))}
-          </div>
-          {related.map((c) => (
-            <div key={c.id} className="pen-row">
-              <button onClick={() => select(c.references.map((r) => r.entityId))}>
-                {relations[c.kind]} {c.value ?? ""}
-              </button>
-              <button
-                aria-label={"移除" + relations[c.kind]}
-                onClick={() => save({ ...m, constraints: m.constraints.filter((r) => r.id !== c.id) })}
-              >
-                <DeleteOutlined />
-              </button>
-            </div>
-          ))}
+          </fieldset>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function DrawingInspector({
+  root,
+  model,
+  active,
+  selected,
+  support,
+}: {
+  root: Drawing;
+  model: Drawing;
+  active?: DrawingView;
+  selected: Set<string>;
+  support?: Entity;
+}) {
+  const s = root.sheet,
+    [width, height] = paper(s);
+  const entities = model.entities.filter((e) => selected.has(e.id));
+  const dimensions = model.dimensions.filter((d) => selected.has(d.id));
+  const constraints = model.constraints.filter(
+    (c) => selected.has(c.id) || c.references.some((r) => selected.has(r.entityId)),
+  );
+  const note = s.notes?.find((n) => selected.has("note:" + n.id));
+  const items = [...entities, ...dimensions];
+  const first = items[0];
+  const target = support ?? (entities.length === 1 ? entities[0] : undefined);
+  const layer =
+    first && items.every((i) => i.layerId === first.layerId)
+      ? model.layers.find((l) => l.id === first.layerId)
+      : undefined;
+  const scale = active?.scale ?? s.scale;
+  const links = active?.links.filter((l) => selected.has(l.entityId)) ?? [];
+  const detached = active ? detachedItems(active).size : 0;
+  return (
+    <aside className="drawing-inspector" aria-label="制图属性">
+      {selected.size > 0 && (
+        <fieldset>
+          <h3>
+            <CadIcon name="select" />
+            当前选择 <small>{selected.size}</small>
+          </h3>
+          <dl className="drawing-details">
+            {note && (
+              <>
+                <dt>文字</dt>
+                <dd>{note.text}</dd>
+                <dt>字高</dt>
+                <dd>{note.height} mm</dd>
+              </>
+            )}
+            {first && (
+              <>
+                <dt>图层</dt>
+                <dd>{layer?.name ?? "多个图层"}</dd>
+              </>
+            )}
+            {target && (
+              <>
+                <dt>类型</dt>
+                <dd>
+                  {support ? "投影" : ""}
+                  {{ POINT: "点", LINE: "直线", CIRCLE: "圆", ARC: "圆弧" }[target.kind]}
+                </dd>
+                {target.kind !== "POINT" && (
+                  <>
+                    <dt>{relations[dimKind(target)]}</dt>
+                    <dd>{fmt(measure(target))} mm</dd>
+                  </>
+                )}
+              </>
+            )}
+            {!!dimensions.length && (
+              <>
+                <dt>标注</dt>
+                <dd>{dimensions.length} 项</dd>
+              </>
+            )}
+            {!!constraints.length && (
+              <>
+                <dt>约束</dt>
+                <dd>
+                  {constraints
+                    .map((c) => relations[c.kind] + (c.value === undefined ? "" : " " + fmt(c.value) + " mm"))
+                    .join("、")}
+                </dd>
+              </>
+            )}
+            {!!links.length && (
+              <>
+                <dt>投影关联</dt>
+                <dd>
+                  {links
+                    .map(
+                      (l) =>
+                        (l.end === "START" ? "起点" : l.end === "END" ? "终点" : "圆心") +
+                        (l.detached ? "已断连" : l.gap !== undefined ? "余量 " + fmt(l.gap) + " mm" : "已关联"),
+                    )
+                    .join("、")}
+                </dd>
+              </>
+            )}
+          </dl>
         </fieldset>
       )}
-      {m === root && (
-        <fieldset disabled={disabled}>
-          <h3>
-            <FileOutlined /> 图纸{" "}
-            <small>
-              {width} × {height} mm
-            </small>
-          </h3>
-          <div className="pen-row">
-            <select
-              aria-label="纸张"
-              value={s.format}
-              onChange={(e) => sheet({ format: e.target.value as typeof s.format })}
-            >
-              {Object.keys(sizes).map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
-            <select aria-label="方向" value={s.portrait ? 1 : 0} onChange={() => sheet({ portrait: !s.portrait })}>
-              <option value={0}>横向</option>
-              <option value={1}>纵向</option>
-            </select>
-            <select aria-label="比例" value={s.scale} onChange={(e) => sheet({ scale: Number(e.target.value) })}>
-              {[10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.001].map((k) => (
-                <option value={k} key={k}>
-                  {k >= 1 ? k + "∶1" : "1∶" + 1 / k}
-                </option>
-              ))}
-            </select>
-          </div>
-          <label>
-            图框
-            <select
-              aria-label="图框模板"
-              value={s.noFrame ? "none" : "iso"}
-              onChange={(e) => sheet({ noFrame: e.target.value === "none" })}
-            >
-              <option value="iso">ISO 基础图框</option>
-              <option value="none">无图框</option>
-            </select>
-          </label>
-          {!s.noFrame && (
+      <fieldset className={active ? "view-summary" : "sheet-summary"}>
+        <h3>
+          <CadIcon name={active ? "project" : "drawingSheet"} />
+          {active ? directions[active.direction] + "图" : root.name}
+        </h3>
+        <dl className="drawing-details">
+          {active ? (
+            <>
+              <dt>旋转</dt>
+              <dd>{fmt(((active.rotation ?? 0) * 180) / Math.PI)}°</dd>
+              <dt>隐藏线</dt>
+              <dd>{active.showHidden ? "显示" : "隐藏"}</dd>
+              {!!detached && (
+                <>
+                  <dt>已断连</dt>
+                  <dd>{detached} 项 · 不出图</dd>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {s.title && (
+                <>
+                  <dt>图名</dt>
+                  <dd>{s.title}</dd>
+                </>
+              )}
+              {s.fields?.number && (
+                <>
+                  <dt>图号</dt>
+                  <dd>{s.fields.number}</dd>
+                </>
+              )}
+              <dt>幅面</dt>
+              <dd>
+                {s.format} · {width} × {height} mm
+              </dd>
+              <dt>图框</dt>
+              <dd>{s.noFrame ? "无图框" : "ISO 5457 / 7200"}</dd>
+              <dt>视图</dt>
+              <dd>{root.views?.length ?? 0}</dd>
+            </>
+          )}
+          <dt>比例</dt>
+          <dd>{scale >= 1 ? fmt(scale) + "∶1" : "1∶" + fmt(1 / scale)}</dd>
+        </dl>
+      </fieldset>
+    </aside>
+  );
+}
+
+const titleFields = [
+  ["number", "图号", 16],
+  ["owner", "所有者", 20],
+  ["revision", "版次", 4],
+  ["creator", "制图", 14],
+  ["approver", "批准", 14],
+  ["date", "发放日期", 10],
+  ["type", "文件类型", 14],
+  ["status", "状态", 10],
+] as const;
+export function SheetProperties({
+  root,
+  busy,
+  readOnly,
+  save,
+  close,
+}: {
+  root: Drawing;
+  busy: boolean;
+  readOnly: boolean;
+  save: (m: Drawing) => void;
+  close: () => void;
+}) {
+  const [s, setSheet] = useState(root.sheet);
+  const [position, setPosition] = useState({ x: String(s.center.x), y: String(s.center.y) });
+  const patch = (v: Partial<Sheet>) => setSheet((old) => ({ ...old, ...v }));
+  const center = { x: Number(position.x), y: Number(position.y) };
+  const valid =
+    Object.values(position).every((v) => v.trim() !== "") &&
+    Number.isFinite(center.x) &&
+    Number.isFinite(center.y);
+  const changed = s !== root.sheet || center.x !== s.center.x || center.y !== s.center.y;
+  return (
+    <CommandDialog
+      id="drawing-sheet-properties"
+      open
+      size="S"
+      width={418}
+      title="图页设置"
+      onClose={close}
+      footer={!readOnly}
+      confirmLoading={busy}
+      confirmDisabled={!valid || !changed || busy}
+      onConfirm={() => {
+        if (!readOnly && valid && changed) save({ ...root, sheet: { ...s, center } });
+      }}
+    >
+      <div className="drawing-settings">
+        <div className="drawing-inspector">
+          <fieldset className="drawing-sheet-form" disabled={busy || readOnly}>
             <label>
-              图名
-              <input
-                key={s.title}
-                aria-label="图名"
-                defaultValue={s.title}
-                maxLength={30}
-                onBlur={(e) => {
-                  if (e.target.value !== (s.title ?? "")) sheet({ title: e.target.value });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") e.currentTarget.blur();
-                }}
+              幅面
+              <Select
+                disabled={busy || readOnly}
+                aria-label="纸张"
+                value={s.format}
+                onChange={(format) => patch({ format })}
+                options={(Object.keys(sizes) as Sheet["format"][]).map((value) => ({ value, label: value }))}
               />
             </label>
-          )}
-          <div className="view-position" aria-label="图纸中心 · mm">
-            {(["x", "y"] as const).map((k) => (
-              <Edit
-                key={k}
-                label={k.toUpperCase()}
-                value={s.center[k]}
-                apply={(v) => sheet({ center: { ...s.center, [k]: Number(v) } })}
+            <label>
+              方向
+              <Select
+                disabled={busy || readOnly}
+                aria-label="方向"
+                value={s.portrait ? 1 : 0}
+                onChange={(v) => patch({ portrait: v === 1 })}
+                options={[
+                  { label: "横向", value: 0 },
+                  { label: "纵向", value: 1 },
+                ]}
               />
+            </label>
+            <label>
+              比例
+              <Select
+                disabled={busy || readOnly}
+                aria-label="比例"
+                value={s.scale}
+                onChange={(scale) => patch({ scale })}
+                options={[10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.001].map((value) => ({
+                  label: value >= 1 ? value + "∶1" : "1∶" + 1 / value,
+                  value,
+                }))}
+              />
+            </label>
+            <label>
+              图框
+              <Select
+                disabled={busy || readOnly}
+                aria-label="图框模板"
+                value={s.noFrame ? "none" : "iso"}
+                onChange={(v) => patch({ noFrame: v === "none" })}
+                options={[
+                  { value: "iso", label: "ISO 5457 / 7200" },
+                  { value: "none", label: "无图框" },
+                ]}
+              />
+            </label>
+            {(["x", "y"] as const).map((k) => (
+              <label key={k}>
+                中心 {k.toUpperCase()} (mm)
+                <input
+                  type="number"
+                  step="any"
+                  value={position[k]}
+                  onChange={(e) => setPosition({ ...position, [k]: e.target.value })}
+                />
+              </label>
             ))}
-          </div>
-        </fieldset>
-      )}
-    </aside>
+            {!s.noFrame && (
+              <>
+                <h3>
+                  标题栏 <span />
+                  {!!s.omit?.length && <button onClick={() => patch({ omit: [] })}>恢复图框元素</button>}
+                </h3>
+                <label className="full">
+                  图名
+                  <input value={s.title ?? ""} maxLength={40} onChange={(e) => patch({ title: e.target.value })} />
+                </label>
+                {titleFields.map(([key, label, max]) => (
+                  <label key={key}>
+                    {label}
+                    <input
+                      aria-label={label}
+                      value={s.fields?.[key] ?? ""}
+                      maxLength={max}
+                      onChange={(e) => patch({ fields: { ...s.fields, [key]: e.target.value } })}
+                    />
+                  </label>
+                ))}
+              </>
+            )}
+          </fieldset>
+        </div>
+      </div>
+    </CommandDialog>
   );
 }
 
@@ -376,8 +633,7 @@ export function DrawingLayers({
       open
       title="图层管理"
       id="drawing-layers"
-      width={330}
-      placement="right"
+      width={378}
       onClose={close}
       confirmDisabled={disabled}
       onConfirm={() => apply(m, l.id)}
@@ -391,27 +647,20 @@ export function DrawingLayers({
               </h3>
               {[...ink].reverse().map((a) => (
                 <div key={a.id} className="projection-ink">
-                  <input
+                  <ColorPicker
                     aria-label={a.name + "颜色"}
-                    type="color"
-                    key={a.color}
-                    defaultValue={a.color}
-                    onBlur={(e) => {
-                      if (e.target.value !== a.color) editInk(a, { color: e.target.value });
-                    }}
+                    disabledAlpha
+                    disabled={disabled}
+                    value={a.color}
+                    onChange={(value) => editInk(a, { color: value.toHexString() })}
                   />
                   <span>{a.name}</span>
-                  <select
-                    aria-label={a.name + "线宽"}
-                    value={a.width}
-                    onChange={(e) => editInk(a, { width: Number(e.target.value) })}
-                  >
-                    {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
-                      <option key={v} value={v}>
-                        {v.toFixed(2)}
-                      </option>
-                    ))}
-                  </select>
+                  <WidthSelect
+                    layer={a}
+                    label={a.name + "线宽"}
+                    disabled={disabled}
+                    change={(width) => editInk(a, { width })}
+                  />
                   <Toggle
                     label={(a.hidden ? "显示" : "隐藏") + a.name}
                     pressed={a.hidden}
@@ -432,7 +681,7 @@ export function DrawingLayers({
           )}
           <fieldset disabled={disabled}>
             <h3>
-              <BlockOutlined /> 图层 <small>{m.layers.length}</small>
+              <CadIcon name="drawingLayers" /> 图层 <small>{m.layers.length}</small>
               <span />
               <button title="新建图层" aria-label="新建图层" onClick={addLayer}>
                 <PlusOutlined />
@@ -447,15 +696,9 @@ export function DrawingLayers({
                     onClick={() => setActive(a.id)}
                     title={a.name}
                   >
-                    <i
-                      style={{
-                        borderColor: a.color,
-                        borderTopStyle: a.dashed ? "dashed" : "solid",
-                        borderTopWidth: Math.max(1, a.width * 4),
-                      }}
-                    />
+                    <StrokeSample layer={a} />
                     <span>{a.name}</span>
-                    <small>{a.width.toFixed(2)}</small>
+                    <small>{a.width.toFixed(2)} mm</small>
                   </button>
                   <Toggle
                     label={(a.hidden ? "显示" : "隐藏") + a.name}
@@ -475,34 +718,31 @@ export function DrawingLayers({
             <div className="drawing-layer-settings" key={l.id}>
               <Edit label="名称" value={l.name} numeric={false} apply={(name) => editLayer(l, { name })} />
               <div className="pen-row">
-                <input
+                <ColorPicker
                   aria-label="图层颜色"
-                  type="color"
-                  defaultValue={l.color}
-                  key={l.color}
-                  onBlur={(e) => {
-                    if (e.target.value !== l.color) editLayer(l, { color: e.target.value });
-                  }}
+                  disabledAlpha
+                  disabled={disabled}
+                  value={l.color}
+                  onChange={(value) => editLayer(l, { color: value.toHexString() })}
                 />
-                <select
+                <Select
                   aria-label="线型"
+                  disabled={disabled}
                   value={l.dashed ? "dash" : "line"}
-                  onChange={() => editLayer(l, { dashed: !l.dashed })}
-                >
-                  <option value="line">实线</option>
-                  <option value="dash">虚线</option>
-                </select>
-                <select
-                  aria-label="线宽"
-                  value={l.width}
-                  onChange={(e) => editLayer(l, { width: Number(e.target.value) })}
-                >
-                  {[0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2].map((v) => (
-                    <option key={v} value={v}>
-                      {v} mm
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => editLayer(l, { dashed: v === "dash" })}
+                  options={[
+                    { label: "实线", value: "line" },
+                    { label: "虚线", value: "dash" },
+                  ]}
+                  popupMatchSelectWidth={140}
+                  optionRender={({ data }) => (
+                    <span className="drawing-layer-option">
+                      <StrokeSample layer={{ ...l, dashed: data.value === "dash" }} />
+                      {data.label}
+                    </span>
+                  )}
+                />
+                <WidthSelect layer={l} disabled={disabled} change={(width) => editLayer(l, { width })} />
               </div>
               <div className="pen-row">
                 <Toggle

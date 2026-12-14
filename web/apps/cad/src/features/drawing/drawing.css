@@ -13,21 +13,20 @@
 }
 :is(.drawing-workbench, .drawing-settings)
   :where(.drawing-inspector, .drawing-area, .drawing-command)
-  :is(input, button, select) {
+  :is(input:not(.ant-select *), button) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--rule);
-  border-radius: 5px;
-  background: #fff;
+  border-radius: var(--ui-radius);
+  background-color: #fff;
   height: 28px;
   min-width: 0;
   padding: 0 7px;
 }
 :is(.drawing-workbench, .drawing-settings)
   :where(.drawing-inspector, .drawing-area, .drawing-command)
-  :is(input, select):focus {
-  outline: 2px solid #308df5;
-  outline-offset: -1px;
+  input:not(.ant-select *):focus {
+  border-color: var(--color-primary-border);
 }
 :is(.drawing-workbench, .drawing-settings) :where(.drawing-inspector, .drawing-area, .drawing-command) button {
   border-color: transparent;
@@ -120,7 +119,6 @@
 }
 .drawing-inspector label,
 .pen-row,
-.relation-row,
 .drive-row form {
   display: flex;
   align-items: center;
@@ -131,10 +129,6 @@
 .drawing-inspector label > * {
   width: 156px;
 }
-.drawing-inspector select {
-  padding: 0 3px;
-  flex-grow: 1;
-}
 .drawing-inspector .drawing-layers {
   margin: 0 -5px;
   max-height: 225px;
@@ -143,7 +137,7 @@
 .drawing-layers > div {
   display: flex;
   align-items: center;
-  border-radius: 5px;
+  border-radius: var(--ui-radius);
   padding: 2px;
   gap: 1px;
 }
@@ -174,18 +168,9 @@
 .drawing-layer-settings {
   padding-top: 4px;
 }
-.pen-row input[type="color"] {
-  width: 32px;
-  padding: 2px;
-}
 .pen-row button,
-.relation-row button,
 .drive-row button {
   border-color: var(--rule);
-}
-.relation-row {
-  flex-wrap: wrap;
-  justify-content: flex-start;
 }
 .drive-row {
   margin-top: 12px;
@@ -231,12 +216,12 @@
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
-.drawing-inspector :is(input, select) {
+.drawing-inspector input:not(.ant-select *) {
   height: 30px;
   border-color: #d5dfe9;
-  border-radius: 6px;
+  border-radius: var(--ui-radius);
 }
-.drawing-inspector :is(input, select):hover:enabled {
+.drawing-inspector input:not(.ant-select *):hover:enabled {
   border-color: #93b9e0;
 }
 .drawing-inspector .drawing-selection {
@@ -262,7 +247,7 @@
 }
 .drawing-command b {
   padding: 4px 10px;
-  border-radius: 5px;
+  border-radius: var(--ui-radius);
   background: #edf5ff;
 }
 .drawing-command span[role="status"] {
@@ -270,7 +255,7 @@
 }
 .drawing-command input {
   font-family: ui-monospace, monospace;
-  border-radius: 6px;
+  border-radius: var(--ui-radius);
   padding-left: 10px;
 }
 .drawing-command button {
@@ -322,15 +307,6 @@
   display: block;
   margin-top: 6px;
 }
-.view-panel .source-row button:first-child {
-  min-width: 0;
-  flex-shrink: 1;
-  padding: 0;
-}
-.view-panel .source-row button span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .view-panel button.view-action {
   background: #e8f3ff;
   color: #105fac;
@@ -340,7 +316,7 @@
   padding-top: 8px;
   margin-top: 10px;
 }
-.view-panel .pen-row input {
+.view-panel .pen-row > input {
   width: 74px;
 }
 .source-row,
@@ -390,7 +366,7 @@
 .measurement-changes {
   color: #006164;
   background: #e6f6f2;
-  border-radius: 5px;
+  border-radius: var(--ui-radius);
   padding: 7px 12px;
   overflow: auto;
   max-height: 84px;
@@ -403,16 +379,12 @@
 
 .projection-ink {
   display: grid;
-  grid-template-columns: 24px 1fr 54px 28px 28px;
+  grid-template-columns: 32px minmax(0, 1fr) 108px 28px 28px;
   align-items: center;
   gap: 2px;
   margin: 3px 0;
 }
-.drawing-inspector .projection-ink :is(input, select) {
-  padding: 1px;
-  width: 100%;
-}
-.projection-ink span {
+.projection-ink > span {
   font-size: 12px;
 }
 
@@ -430,7 +402,7 @@
   padding: 0;
   text-align: center;
   border: 1px solid #d5dfe9;
-  border-radius: 5px;
+  border-radius: var(--ui-radius);
 }
 .projection-directions .ant-radio-button-wrapper:before {
   display: none;
@@ -440,7 +412,7 @@
 }
 .projection-directions .ant-radio-button-wrapper-checked {
   background: #eaf3ff;
-  border-color: #1677ff;
+  border-color: var(--color-primary-border);
 }
 .layout-controls {
   display: grid;
@@ -488,17 +460,6 @@
   pointer-events: none;
 }
 
-.view-panel .source-row > small {
-  flex: none;
-  white-space: nowrap;
-  margin: 0;
-}
-.view-panel .source-row button:first-child {
-  overflow: hidden;
-}
-.drawing-inspector .projection-ink input[type="color"] {
-  padding: 2px;
-}
 .drawing-settings {
   --rule: #d6e0ea;
   --ink: #233851;
@@ -508,6 +469,22 @@
 }
 .drawing-settings .drawing-inspector {
   border: 0;
+  background: var(--color-surface);
+}
+.drawing-settings .drawing-inspector .drawing-layers button {
+  border: 0;
+  background: transparent;
+}
+.drawing-settings .drawing-inspector .drawing-layers button:hover:enabled {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.drawing-settings .drawing-inspector .drawing-layers .current {
+  box-shadow: inset 3px 0 var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.drawing-settings .drawing-inspector fieldset:last-child {
+  border-bottom: 0;
 }
 .drawing-tree {
   height: 100%;
@@ -533,35 +510,6 @@
   width: 13px;
   height: 13px;
   line-height: 13px;
-}
-.drawing-workbench .workbench-ribbon {
-  display: flex;
-  align-items: stretch;
-}
-.drawing-workbench .workbench-toolbar-scroll {
-  flex: 1;
-  min-width: 0;
-}
-.drawing-workbench .drawing-layer-tools {
-  flex-direction: column;
-  justify-content: center;
-  border-right: 1px solid var(--rule);
-  padding-right: 12px;
-  position: relative;
-}
-.drawing-layer-tools label {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.drawing-workbench .drawing-layer-tools i {
-  position: absolute;
-  pointer-events: none;
-  left: 6px;
-}
-.drawing-workbench .drawing-layer-tools select {
-  padding-left: 20px;
-  width: 110px;
 }
 .drawing-workbench .drawing-command {
   min-height: 40px;
@@ -589,25 +537,54 @@
 .drawing-workbench .workbench-structure .specification-tree {
   pointer-events: auto;
 }
-.drawing-layer-tools {
+.drawing-layer-select,
+.drawing-sheet-form .ant-select {
+  width: 100%;
+  min-width: 0;
+}
+.workbench-tool-slot .drawing-layer-select {
+  font-size: 12px;
+  height: 32px;
+}
+.drawing-stroke-sample {
+  display: inline-block;
+  flex: none;
+  width: 26px;
+}
+.drawing-layer-select .drawing-stroke-sample {
+  width: 18px;
+}
+.drawing-layer-option {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-inline: 8px;
+  gap: 9px;
 }
-.drawing-layer-tools select {
+.drawing-layer-option small {
+  margin-inline-start: auto;
   font-size: 12px;
-  max-width: 115px;
-  color: #233851;
-  border: 1px solid #cedbea;
-  border-radius: 4px;
-  height: 26px;
-  background: white;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
 }
-.drawing-layer-tools i {
-  height: 10px;
-  width: 10px;
-  border-radius: 2px;
+.drawing-layer-option > span:not(.anticon) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drawing-inspector .pen-row > .ant-select {
+  flex: 1;
+  min-width: 0;
+}
+.drawing-note-fields .ant-select {
+  width: 125px;
+}
+.drawing-review .ant-select {
+  min-width: 120px;
+  max-width: 40%;
+}
+.drawing-inspector h3 .cad-command-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 .drawing-projection-layout {
   display: block;
@@ -646,4 +623,99 @@
 .drawing-workbench .view-panel button.detached-count {
   color: #a34421;
   background: #fff4eb;
+}
+.drawing-sheets,
+.drawing-sheets [role="tablist"] {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+}
+.drawing-sheets {
+  height: 31px;
+  border-block: 1px solid var(--rule);
+  background: #f2f5f9;
+  padding-inline: 8px;
+}
+.drawing-sheets [role="tablist"] {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.drawing-sheets button {
+  font: inherit;
+  font-size: 12px;
+  color: #476079;
+  border: none;
+  background: transparent;
+  padding: 0 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.drawing-sheets .cad-command-icon {
+  width: 15px;
+  height: 15px;
+}
+.drawing-sheets button[aria-selected="true"] {
+  color: var(--accent);
+  background: white;
+  box-shadow: inset 0 2px #3675ee;
+}
+.drawing-sheets button:hover:enabled {
+  background: #e1eaff;
+}
+.drawing-sheets button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.drawing-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 20px;
+  margin: 0;
+  font-size: 13px;
+}
+.drawing-details dt {
+  color: var(--color-text-secondary);
+}
+.drawing-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.drawing-settings .drawing-inspector fieldset.drawing-sheet-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  border-bottom: 0;
+}
+.drawing-sheet-form h3,
+.drawing-sheet-form .full {
+  grid-column: 1/-1;
+}
+.drawing-sheet-form h3 {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  margin: 4px 0 0;
+}
+.drawing-inspector .drawing-sheet-form label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--color-text-secondary);
+}
+.drawing-inspector .drawing-sheet-form label > :is(input, .ant-select) {
+  width: 100%;
+  height: 32px;
+  color: var(--ink);
+}
+
+.drawing-source-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 18px;
 }

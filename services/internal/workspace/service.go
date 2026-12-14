@@ -1200,7 +1200,7 @@ func (service *Service) GetDocument(ctx context.Context, documentID string, acto
 	if err != nil {
 		return view, err
 	}
-	if view.Drawing != nil && len(view.Drawing.Views) > 0 {
+	if view.Drawing != nil && view.Drawing.source() != nil {
 		actor := ""
 		if len(actors) > 0 {
 			actor = actors[0]

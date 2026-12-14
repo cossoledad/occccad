@@ -1,6 +1,14 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+async function chooseOption(scope: Locator, label: string, option: string) {
+  const field = scope.getByRole("combobox", { name: label, exact: true });
+  await field.click();
+  const popup = scope.page().locator(".cad-select-popup:visible");
+  await expect(popup).toBeVisible();
+  await popup.locator(".ant-select-item-option").filter({ hasText: option }).first().click();
+  await expect(popup).toHaveCount(0);
+}
 test.use({ actionTimeout: 10000 });
 test("独立工程图从空白到后台导出，约束和历史重开有效", async ({ page }, testInfo) => {
   const login = await page.request.post("/api/auth/login", {
@@ -72,8 +80,10 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   const z = Math.min(rect.width / 321, rect.height / 234);
   await page.mouse.click(center.x + 12 * z, center.y);
-  await root.getByLabel("驱动尺寸").fill("30");
-  await change("diameter", () => button("约束尺寸").click());
+  await expect(root.getByLabel("制图属性").locator("button,input,select")).toHaveCount(0);
+  await button("编辑对象").click();
+  await page.getByLabel("驱动尺寸").fill("30");
+  await change("diameter", () => page.getByRole("button", { name: "约束尺寸" }).click());
   await expect(root.getByText("直径 30 mm")).toBeVisible();
   await button("标注").click();
   await change("dimension", () => command("36,20"));
@@ -85,16 +95,48 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await page.mouse.move(pos.x + 60, pos.y - 42, { steps: 5 });
   await change("drag dimension", () => page.mouse.up());
   expect((await label.boundingBox())!.x).toBeGreaterThan(pos.x + 30);
-  await change("scale", () => root.getByLabel("比例").selectOption("0.5"));
-  await change("paper", () => root.getByLabel("纸张").selectOption("A3"));
+  await page.keyboard.press("Escape");
+  const inspector = root.getByLabel("制图属性");
+  await root.getByLabel("工程图结构树").getByText("图页 1", { exact: false }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "属性…" }).click();
+  await expect(inspector).toContainText("图页 1");
+  await expect(inspector.locator("button,input,select")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(root.getByLabel("纸张")).toHaveCount(0);
+  await button("图页设置").click();
   const dialog = page.getByRole("dialog");
+  const propertyBox = (await dialog.boundingBox())!;
+  expect(propertyBox.x + propertyBox.width / 2).toBeLessThan(page.viewportSize()!.width / 2);
+  const size = dialog.getByRole("combobox", { name: "纸张" });
+  await size.click();
+  await expect(size).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(size).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog).toBeVisible();
+  await chooseOption(dialog, "比例", "1∶2");
+  await expect(dialog.getByLabel("比例")).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button("图页设置")).toHaveCSS("outline-style", "none");
+  await root.getByRole("tab", { name: "图页 1" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "图页设置…" }).click();
+  await expect(dialog).toContainText("1∶1");
+  await chooseOption(dialog, "比例", "1∶2");
+  await chooseOption(dialog, "纸张", "A3");
+  await change("sheet", () => dialog.getByRole("button", { name: /确\s*定/ }).click());
   await button("图层管理").click();
-  await dialog.getByLabel("线宽").selectOption("0.7");
+  await chooseOption(dialog, "线宽", "0.70 mm");
+  await dialog.locator(".ant-color-picker-trigger").click();
+  const picker = page.locator(".ant-color-picker-panel:visible");
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(dialog).toContainText("0.70 mm");
   await change("pen", () => dialog.getByRole("button", { name: /确\s*定/ }).click());
   await expect(plane.locator("[data-frame]")).toContainText("1:2");
   await button("文字").click();
   await dialog.getByLabel("文字内容").fill("去毛刺");
-  await dialog.getByLabel("文字对齐").selectOption("center");
+  await chooseOption(dialog, "文字对齐", "居中");
   await expect(plane.locator("[data-text-boundary]")).toHaveCount(1);
   const bounds = (await plane.boundingBox())!;
   const boundary = plane.locator("[data-text-boundary]");
@@ -108,14 +150,14 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await ready();
   console.log("reopen", Date.now() - reload);
   await expect(plane.getByText("Ø30")).toBeVisible();
-  await expect(root.getByLabel("纸张")).toHaveValue("A3");
+  await expect(root.locator(".sheet-summary")).toContainText("A3");
   await expect(plane.getByText("去毛刺")).toBeVisible();
   await expect(plane.getByText("去毛刺")).toHaveAttribute("text-anchor", "middle");
   await expect(root.locator(".workbench-ribbon").getByLabel("图层管理")).toBeVisible();
   await root.getByText("历史", { exact: true }).click();
   await root.getByText("属性", { exact: true }).click();
   await button("图层管理").click();
-  await expect(dialog.getByLabel("线宽")).toHaveValue("0.7");
+  await expect(dialog).toContainText("0.70 mm");
   await dialog.getByRole("button", { name: /取\s*消/ }).click();
   await expect(root.getByRole("button", { name: /打印|导出/ })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("drawing.png") });
@@ -247,7 +289,14 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await expect(plane.locator("[data-item]")).toHaveCount(0);
   await layerAction("显示轮廓线");
   await layerAction("锁定轮廓线");
-  await root.getByLabel("当前图层", { exact: true }).selectOption("detail");
+  const layerGroup = root.locator(".workbench-command-group[aria-label=图层]");
+  const currentLayer = layerGroup.getByRole("combobox", { name: "当前图层" });
+  await currentLayer.click();
+  const menu = page.locator(".cad-select-popup:visible");
+  await expect(menu.locator(".drawing-layer-option")).toHaveCount(4);
+  await expect(menu.getByTitle("已锁定")).toBeVisible();
+  await expect(menu.locator(".drawing-stroke-sample").nth(2)).toHaveCSS("border-top-style", "dashed");
+  await menu.getByText("细实线").click();
   await run("L");
   const end = point(60, 30);
   await page.mouse.move(end.x, end.y);
@@ -259,7 +308,7 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await edit(() => run("S", "70,40", "80,50", "0,0", "@10,0"));
   const view = await page.evaluate(async () => {
     const { restApi } = await import("/src/api.ts");
-    return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!;
+    return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!.sheets[0];
   });
   expect(view.entities.find((e) => e.kind === "POINT")?.point).toEqual({ x: 15, y: 10 });
   expect(view.entities.at(-1)?.end.x).toBeCloseTo(70 + Math.sqrt(200));
@@ -280,11 +329,91 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await edit(() => run("L", "-90,-50", "-50,-50", "-50,-32", ""));
   const kinds = await page.evaluate(async () => {
     const { restApi } = await import("/src/api.ts");
-    return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!.constraints.map(
+    return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!.sheets[0].constraints.map(
       (c) => c.kind,
     );
   });
   expect(kinds.sort()).toEqual(["COINCIDENT", "HORIZONTAL", "VERTICAL"]);
+  await edit(() => button("新建图页").click());
+  await expect(root.getByRole("tab", { name: "图页 2" })).toHaveAttribute("aria-selected", "true");
+  await expect(plane.locator("[data-item]")).toHaveCount(0);
+  await expect(plane.locator("[data-frame]")).toContainText("2 / 2");
+  await button("文字").click();
+  await click(-60, 30);
+  const input = plane.getByLabel("图上文字");
+  await expect(input).toBeFocused();
+  await input.fill("DETAIL B");
+  await edit(() => input.press("Enter"));
+  await expect(plane.getByText("DETAIL B")).toBeVisible();
+  const frame = plane.locator('[data-border="top"]');
+  const box = (await frame.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.28, box.y + box.height / 2);
+  await expect(frame.locator("path").first()).toHaveAttribute("stroke", "#1677ff");
+  await page.keyboard.press("Escape");
+  await run("L");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 1);
+  await expect(plane.getByText("中点", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  if ((await button("自动约束").getAttribute("aria-pressed")) === "true") await button("自动约束").click();
+  await edit(() => run("L", "-72,-12", "-25,-10", ""));
+  await button("水平").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await edit(() => click(-50, -11));
+  await expect(plane.locator(".drawing-badge")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await edit(() => run("REC", "15,5", "55,35"));
+  await expect(plane.locator(".drawing-badge")).toHaveCount(9);
+  await expect(plane.locator('[data-relation="COINCIDENT"]')).toHaveCount(4);
+  await expect(plane.locator('[data-relation="VERTICAL"]')).toHaveCount(2);
+  await expect(plane.locator('[data-relation="HORIZONTAL"]')).toHaveCount(3);
+  await edit(() => button("撤销").click());
+  await expect(plane.locator(".drawing-badge")).toHaveCount(1);
+  await click(-50, -12);
+  await edit(() => button("固定").click());
+  await expect(plane.locator(".drawing-badge")).toHaveCount(2);
+  await edit(() => run("L", "-15,-7", "-5,18", ""));
+  await button("重合").click();
+  await click(-25, -12);
+  await edit(() => click(-15, -7));
+  await expect(plane.locator('[data-relation="COINCIDENT"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  const attached = await page.evaluate(async () => {
+    const { restApi } = await import("/src/api.ts");
+    return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!.sheets[1].constraints.find(
+      (c) => c.kind === "COINCIDENT",
+    );
+  });
+  expect(attached?.references.map((r) => r.subElement)).toEqual(["END", "START"]);
+  const rev = await root.getAttribute("data-version");
+  await root.getByRole("tab", { name: "图页 1" }).click();
+  await expect(plane.getByText("DETAIL B")).toHaveCount(0);
+  await expect(root).toHaveAttribute("data-version", rev!);
+  await root.getByRole("tab", { name: "图页 2" }).dblclick();
+  await page.getByLabel("图页名称").fill("局部详图");
+  await edit(() =>
+    page
+      .getByRole("dialog", { name: "重命名图页" })
+      .getByRole("button", { name: /确\s*定/ })
+      .click(),
+  );
+  await expect(root.getByRole("tab", { name: "局部详图" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("sheets.png") });
+  await edit(() => button("撤销").click());
+  await expect(root.getByRole("tab", { name: "图页 2" })).toBeVisible();
+  await page.reload();
+  await ready();
+  await root.getByRole("tab", { name: "图页 2" }).click();
+  await expect(plane.getByText("DETAIL B")).toBeVisible();
+  const job = await page.evaluate(async () => {
+    const { restApi } = await import("/src/api.ts");
+    return restApi.startExport(location.pathname.split("/").at(-1)!, "DXF");
+  });
+  const jobPath = "/api/jobs/" + job.id;
+  await expect.poll(async () => (await (await page.request.get(jobPath)).json()).state).toBe("SUCCEEDED");
+  const archive = await page.request.get(jobPath + "/download");
+  expect(archive.headers()["content-type"]).toContain("application/zip");
+  expect(archive.headers()["content-disposition"]).toMatch(/\.zip/i);
+  expect((await archive.body()).subarray(0, 2).toString()).toBe("PK");
 });
 
 test("零件投影预览、挂载、三视图补绘与改孔后更新与断连", async ({ page }, info) => {
@@ -398,9 +527,39 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(tree).toContainText("主视图");
   expect((await tree.boundingBox())!.y).toBeGreaterThanOrEqual((await plane.boundingBox())!.y - 1);
   await tree.getByText("图页 1", { exact: false }).click();
-  await expect(root.getByLabel("纸张")).toBeVisible();
+  await expect(root.locator(".sheet-summary")).toBeVisible();
   await tree.getByText("主视图", { exact: true }).click();
   await expect(plane.locator('[data-projection="FRONT"] [data-view-boundary]')).toHaveCount(1);
+  const midProjection = async (dir: string) =>
+    plane
+      .locator('[data-projection="' + dir + '"] [data-support="LINE"] path')
+      .first()
+      .evaluate((el) => {
+        const edge = el as SVGPathElement;
+        const { x, y } = edge.getPointAtLength(edge.getTotalLength() / 2).matrixTransform(edge.getScreenCTM()!);
+        return { x, y };
+      });
+  const top = await midProjection("TOP"),
+    other = await midProjection("LEFT");
+  await root.getByRole("button", { name: "直线", exact: true }).click();
+  await page.mouse.move(top.x, top.y);
+  await expect(plane.getByText("中点", { exact: true })).toBeVisible();
+  await page.mouse.click(top.x, top.y);
+  await expect(tree.locator(".specification-tree-row.selected")).toContainText("俯视图");
+  await page.mouse.move(other.x, other.y);
+  await expect(plane.getByText("中点", { exact: true })).toHaveCount(0);
+  await page.mouse.click(other.x, other.y);
+  const linkedRev = await root.getAttribute("data-version");
+  await root.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(root).not.toHaveAttribute("data-version", linkedRev!);
+  const links = await page.evaluate(async (id) => {
+    const { restApi } = await import("/src/api.ts");
+    return (await restApi.getDocument(id)).drawing!.sheets[0].views!.find((v) => v.direction === "TOP")!.links;
+  }, id);
+  expect(links.map((l) => [l.end, l.anchor])).toEqual([["START", "MID"]]);
+  await root.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(plane.locator(".item:not([data-support])")).toHaveCount(0);
+  await tree.getByText("主视图", { exact: true }).click();
   for (const dir of ["TOP", "LEFT"]) {
     await root.getByRole("button", { name: "标注", exact: true }).click();
     const target = plane.locator('[data-projection="' + dir + '"] [data-support="LINE"] path').first();
@@ -438,7 +597,8 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(plane.locator("[data-item]").getByText("Ø20")).toBeVisible();
   await expect(root).toHaveAttribute("aria-busy", "false");
   await bore();
-  await root.getByText("添加同心圆").click();
+  await root.getByRole("button", { name: "编辑对象" }).click();
+  await page.getByText("添加同心圆").click();
   await expect(plane.locator(".item:not([data-support]),.chosen:not([data-support])")).toHaveCount(2);
   await expect(plane).toHaveAttribute("data-strokes", "gpu");
   await page.screenshot({ path: info.outputPath("placed.png") });
@@ -513,12 +673,20 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
       },
       { partID, sketchId, remove },
     );
-  await change(false);
-  await root.getByLabel("检查来源更新").click();
-  await expect(tree.getByLabel("待更新")).toBeVisible();
-  await tree.locator("[data-tree-key=part]").click({ button: "right" });
+  const sourceNode = tree.locator("[data-tree-key=part]");
+  const updateMenu = page.getByRole("menuitem", { name: "更新", exact: true });
+  await expect(root.locator(".workbench-inspector")).not.toContainText("来源零件");
+  await sourceNode.click({ button: "right" });
+  await expect(updateMenu).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("menuitem", { name: "属性…" }).click();
-  await root.getByText("预览更新").click();
+  await expect(dialog).toHaveAccessibleName("来源零件属性");
+  await expect(dialog).toContainText("已同步");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await change(false);
+  await sourceNode.click({ button: "right" });
+  await expect(tree.getByLabel("待更新")).toBeVisible();
+  await updateMenu.click();
   await expect(dialog.getByText("Ø24", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/Ø20 → Ø24 mm/)).toBeVisible();
   await page.screenshot({ path: info.outputPath("update.png") });
@@ -530,8 +698,9 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await root.getByLabel("重做").click();
   await expect(plane.getByText("Ø24")).toBeVisible();
   await change(true);
-  await root.getByLabel("检查来源更新").click();
-  await root.getByText("预览更新").click();
+  await sourceNode.click({ button: "right" });
+  await expect(tree.getByLabel("待更新")).toBeVisible();
+  await updateMenu.click();
   await expect(dialog.getByText(/断连对象不出图/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: /选择替代边/ })).toHaveCount(0);
   await dialog.getByText("接受更新").click();
@@ -539,7 +708,8 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(plane.getByText("Ø24")).toBeVisible();
   await expect(plane.locator("[data-detached=true]")).toHaveCount(2);
   await expect(tree.getByLabel("已断连")).toHaveCount(1);
-  await root.getByRole("button", { name: "2 项断连 · 不出图" }).click();
+  await root.getByRole("button", { name: "编辑对象" }).click();
+  await page.getByRole("button", { name: "2 项断连 · 不出图" }).click();
   await expect(plane.locator(".chosen[data-detached=true]")).toHaveCount(2);
   await page.keyboard.press("Escape");
   await page.screenshot({ path: info.outputPath("detached.png") });

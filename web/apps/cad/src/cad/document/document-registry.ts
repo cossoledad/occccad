@@ -23,5 +23,5 @@ export class DocumentRegistry {
 }
 const partAdapter:DocumentAdapter={id:'PART',validate(view){if(!view.part||view.product)throw new Error('Invalid Part document projection');},workingBody:view=>view.part?.activeBodyId||undefined,structure:view=>view.structureTree};
 const productAdapter:DocumentAdapter={id:'PRODUCT',validate(view){if(!view.product||view.part)throw new Error('Invalid Product document projection');},workingBody:()=>undefined,structure:view=>view.structureTree};
-const drawingAdapter:DocumentAdapter={id:'DRAWING',validate(view){if(view.drawing?.schemaVersion!==1||view.product||view.part)throw new Error('Invalid Drawing document projection');},workingBody:()=>undefined,structure:view=>view.structureTree};
+const drawingAdapter:DocumentAdapter={id:'DRAWING',validate(view){if(!view.drawing?.sheets?.length||view.drawing.sheets.some(s=>s.schemaVersion!==1)||view.product||view.part)throw new Error('Invalid Drawing document projection');},workingBody:()=>undefined,structure:view=>view.structureTree};
 export const documentRegistry=new DocumentRegistry([partAdapter,productAdapter,drawingAdapter]);

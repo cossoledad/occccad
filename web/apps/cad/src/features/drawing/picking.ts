@@ -75,17 +75,24 @@ function near(e: Entity, p: Point, r: number) {
     p.y <= Math.max(e.start.y, e.end.y) + r
   );
 }
-export function snapPoint(entities: Entity[], p: Point, r: number, draft: Point[] = []) {
-  let best: { point: Point; label: string; supportId?: string } | undefined;
-  const candidate = (q: Point, label: string, supportId?: string) => {
+export type SnapHit = { point: Point; label: string; supportId?: string; anchor?: string; owner?: string };
+export function lineRole(e: Line, start: boolean) {
+  const axis = Math.abs(e.end.x - e.start.x) >= Math.abs(e.end.y - e.start.y) ? "x" : "y";
+  return axis.toUpperCase() + (e.start[axis] < e.end[axis] === start ? "_MIN" : "_MAX");
+}
+export function snapPoint(entities: Entity[], p: Point, r: number, draft: Point[] = [], includeOrigin = true) {
+  let best: SnapHit | undefined;
+  const candidate = (q: Point, label: string, e?: Entity, anchor?: string) => {
     const d = distance(q, p);
+    const supportId = e?.id.startsWith("projected-") ? e.id : undefined;
     if (best?.supportId && supportId && best.supportId !== supportId && distance(q, best.point) < 1e-8) {
       best.supportId = undefined;
+      best.anchor = undefined;
       return;
     }
     if (d < r) {
       r = d;
-      best = { point: q, label, supportId };
+      best = { point: q, label, supportId, anchor: supportId ? anchor : undefined };
     }
   };
   const local: Entity[] = [];
@@ -93,19 +100,23 @@ export function snapPoint(entities: Entity[], p: Point, r: number, draft: Point[
   for (const e of entities) {
     if (e.kind === "POINT") candidate(e.point, "点");
     else if (e.kind === "LINE") {
-      candidate(e.start, "端点");
-      candidate(e.end, "端点");
-      candidate(mid(e.start, e.end), "中点");
+      candidate(e.start, "端点", e, lineRole(e, true));
+      candidate(e.end, "端点", e, lineRole(e, false));
+      candidate(mid(e.start, e.end), "中点", e, "MID");
     } else {
-      candidate(e.center, "圆心", e.kind === "CIRCLE" && e.id.startsWith("projected-") ? e.id : undefined);
-      if (near(e, p, r)) handles(e).forEach((q, i) => candidate(q, e.kind === "ARC" && i < 2 ? "端点" : "象限点"));
+      candidate(e.center, "圆心", e, "CENTER");
+      if (near(e, p, r))
+        handles(e).forEach((q, i) => {
+          if (e.kind === "ARC" && i < 2) candidate(q, "端点", e, i ? "ARC_END" : "ARC_START");
+          else candidate(q, "象限点");
+        });
     }
     if (near(e, p, r)) local.push(e);
   }
   // Restrict pair testing to objects near the cursor and cap dense overlaps.
   for (let i = 0; i < Math.min(64, local.length); i++)
     for (let j = 0; j < i; j++) for (const q of intersections(local[i], local[j])) candidate(q, "交点");
-  candidate(origin, "原点");
+  if (includeOrigin) candidate(origin, "原点");
   return best;
 }
 export function windowSelection(entities: Entity[], a: Point, b: Point) {

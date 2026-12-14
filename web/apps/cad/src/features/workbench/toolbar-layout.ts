@@ -2,7 +2,7 @@ import type { ToolbarCatalogItem } from "../../types";
 import type { ToolbarVariantGroup } from "./toolbar-variants";
 
 export const toolbarMetrics = { rows: 2, rowHeight: 32, rowGap: 6, columnGap: 6, groupGap: 8, groupPadding: 8, arrowWidth: 22, iconWidth: 40, moreWidth: 64 } as const;
-export type ToolbarLayoutInput = { id: string; name: string; variants: (ToolbarVariantGroup & { displayCommandId?: string })[] };
+export type ToolbarLayoutInput = { fieldWidth?: number; id: string; name: string; variants: (ToolbarVariantGroup & { displayCommandId?: string })[] };
 export type ToolbarControl = { key: string; toolbarName: string; family: ToolbarVariantGroup; items: ToolbarCatalogItem[]; width: number; iconOnly: boolean };
 export type ToolbarLayoutGroup = { id: string; name: string; label: string; sourceIds: string[]; controls: ToolbarControl[]; columns: number[]; width: number };
 export type ToolbarLayout = { rows: 2; groups: ToolbarLayoutGroup[]; overflowGroups: ToolbarLayoutInput[]; width: number };
@@ -16,6 +16,7 @@ export function layoutToolbar(input: ToolbarLayoutInput[], availableWidth: numbe
   const groups = input.filter(group => group.variants.length);
   const measured = new Map<string, number>();
   const textWidth = (text: string) => { if (!measured.has(text)) measured.set(text, measure(text)); return measured.get(text)!; };
+  const fields = new Set(groups.filter(group => group.fieldWidth).map(group => group.id));
   const compact = new Set<string>();
   const build = (visible: ToolbarLayoutInput[], overflowGroups: ToolbarLayoutInput[] = []): ToolbarLayout => {
     const source = visible.map(group => {
@@ -23,11 +24,11 @@ export function layoutToolbar(input: ToolbarLayoutInput[], availableWidth: numbe
         const key = `${group.id}/${family.key}`;
         const iconOnly = compact.has(key);
         const item = family.items.find(item => item.commandId === family.displayCommandId) ?? family.items[0];
-        const width = (iconOnly ? toolbarMetrics.iconWidth : Math.max(72, Math.ceil(textWidth(item.name)) + 44))
+        const width = group.fieldWidth ?? (iconOnly ? toolbarMetrics.iconWidth : Math.max(72, Math.ceil(textWidth(item.name)) + 44))
           + (family.items.length > 1 ? toolbarMetrics.arrowWidth : 0);
         return { key, toolbarName: group.name, family, items: family.items, width, iconOnly };
       });
-      return { id: group.id, name: group.name, label: group.name, sourceIds: [group.id], controls, small: controls.length <= 2 };
+      return { id: group.id, name: group.name, label: group.name, sourceIds: [group.id], controls, small: !group.fieldWidth && controls.length <= 2 };
     });
     const packed: typeof source = [];
     for (const group of source) {
@@ -55,6 +56,7 @@ export function layoutToolbar(input: ToolbarLayoutInput[], availableWidth: numbe
   while (plan.width > availableWidth) {
     let best: string[] | undefined, score = 0;
     for (const group of plan.groups) for(let offset=0;offset<group.controls.length;offset+=2){
+      if (fields.has(group.id)) continue;
       const column=group.controls.slice(offset,offset+2);
       const keys=column.filter(control=>!control.iconOnly&&control.family.key!=="rectangle").map(control=>control.key);
       if(!keys.length)continue;

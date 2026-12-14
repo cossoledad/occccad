@@ -67,9 +67,9 @@ func TestDrawingLockAndSolverInputs(t *testing.T) {
 	}
 }
 func TestDrawingHistoryAndMetadata(t *testing.T) {
-	doc := drawingDocument{Metadata: DocumentMetadata{Name: "Sheet"}, Drawing: newDrawing()}
+	doc := drawingDocument{Metadata: DocumentMetadata{Name: "Sheet"}, Drawing: drawingBook(newDrawing())}
 	raw, _ := json.Marshal(doc)
-	payload, _ := json.Marshal(drawingFixture())
+	payload, _ := json.Marshal(drawingBook(drawingFixture()))
 	command := modelcore.DomainCommand{CommandID: "draw", TypeURI: typeEditDrawing, SchemaVersion: 1, Payload: payload}
 	if _, _, err := workspaceCommandRegistry.Apply("PART", raw, command); err == nil {
 		t.Fatal("drawing mutation of Part")
@@ -134,16 +134,16 @@ func TestDrawingHistoryClearsOmittedFields(t *testing.T) {
 	current.Views = []DrawingView{{ID: "v", Rotation: 1.5}}
 	current.ProjectionLayers = current.projectionLayers()
 	current.Dimensions = []DrawingDimension{{ID: "d", SecondID: "b"}}
-	raw, _ := json.Marshal(drawingDocument{Drawing: current})
+	raw, _ := json.Marshal(drawingDocument{Drawing: drawingBook(current)})
 	for _, withView := range []bool{false, true} {
 		if withView {
 			first.Views = []DrawingView{{ID: "v"}}
 			first.Dimensions = []DrawingDimension{{ID: "d"}}
 		}
-		saved, _ := json.Marshal(first)
+		saved, _ := json.Marshal(drawingBook(first))
 		restored, err := applyDrawingHistory(raw, map[modelcore.PropertyAddress]json.RawMessage{drawingAddress: saved})
 		var got drawingDocument
-		if err != nil || json.Unmarshal(restored, &got) != nil || !reflect.DeepEqual(got.Drawing, first) {
+		if err != nil || json.Unmarshal(restored, &got) != nil || !reflect.DeepEqual(got.Drawing, drawingBook(first)) {
 			t.Fatal(string(restored), err)
 		}
 	}

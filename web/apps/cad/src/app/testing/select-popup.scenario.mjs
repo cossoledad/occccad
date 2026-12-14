@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFileSync,readdirSync} from "node:fs";
 import React from 'react';
+// Native option windows bypass the shared theme, keyboard and overlay handling.
+for (const file of readdirSync("src",{recursive:true})) {
+ if (!/\.[jt]sx$/.test(file)) continue;
+ const source = readFileSync("src/"+file,"utf8");
+ assert.doesNotMatch(source, /<(?:select|datalist)\b|createElement\(\s*["'](?:select|datalist)["']/,file+" must use the shared Select or AutoComplete");
+}
 const require=createRequire(import.meta.url),{createServer}=await import(require.resolve('vite'));
 const server=await createServer({appType:'custom',logLevel:'silent',server:{middlewareMode:true}});
 try{

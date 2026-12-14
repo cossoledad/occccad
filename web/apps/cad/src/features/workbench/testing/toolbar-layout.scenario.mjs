@@ -9,12 +9,17 @@ try {
   const flatten = plan => [...plan.groups.flatMap(group => group.controls.flatMap(control => control.items.map(item => item.commandId))),
     ...plan.overflowGroups.flatMap(group => group.variants.flatMap(family => family.items.map(item => item.commandId)))];
   for (const tab of builtinCatalog.tabs) {
-    const input = toolbars.filter(bar => bar.tabIds?.includes(tab.id)).map(bar => ({ id: bar.id, name: bar.name, variants: toolbarVariantGroups(bar.items) }));
+    const input = toolbars.filter(bar => bar.tabIds?.includes(tab.id)).map(bar => ({ id: bar.id, name: bar.name, fieldWidth:bar.id==="drawing-layers"?132:undefined, variants: toolbarVariantGroups(bar.items) }));
     const expected = input.flatMap(group => group.variants.flatMap(family => family.items.map(item => item.commandId)));
     for (const width of [1920, 1440, 1280, 1024, 800, 600, 320]) {
       const plan = layoutToolbar(input, width);
       assert.deepEqual(flatten(plan), expected, `${tab.id}: resizing never drops, duplicates or reorders commands`);
       assert.deepEqual([...plan.groups.flatMap(group => group.sourceIds), ...plan.overflowGroups.map(group => group.id)], input.map(group => group.id), "column sharing preserves source groups and help context");
+      if(tab.id==="DRAWING.draft" && width>=600){
+        const layer=plan.groups.find(g=>g.id==="drawing-layers");
+        assert.deepEqual(layer.columns,[132],"the layer field and command share one column");
+        assert.equal(layer.controls[0].iconOnly,false);
+      }
       assert.equal(plan.rows, 2, "every category and width keeps exactly two rows");
       assert(plan.width <= width, `${tab.id}: all controls and the overflow entry fit without a scrollbar at ${width}`);
       for (const group of plan.groups) for (const control of group.controls) assert(control.width >= toolbarMetrics.iconWidth, "density never shrinks hit targets");

@@ -26,6 +26,12 @@ func newSheetPDF(s DrawingSheet) *sheetPDF {
 	pdf.SetFont("Helvetica", "", 3.5*72/25.4)
 	return &sheetPDF{pdf: pdf, sheet: s, width: w, height: h}
 }
+func (w *sheetPDF) addSheet(s DrawingSheet) {
+	w.sheet = s
+	w.width, w.height = paperSize(s)
+	w.pdf.AddPageFormat("P", fpdf.SizeType{Wd: w.width, Ht: w.height})
+	w.pdf.SetFont("Helvetica", "", 3.5*72/25.4)
+}
 func (w *sheetPDF) paper(p SketchPoint2) (float64, float64) {
 	s := w.sheet
 	return w.width/2 + (p.X-s.Center.X)*s.Scale, w.height/2 - (p.Y-s.Center.Y)*s.Scale

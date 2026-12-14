@@ -28,7 +28,7 @@ export const uiTokens = {
   controlHeight: 32, ribbonHeight: 30, statusActionHeight: 24, statusHeight: 32,
   categoryHeight: 36, commandAreaHeight: 88, toolWidth: 88, splitWidth: 112, arrowWidth: 24,
   iconToolbar: 18, iconMenu: 18, iconAction: 16,
-  radius: 4, radiusPanel: 8, borderWidth: 1, space4: 4, space8: 8, space12: 12, space16: 16, space24: 24,
+  radius: 6, radiusPanel: 10, borderWidth: 1, space4: 4, space8: 8, space12: 12, space16: 16, space24: 24,
   shadowPopup: "0 6px 20px rgba(23,35,51,0.14)",
   shadowPanel: "0 12px 36px rgba(23,35,51,0.20)",
   shadowInline: "0 2px 8px rgba(23,35,51,0.16)",

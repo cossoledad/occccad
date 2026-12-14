@@ -1,3 +1,4 @@
+import { popupOwnsEscape } from "../input/popup-focus";
 import {CommandFormContext,useCommandForm} from "./command-form";
 import { clampPanelPosition, normalizePanelPosition, initialCommandPanelPosition } from "../../utils/panel-position";
 import {useOperationFeedback} from "../command/operation-feedback";
@@ -148,14 +149,19 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
     const keyDown = (event: globalThis.KeyboardEvent) => {
       const topmost = [...document.querySelectorAll(".cad-command-dialog")].at(-1);
       if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented && topmost === element
-        && !document.querySelector('[role="dialog"][aria-modal="true"], .ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)')) {
-        event.preventDefault(); if(!cancelPickRef.current?.())closeRef.current();
+        && !popupOwnsEscape() && !document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        event.preventDefault();
+        if (cancelPickRef.current?.()) {
+          // A pick-cancel button may disappear here. Keep the next Escape
+          // in this dialog instead of handing it to the viewport.
+          element.focus({preventScroll:true});
+        } else closeRef.current();
       }
     };
     window.addEventListener("keydown", keyDown);
     return () => {
       observer.disconnect(); window.removeEventListener("keydown", keyDown);
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({preventScroll:true});
     };
   }, [open,overlayHost,size,preferredWidth,placement,scrollBody]);
   if (!open) return null;
@@ -190,7 +196,7 @@ export function CommandDialog({ id, open, title, children, onClose, onConfirm, c
     } finally { submittingRef.current = false; setSubmitting(false); }
   };
   confirmRef.current=confirm;
-  const content=<section ref={dialog} className="cad-command-dialog" data-command-panel={id} role="dialog" aria-modal="false" aria-label={String(title)} data-panel-size={size}
+  const content=<section ref={dialog} tabIndex={-1} className="cad-command-dialog" data-command-panel={id} role="dialog" aria-modal="false" aria-label={String(title)} data-panel-size={size}
     onInputCapture={event=>{
       const field=event.target;
       if(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement &&

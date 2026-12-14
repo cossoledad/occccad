@@ -1,17 +1,9 @@
-import { Input, InputNumber, Button } from "antd";
+import { CadIcon } from "../../cad/overlay/cad-icons";
+import { Select, Input, InputNumber, Button } from "antd";
 import { useLayoutEffect, useRef, useMemo, useState, useEffect } from "react";
 import { SpecificationTree, type SpecificationTreeNode } from "../workbench/specification-tree";
 import { useDocumentSessions } from "../../cad/document/document-session-context";
-import {
-  FileOutlined,
-  DeploymentUnitOutlined,
-  BorderOutlined,
-  EditOutlined,
-  ColumnWidthOutlined,
-  FontSizeOutlined,
-  SyncOutlined,
-  LinkOutlined,
-} from "@ant-design/icons";
+import { FileOutlined, SyncOutlined, LinkOutlined } from "@ant-design/icons";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { useAppNavigation } from "../../app/navigation";
 import { usePartHead } from "./view-scene";
@@ -20,6 +12,8 @@ import { detachedItems, paper, type Drawing, type PaperNote, type Sheet } from "
 
 export function DrawingTree({
   name,
+  sheets,
+  changeSheet,
   documentID,
   properties,
   update,
@@ -31,8 +25,10 @@ export function DrawingTree({
   edit,
 }: {
   name: string;
+  sheets: Drawing[];
+  changeSheet: (id: string) => void;
   documentID: string;
-  properties: () => void;
+  properties: (key: string) => void;
   update?: (rev: string) => void;
   root: Drawing;
   active?: string;
@@ -42,7 +38,7 @@ export function DrawingTree({
   edit: (note: PaperNote) => void;
 }) {
   const views = root.views ?? [],
-    part = views[0],
+    part = sheets.find((s) => s.views?.length)?.views?.[0],
     head = usePartHead(part?.partId),
     navigate = useAppNavigation();
   const sessions = useDocumentSessions();
@@ -57,18 +53,31 @@ export function DrawingTree({
       children?: SpecificationTreeNode[],
     ) {
       actions.set(key, action);
-      return { key, title, icon, children, initiallyExpanded: key === "sheet" || key === "source" };
+      return {
+        key,
+        title,
+        icon,
+        children,
+        initiallyExpanded: key.startsWith("sheet/") || key === "source",
+        hideProperties: !(
+          key === "part" ||
+          key === "document" ||
+          key.startsWith("sheet/") ||
+          key.startsWith("v/") ||
+          key.startsWith("note/")
+        ),
+      };
     }
     const sheet = () => choose("", []);
     function detail(v: Pick<Drawing, "entities" | "dimensions">, id: string) {
       return [
-        node(id + "/ink", "补绘 · " + v.entities.length, <EditOutlined />, () =>
+        node(id + "/ink", "补绘 · " + v.entities.length, <CadIcon name="drawingEdit" />, () =>
           choose(
             id,
             v.entities.map((e) => e.id),
           ),
         ),
-        node(id + "/dims", "标注 · " + v.dimensions.length, <ColumnWidthOutlined />, () =>
+        node(id + "/dims", "标注 · " + v.dimensions.length, <CadIcon name="distance" />, () =>
           choose(
             id,
             v.dimensions.map((e) => e.id),
@@ -76,7 +85,8 @@ export function DrawingTree({
         ),
       ];
     }
-    const newer = head.data && head.data.versionId !== part?.revisionId ? head.data.versionId : undefined;
+    const newer =
+      !head.isError && head.data && head.data.versionId !== part?.revisionId ? head.data.versionId : undefined;
     const source = part
       ? [
           node("source", "来源", <LinkOutlined />, () => {}, [
@@ -85,17 +95,21 @@ export function DrawingTree({
                 "part",
                 head.data?.name ?? "来源零件",
                 <span className="drawing-node-icon">
-                  <DeploymentUnitOutlined />
+                  <CadIcon name="part" />
                   {newer && (
                     <i title="待更新" aria-label="待更新">
                       <SyncOutlined />
                     </i>
                   )}
                 </span>,
-                properties,
+                () => {},
               ),
               openDocument: () => void navigate("/documents/" + part.partId),
-              onUpdateNode: newer && update ? () => update(newer) : undefined,
+              onBeforeContextMenu: () => void head.refetch({ cancelRefetch: false }),
+              updateDisabled: busy || !newer || !update || head.isFetching,
+              onUpdateNode: () => {
+                if (!busy && newer && update && !head.isFetching) update(newer);
+              },
             },
           ]),
         ]
@@ -103,53 +117,86 @@ export function DrawingTree({
     const detached = new Map(views.map((v) => [v.id, detachedItems(v)]));
     const children = [
       ...source,
-      node("drawing", "绘图区", <EditOutlined />, sheet, detail(root, "")),
-      node("sheet", "图页 1 · " + root.sheet.format, <FileOutlined />, sheet, [
-        ...views.map((v, i) =>
-          node(
-            "v/" + v.id,
-            directions[v.direction] +
-              "图" +
-              (views.filter((a) => a.direction === v.direction).length > 1 ? " " + (i + 1) : ""),
-            <span className="drawing-node-icon">
-              <BorderOutlined />
-              {!!detached.get(v.id)?.size && (
-                <i title="已断连" aria-label="已断连">
-                  !
-                </i>
-              )}
-            </span>,
-            () => choose(v.id, []),
-            [
-              node(v.id + "/projection", "投影", <DeploymentUnitOutlined />, () => choose(v.id, [])),
-              ...detail(v, v.id),
-              ...v.dimensions
-                .filter((d) => detached.get(v.id)?.has(d.id))
-                .map((d) =>
-                  node(v.id + "/lost/" + d.id, "断连尺寸 · 不出图", <ColumnWidthOutlined />, () =>
-                    choose(v.id, [d.id]),
+      node("drawing", "绘图区", <CadIcon name="drawingEdit" />, sheet, detail(root, "")),
+      ...sheets.map((s) =>
+        s.id !== root.id
+          ? node("sheet/" + s.id, s.name + " · " + s.sheet.format, <CadIcon name="drawingSheet" />, () =>
+              changeSheet(s.id),
+            )
+          : node(
+              "sheet/" + root.id,
+              root.name + " · " + root.sheet.format,
+              <CadIcon name="drawingSheet" />,
+              sheet,
+              [
+                ...views.map((v, i) =>
+                  node(
+                    "v/" + v.id,
+                    directions[v.direction] +
+                      "图" +
+                      (views.filter((a) => a.direction === v.direction).length > 1 ? " " + (i + 1) : ""),
+                    <span className="drawing-node-icon">
+                      <CadIcon name="project" />
+                      {!!detached.get(v.id)?.size && (
+                        <i title="已断连" aria-label="已断连">
+                          !
+                        </i>
+                      )}
+                    </span>,
+                    () => choose(v.id, []),
+                    [
+                      node(v.id + "/projection", "投影", <CadIcon name="project" />, () => choose(v.id, [])),
+                      ...detail(v, v.id),
+                      ...v.dimensions
+                        .filter((d) => detached.get(v.id)?.has(d.id))
+                        .map((d) =>
+                          node(v.id + "/lost/" + d.id, "断连尺寸 · 不出图", <CadIcon name="distance" />, () =>
+                            choose(v.id, [d.id]),
+                          ),
+                        ),
+                      ...v.links
+                        .filter((l) => l.detached)
+                        .map((l) =>
+                          node(v.id + "/lost/" + l.id, "断连补绘 · 不出图", <CadIcon name="drawingEdit" />, () =>
+                            choose(v.id, [l.entityId]),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              ...v.links
-                .filter((l) => l.detached)
-                .map((l) =>
-                  node(v.id + "/lost/" + l.id, "断连补绘 · 不出图", <EditOutlined />, () =>
-                    choose(v.id, [l.entityId]),
+                ...(root.sheet.notes ?? []).map((n) => ({
+                  ...node("note/" + n.id, n.text, <CadIcon name="drawingText" />, () =>
+                    choose("", ["note:" + n.id]),
                   ),
-                ),
-            ],
-          ),
-        ),
-        ...(root.sheet.notes ?? []).map((n) => ({
-          ...node("note/" + n.id, n.text, <FontSizeOutlined />, () => choose("", ["note:" + n.id])),
-          onEditNode: () => edit(n),
-        })),
-      ]),
+                  onEditNode: () => edit(n),
+                })),
+              ],
+            ),
+      ),
     ];
     return { nodes: [node("document", name, <FileOutlined />, sheet, children)], actions };
-  }, [root, name, head.data, navigate, choose, edit, properties, update]);
+  }, [
+    root,
+    sheets,
+    changeSheet,
+    name,
+    busy,
+    head.data,
+    head.isFetching,
+    head.isError,
+    head.refetch,
+    navigate,
+    choose,
+    edit,
+    properties,
+    update,
+  ]);
   const key =
-    picked && picked.view === active && actions.has(picked.key) ? picked.key : active ? "v/" + active : "sheet";
+    picked && picked.view === active && actions.has(picked.key)
+      ? picked.key
+      : active
+        ? "v/" + active
+        : "sheet/" + root.id;
   useEffect(() => setPicked(undefined), [root]);
   return (
     <aside className="drawing-tree" aria-label="工程图结构树" aria-disabled={busy}>
@@ -159,7 +206,10 @@ export function DrawingTree({
         nodes={nodes}
         selectedKeys={[key]}
         nodeSelectionToken={(node) => node.key}
-        onProperties={properties}
+        onProperties={(node) => {
+          if (busy) return;
+          properties(node.key);
+        }}
         selectionToken={key}
         onHover={(item) => hover(item?.key.startsWith("v/") ? item.key.slice(2) : undefined)}
         onSelect={(items) => {
@@ -175,14 +225,73 @@ export function DrawingTree({
   );
 }
 
+export function SourceProperties({ sheets, close }: { sheets: Drawing[]; close: () => void }) {
+  const views = sheets.flatMap((s) => s.views ?? []);
+  const source = views[0];
+  const head = usePartHead(source?.partId);
+  const navigate = useAppNavigation();
+  if (!source) return null;
+  return (
+    <CommandDialog
+      id="drawing-source-properties"
+      open
+      title="来源零件属性"
+      size="S"
+      width={406}
+      footer={false}
+      onConfirm={close}
+      onClose={close}
+    >
+      <dl className="drawing-details" data-text-selectable>
+        <dt>名称</dt>
+        <dd>{head.data?.name ?? "来源零件"}</dd>
+        <dt>引用状态</dt>
+        <dd>
+          {head.isFetching
+            ? "检查中…"
+            : head.isError
+              ? "无法读取"
+              : head.data?.versionId === source.revisionId
+                ? "已同步"
+                : "待更新"}
+        </dd>
+        <dt>引用范围</dt>
+        <dd>
+          {sheets.filter((s) => s.views?.length).length} 张图页 · {views.length} 个视图
+        </dd>
+        <dt>引用版本</dt>
+        <dd>{source.revisionId}</dd>
+        <dt>当前版本</dt>
+        <dd>{head.data?.versionId ?? "—"}</dd>
+      </dl>
+      <div className="drawing-source-actions">
+        <Button loading={head.isFetching} icon={<SyncOutlined />} onClick={() => void head.refetch()}>
+          检查更新
+        </Button>
+        <Button onClick={() => void navigate("/documents/" + source.partId)}>打开零件</Button>
+      </div>
+    </CommandDialog>
+  );
+}
+
 export function PaperGraphics({
   sheet: s,
+  frame,
+  inline,
+  typing,
+  finish,
+  cancel,
   selected,
   hideScales,
   edit,
   draft,
 }: {
   sheet: Sheet;
+  frame?: import("./model").Frame;
+  inline: boolean;
+  typing: (s: string) => void;
+  finish: () => void;
+  cancel: () => void;
   selected: Set<string>;
   hideScales: boolean;
   edit?: (n: PaperNote) => void;
@@ -192,48 +301,50 @@ export function PaperGraphics({
   const [bounds, setBounds] = useState<DOMRect>();
   useLayoutEffect(() => {
     if (preview.current) setBounds(preview.current.getBBox());
-  }, [draft]);
-  const [w, h] = paper(s),
-    r = w / 2 - 10,
-    b = 10 - h / 2;
-  const ratio = s.scale >= 1 ? Number(s.scale.toPrecision(5)) + ":1" : "1:" + Number((1 / s.scale).toPrecision(5));
+  }, [draft?.text, draft?.height, draft?.align, draft?.id]);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (inline) {
+      const field = input.current;
+      const focus = requestAnimationFrame(() => {
+        field?.focus({ preventScroll: true });
+        field?.select();
+      });
+      return () => cancelAnimationFrame(focus);
+    }
+  }, [inline, draft?.id]);
   return (
     <g fill="#233851" pointerEvents="none">
-      {!s.noFrame && (
-        <g data-frame="ISO">
-          <rect
-            fill="none"
-            stroke="#233851"
-            strokeWidth=".7"
-            x={20 - w / 2}
-            y={b}
-            width={w - 30}
-            height={h - 20}
-          />
-          <path
-            fill="none"
-            stroke="#233851"
-            strokeWidth=".7"
-            d={`M${r - 180} ${b}v18h180 M${r - 60} ${b}v18 M${r - 25} ${b}v18`}
-          />
-          <g transform={`translate(${r} ${b}) scale(1 -1)`}>
-            {(
-              [
-                [-176, "TITLE", s.title],
-                [-56, "SCALE", ratio],
-                [-21, "SIZE", s.format],
-              ] as const
-            ).map(([x, label, value]) => (
-              <g key={label}>
-                <text x={x} y={-12} fontSize={2.5}>
-                  {label}
-                </text>
-                <text x={x} y={-4} fontSize={3.5}>
-                  {value}
-                </text>
+      {!s.noFrame && frame && (
+        <g data-frame="ISO" strokeLinecap="butt">
+          {frame.lines.map((line) => {
+            const key = "frame:" + line.id;
+            const color = selected.has(key) ? "#1677ff" : "#233851";
+            const path = "M" + line.start.x + " " + line.start.y + "L" + line.end.x + " " + line.end.y;
+            return (
+              <g key={key} data-border={line.id}>
+                <path
+                  d={path}
+                  stroke={color}
+                  style={{ strokeWidth: line.layerId === "grid" ? 1 : line.layerId === "trim" ? 5 : 1.6 }}
+                />
+                <path d={path} stroke="transparent" pointerEvents="stroke" style={{ strokeWidth: 8 }} />
               </g>
-            ))}
-          </g>
+            );
+          })}
+          {frame.text.map((n) => (
+            <text
+              key={n.id}
+              data-border={n.id}
+              fill={selected.has("frame:" + n.id) ? "#1677ff" : "#233851"}
+              pointerEvents="all"
+              textAnchor={n.align === "center" ? "middle" : "start"}
+              fontSize={n.height}
+              transform={`translate(${n.position.x} ${n.position.y}) scale(1 -1)`}
+            >
+              {n.text}
+            </text>
+          ))}
         </g>
       )}
       {[
@@ -244,6 +355,7 @@ export function PaperGraphics({
           key={n.id}
           data-note={n.id}
           ref={draft === n ? preview : undefined}
+          opacity={draft === n && inline ? 0 : 1}
           textAnchor={n.align === "right" ? "end" : n.align === "center" ? "middle" : "start"}
           fill={n === draft || selected.has("note:" + n.id) ? "#1677ff" : "#233851"}
           transform={`translate(${n.position.x} ${n.position.y}) scale(1 -1)`}
@@ -260,6 +372,51 @@ export function PaperGraphics({
           {n.text}
         </text>
       ))}
+      {inline && draft && (
+        <foreignObject
+          transform={`translate(${draft.position.x} ${draft.position.y}) scale(1 -1)`}
+          x={
+            (draft.align === "right" ? -1 : draft.align === "center" ? -0.5 : 0) *
+            Math.max(24, (bounds?.width ?? 0) + 4)
+          }
+          y={-draft.height * 1.09}
+          height={draft.height * 1.6}
+          width={Math.max(24, (bounds?.width ?? 0) + 4)}
+          pointerEvents="all"
+        >
+          <input
+            ref={input}
+            aria-label="图上文字"
+            maxLength={200}
+            value={draft.text}
+            onPointerDown={(e) => e.stopPropagation()}
+            onChange={(e) => typing(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter" || e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.key === "Escape") cancel();
+                else finish();
+              }
+            }}
+            style={{
+              display: "block",
+              padding: 0,
+              margin: 0,
+              width: "100%",
+              height: "100%",
+              border: 0,
+              borderRadius: 0,
+              outline: "none",
+              background: "transparent",
+              font: draft.height + "px Arial,sans-serif",
+              color: "#1677ff",
+              textAlign: draft.align ?? "left",
+            }}
+          />
+        </foreignObject>
+      )}
       {draft && bounds && (
         <g
           pointerEvents="none"
@@ -303,7 +460,7 @@ export function NoteDialog({
       id="drawing-text"
       title="图纸文字"
       size="S"
-      placement="right"
+      placement="left"
       onClose={close}
       confirmLoading={busy}
       confirmDisabled={!value.text.trim() || busy}
@@ -327,15 +484,16 @@ export function NoteDialog({
         />
         <label>
           对齐
-          <select
+          <Select
             aria-label="文字对齐"
             value={value.align ?? "left"}
-            onChange={(e) => change({ ...value, align: e.target.value as PaperNote["align"] })}
-          >
-            <option value="left">左对齐</option>
-            <option value="center">居中</option>
-            <option value="right">右对齐</option>
-          </select>
+            onChange={(align) => change({ ...value, align })}
+            options={[
+              { value: "left", label: "左对齐" },
+              { value: "center", label: "居中" },
+              { value: "right", label: "右对齐" },
+            ]}
+          />
         </label>
         <label>
           字高 mm

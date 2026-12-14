@@ -20,6 +20,8 @@ export type PaperNote = {
   height: number;
 };
 export type Sheet = {
+  fields?: Record<string, string>;
+  omit?: string[];
   noFrame?: boolean;
   title?: string;
   notes?: PaperNote[];
@@ -54,7 +56,15 @@ export type Constraint = {
   value?: number;
 };
 export type DrawingUpdate = { revisionId: string; digest?: string };
-export type Link = { detached?: boolean; id: string; entityId: string; supportId: string; gap?: number };
+export type Link = {
+  end?: "START" | "END";
+  anchor?: string;
+  detached?: boolean;
+  id: string;
+  entityId: string;
+  supportId: string;
+  gap?: number;
+};
 export type DrawingView = {
   id: string;
   partId: string;
@@ -70,7 +80,11 @@ export type DrawingView = {
   constraints: Constraint[];
   links: Link[];
 };
+export type Frame = { lines: Line[]; text: PaperNote[] };
+export type DrawingBook = { sheets: Drawing[] };
 export type Drawing = {
+  id: string;
+  name: string;
   projectionLayers?: Layer[];
   views?: DrawingView[];
   links?: Link[];
@@ -235,7 +249,16 @@ export function translate(e: Entity, offset: Point): Entity {
 export function removeItems(m: Drawing, ids: Set<string>): Drawing {
   return {
     ...m,
-    sheet: { ...m.sheet, notes: m.sheet.notes?.filter((n) => !ids.has("note:" + n.id)) },
+    sheet: {
+      ...m.sheet,
+      omit: [
+        ...new Set([
+          ...(m.sheet.omit ?? []),
+          ...[...ids].filter((id) => id.startsWith("frame:")).map((id) => id.slice(6)),
+        ]),
+      ],
+      notes: m.sheet.notes?.filter((n) => !ids.has("note:" + n.id)),
+    },
     entities: m.entities.filter((e) => !ids.has(e.id)),
     dimensions: m.dimensions.filter(
       (d) => !ids.has(d.id) && !ids.has(d.entityId) && (!d.secondId || !ids.has(d.secondId)),
@@ -245,12 +268,29 @@ export function removeItems(m: Drawing, ids: Set<string>): Drawing {
 }
 
 // Infer only exact relationships created by this operation, never join by proximity.
-export function chainConstraints(items: Entity[]): Constraint[] {
+export function chainConstraints(items: Entity[], pinned: boolean[] = []): Constraint[] {
+  // A horizontal segment equates two Y coordinates, a vertical one two Xs.
+  // For each axis join vertices as we go, treating pinned coordinates as
+  // already determined. This covers a run of segments between two pins too.
+  const axes = { HORIZONTAL: new Map<number, number>(), VERTICAL: new Map<number, number>() };
+  function independent(axis: keyof typeof axes, i: number) {
+    const parent = axes[axis];
+    function root(j: number) {
+      while (parent.has(j)) j = parent.get(j)!;
+      return pinned[j] ? -1 : j;
+    }
+    const a = root(i),
+      b = root(i + 1 === pinned.length ? 0 : i + 1);
+    if (a === b) return false;
+    parent.set(Math.max(a, b), Math.min(a, b));
+    return true;
+  }
   const out: Constraint[] = [];
   for (const [i, line] of items.entries()) {
     if (line.kind !== "LINE") continue;
     const kind = line.start.x === line.end.x ? "VERTICAL" : line.start.y === line.end.y ? "HORIZONTAL" : undefined;
-    if (kind) out.push({ id: newId(), kind, references: [{ entityId: line.id, subElement: "WHOLE" }] });
+    if (kind && (!pinned.length || independent(kind, i)))
+      out.push({ id: newId(), kind, references: [{ entityId: line.id, subElement: "WHOLE" }] });
     const prev = items[(i + items.length - 1) % items.length];
     if (prev !== line && prev.kind === "LINE" && distance(prev.end, line.start) < 1e-9)
       out.push({

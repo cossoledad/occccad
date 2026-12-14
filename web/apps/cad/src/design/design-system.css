@@ -9,7 +9,19 @@
 /* Shared control ownership: tokens -> Antd, CSS and renderer adapters. */
 :root { font-family:var(--ui-font-family); font-size:var(--ui-font-size); color:var(--color-text); background:var(--color-canvas); --cad-text-on-dark:var(--color-viewport-text); }
 body { color:var(--color-text); background:var(--color-canvas); }
-:where(button,input,select,textarea,[tabindex]):focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
+/* Pointer feedback uses the field border. Keep a separate, visible ring for Tab navigation. */
+:where(button,input,select,textarea,[tabindex]):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+html[data-cad-focus="pointer"] :is(button,input,textarea,select,[tabindex],.ant-btn):focus {
+  outline:none !important;
+}
+html[data-cad-focus="pointer"] :is(.ant-select-focused,.ant-input-number-focused,.ant-input-affix-wrapper-focused,.ant-picker-focused,.ant-input:focus):not([aria-invalid="true"], [class*="-status-"]) {
+  box-shadow:none;
+  border-color:var(--color-primary-border);
+}
+:is(.cad-workbench,.cad-command-dialog,.ant-modal) :is(select,input,textarea):not([type=checkbox],[type=radio],[type=range]):enabled {
+  transition:border-color var(--ui-motion), background-color var(--ui-motion);
+}
+.cad-command-dialog:focus {outline:none;}
 /* Every dropdown reserves one leading icon column, including text-only rows.
  * Dividers/group headings are outside this grid; submenu arrows keep their lane. */
 .ant-dropdown-menu :is(.ant-dropdown-menu-item,.ant-dropdown-menu-submenu-title) { display:flex; align-items:center; }
@@ -70,7 +82,7 @@ body { color:var(--color-text); background:var(--color-canvas); }
 .sketch-dimension-danger .ant-btn { padding-inline:0; }
 .cad-inline-annotation { position:absolute; z-index:var(--ui-layer-inline); font:500 14px/1.5 var(--ui-font-family); color:var(--color-dimension-text); max-width:calc(100% - 24px); }
 .cad-inline-editor { width:160px; height:32px; display:flex; align-items:center; gap:4px; padding:0 8px; background:var(--color-surface); color:var(--color-text); border:1px solid var(--color-primary-border); border-radius:4px; box-shadow:var(--ui-shadow-inline); }
-.cad-inline-editor:focus-within { outline:2px solid var(--color-primary); outline-offset:0; }
+.cad-inline-editor:focus-within { border-color:var(--color-primary-border); }
 .cad-inline-counter { display:flex; align-items:center; height:32px; padding:0 2px; background:var(--color-surface); border:1px solid var(--color-primary-border); border-radius:4px; box-shadow:var(--ui-shadow-inline); color:var(--color-text); }
 .cad-inline-counter .ant-btn { min-width:28px; padding:0 4px; color:inherit; font-variant-numeric:tabular-nums; }
 .cad-inline-prefix { flex:none; font-size:12px; white-space:nowrap; }
@@ -140,7 +152,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--color-border);
 .command-group { display:flex; flex-direction:column; gap:var(--ui-space-12); min-width:0; margin:0; padding:12px 0 0; border:0; border-top:1px solid var(--color-border); }
 .command-group legend { width:auto; padding:0 8px 0 0; font-size:12px; font-weight:500; }
 .feature-pick-field { border:1px solid var(--color-border); border-radius:var(--ui-radius); padding:5px 8px; min-width:0; }
-.feature-pick-field.is-active { box-shadow:inset 2px 0 var(--color-primary); border-color:var(--color-primary); background:var(--color-primary-bg,var(--color-primary-soft)); }
+.feature-pick-field.is-active { box-shadow:inset 3px 0 var(--color-primary); border-color:transparent; background:var(--color-primary-soft); }
 .feature-pick-field .command-field-label { padding-top:0; font-weight:500; }
 .feature-pick-field > .command-field { align-items:center; }
 .feature-pick-content { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; min-width:0; }
@@ -229,7 +241,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--color-border);
 .feature-pick-collection-list { max-height:160px;min-height:0;overflow:auto;overscroll-behavior:contain; }
 .feature-pick-item { display:flex;align-items:center;gap:6px;min-height:34px;padding:3px 4px;border-radius:var(--ui-radius);border-bottom:1px solid var(--color-border); }
 .feature-pick-item:hover { background:var(--color-primary-bg,var(--color-primary-soft)); }
-.feature-pick-item.is-active { outline:1px solid var(--color-primary);outline-offset:-1px;background:var(--color-primary-bg,var(--color-primary-soft)); }
+.feature-pick-item.is-active { box-shadow:inset 3px 0 var(--color-primary);background:var(--color-primary-soft); }
 .feature-pick-item.has-error .feature-pick-item-name > small { color:var(--color-error,#b42318); }
 .feature-pick-item-name { flex:1;min-width:0;display:flex;flex-direction:column; }
 .feature-pick-item-name > span,.feature-pick-item-name > small { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }

@@ -50,6 +50,8 @@ export function useProjections(root?: Drawing) {
 
 export function viewModel(root: Drawing, v: DrawingView): Drawing {
   return {
+    id: root.id,
+    name: root.name,
     schemaVersion: 1,
     sheet: {
       ...root.sheet,

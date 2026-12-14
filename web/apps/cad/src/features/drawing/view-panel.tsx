@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Popconfirm } from "antd";
-import { DeleteOutlined, SyncOutlined, DeploymentUnitOutlined, LinkOutlined } from "@ant-design/icons";
-import { useAppNavigation } from "../../app/navigation";
+import { Select, Popconfirm } from "antd";
+import { CadIcon } from "../../cad/overlay/cad-icons";
+import { DeleteOutlined } from "@ant-design/icons";
 import { directions } from "./projection";
 import { detachedItems, type Drawing, type DrawingView, type Entity, type Layer, fmt, newId } from "./model";
 import { Edit } from "./drawing-inspector";
-import { usePartHead } from "./view-scene";
 
 type Props = {
   root: Drawing;
@@ -14,71 +13,22 @@ type Props = {
   select: (ids: string[]) => void;
   target?: Entity;
   layer: Layer;
-  busy: boolean;
   disabled: boolean;
-
+  busy: boolean;
   change: (views: DrawingView[]) => void;
-  update: (rev: string) => void;
 };
-export function ViewPanel({
-  root,
-  active,
-  select,
-  layer,
-  selected,
-  target,
-  change,
-  update,
-  busy,
-  disabled,
-}: Props) {
-  const all = root.views ?? [],
-    first = all[0];
-  const head = usePartHead(first?.partId);
-  const navigate = useAppNavigation();
+export function ViewPanel({ root, active, select, layer, selected, target, change, disabled, busy }: Props) {
+  const all = root.views ?? [];
   const [gap, setGap] = useState(true);
-  const next = head.data && head.data.versionId !== first?.revisionId;
   const detached = active ? [...detachedItems(active)] : [];
-  const link = active?.links.find((l) => selected.has(l.entityId));
-  if (!first) return null;
+  const links = active?.links.filter((l) => selected.has(l.entityId)) ?? [];
+  if (!active) return null;
   const patch = (fields: Partial<DrawingView>) => change(all.map((v) => (v === active ? { ...v, ...fields } : v)));
   return (
     <fieldset className="view-panel">
       <h3>
-        <DeploymentUnitOutlined /> {active ? directions[active.direction] : "来源零件"}
-        <span />
-        {first && (
-          <button
-            disabled={head.isFetching || busy}
-            title="检查来源更新"
-            aria-label="检查来源更新"
-            onClick={() => void head.refetch()}
-          >
-            <SyncOutlined spin={head.isFetching} />
-          </button>
-        )}
+        <CadIcon name="project" /> {directions[active.direction]}图
       </h3>
-      {first && (
-        <>
-          <div className="source-row">
-            <button
-              disabled={busy}
-              title="打开来源零件"
-              onClick={() => void navigate("/documents/" + first.partId)}
-            >
-              <LinkOutlined />
-              <span>{head.data?.name ?? "来源零件"}</span>
-            </button>
-            {next ? (
-              <button className="view-action" disabled={disabled} onClick={() => update(head.data!.versionId)}>
-                预览更新
-              </button>
-            ) : (
-              <small>{head.isError ? "不可用" : head.data ? "版本已同步" : "检查中…"}</small>
-            )}
-          </div>
-        </>
-      )}
       {!!detached.length && (
         <button className="detached-count" disabled={busy} onClick={() => select(detached)}>
           {detached.length} 项断连 · 不出图
@@ -147,14 +97,16 @@ export function ViewPanel({
                   }}
                 >
                   <div className="pen-row">
-                    <select
+                    <Select
                       aria-label="同心方式"
+                      disabled={disabled}
                       value={gap ? "gap" : "size"}
-                      onChange={(e) => setGap(e.target.value === "gap")}
-                    >
-                      <option value="gap">径向余量</option>
-                      <option value="size">固定直径</option>
-                    </select>
+                      onChange={(v) => setGap(v === "gap")}
+                      options={[
+                        { value: "gap", label: "径向余量" },
+                        { value: "size", label: "固定直径" },
+                      ]}
+                    />
                     <input
                       key={String(gap)}
                       name="size"
@@ -173,25 +125,33 @@ export function ViewPanel({
                 </form>
               )}
             </div>
-          ) : link ? (
-            <div className="support-options">
-              <div className="source-row">
-                <b>{link.detached ? "圆心已断连" : "关联圆心"}</b>
-                <button onClick={() => patch({ links: active.links.filter((l) => l.id !== link.id) })}>
-                  {link.detached ? "转为独立圆" : "解除关联"}
-                </button>
+          ) : (
+            links.map((link) => (
+              <div key={link.id} className="support-options">
+                <div className="source-row">
+                  <b>
+                    {link.end
+                      ? (link.end === "START" ? "起点" : "终点") + (link.detached ? "已断连" : "关联投影")
+                      : link.detached
+                        ? "圆心已断连"
+                        : "关联圆心"}
+                  </b>
+                  <button onClick={() => patch({ links: active.links.filter((l) => l.id !== link.id) })}>
+                    {link.detached ? "转为独立几何" : "解除关联"}
+                  </button>
+                </div>
+                {link.gap !== undefined && (
+                  <Edit
+                    label="径向余量"
+                    value={link.gap}
+                    apply={(x) =>
+                      patch({ links: active.links.map((l) => (l === link ? { ...l, gap: Number(x) } : l)) })
+                    }
+                  />
+                )}
               </div>
-              {link.gap !== undefined && (
-                <Edit
-                  label="径向余量"
-                  value={link.gap}
-                  apply={(x) =>
-                    patch({ links: active.links.map((l) => (l === link ? { ...l, gap: Number(x) } : l)) })
-                  }
-                />
-              )}
-            </div>
-          ) : null}
+            ))
+          )}
         </fieldset>
       )}
     </fieldset>

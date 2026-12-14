@@ -56,7 +56,7 @@ export function GlobalOptionsDialog({draft,patch,close,activeDocumentID,metrics}
    {activeDocumentID&&<CommandField label="当前文档显示单位" width="enum"><Select aria-label="当前文档显示单位" value={draft.documentLengthUnits[activeDocumentID]??"INHERIT"} options={[{value:"INHERIT",label:"继承全局设置"},...units]} onChange={unit=>{const documentLengthUnits={...draft.documentLengthUnits};if(String(unit)==="INHERIT")delete documentLengthUnits[activeDocumentID];else documentLengthUnits[activeDocumentID]=unit as DisplayLengthUnit;patch({documentLengthUnits})}}/></CommandField>}
   </Space>}
  </>;
- return <CommandDialog id="global-options" open title="选项" size="M" width={640} placement="right" onClose={close} onConfirm={close} footer={false}>
+ return <CommandDialog id="global-options" open title="选项" size="M" width={640} onClose={close} onConfirm={close} footer={false}>
   <div className="global-options-layout"><Menu selectedKeys={[page]} onClick={({key})=>setPage(key as Page)} items={[{key:"scene",label:"场景"},{key:"display",label:"显示"},{key:"creation",label:"新建对象"},{key:"navigation",label:"导航与捕获"},{key:"units",label:"单位"}]}/><div className="global-options-content">{contents}<Button type="link" onClick={reset}>恢复当前页默认设置</Button></div></div>
  </CommandDialog>;
 }

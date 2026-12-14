@@ -18,7 +18,7 @@
     {
       "id": "DRAWING",
       "name": "工程图",
-      "helpText": "独立二维制图与单页出图",
+      "helpText": "独立二维制图与多页出图",
       "iconKey": "sketch",
       "adapter": "DRAWING"
     }
@@ -80,6 +80,51 @@
       "name": "适合图纸",
       "helpText": "完整显示当前图纸。",
       "iconKey": "fit",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.sheet",
+      "name": "图页设置",
+      "helpText": "修改当前图页的幅面、比例、图框和标题栏。",
+      "iconKey": "drawingSheet",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.edit",
+      "name": "编辑对象",
+      "helpText": "编辑所选图元、尺寸、约束或当前投影视图。",
+      "iconKey": "drawingEdit",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.layers",
+      "name": "图层管理",
+      "helpText": "管理图层、线型、线宽、可见性和捕捉。",
+      "iconKey": "drawingLayers",
       "repeatable": false,
       "visibleWhen": {
         "fact": "targetType",
@@ -200,6 +245,141 @@
       "name": "标注",
       "helpText": "选择一个或两个对象，放置长度、距离、角度或圆尺寸。",
       "iconKey": "distance",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.horizontal",
+      "name": "水平",
+      "helpText": "使所选直线水平。",
+      "iconKey": "horizontal",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.vertical",
+      "name": "竖直",
+      "helpText": "使所选直线竖直。",
+      "iconKey": "vertical",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.parallel",
+      "name": "平行",
+      "helpText": "选择两条直线使其平行。",
+      "iconKey": "parallel",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.perpendicular",
+      "name": "垂直",
+      "helpText": "选择两条直线使其垂直。",
+      "iconKey": "perpendicular",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.coincident",
+      "name": "重合",
+      "helpText": "依次选择要重合的端点、点或圆心。",
+      "iconKey": "coincident",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.concentric",
+      "name": "同心",
+      "helpText": "使两个圆或圆弧同心。",
+      "iconKey": "concentric",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.equal",
+      "name": "相等",
+      "helpText": "使两条直线等长或两个圆、圆弧等径。",
+      "iconKey": "equal",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.tangent",
+      "name": "相切",
+      "helpText": "选择圆或圆弧和另一条曲线使其相切。",
+      "iconKey": "tangent",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.fixed",
+      "name": "固定",
+      "helpText": "固定所选图元的位置和形状。",
+      "iconKey": "fixed",
       "repeatable": false,
       "visibleWhen": {
         "fact": "targetType",
@@ -7814,6 +7994,30 @@
           "commandId": "drawing.fit",
           "groupKey": "primary",
           "order": 10
+        },
+        {
+          "commandId": "drawing.sheet",
+          "groupKey": "primary",
+          "order": 20
+        },
+        {
+          "commandId": "drawing.edit",
+          "groupKey": "primary",
+          "order": 30
+        }
+      ]
+    },
+    {
+      "id": "drawing-layers",
+      "name": "图层",
+      "styleKey": "standard",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.layers",
+          "groupKey": "primary",
+          "order": 0
         }
       ]
     },
@@ -7886,6 +8090,60 @@
           "commandId": "drawing.dimension",
           "groupKey": "primary",
           "order": 0
+        }
+      ]
+    },
+    {
+      "id": "drawing-constraints",
+      "name": "几何约束",
+      "styleKey": "sketch",
+      "position": "top-left",
+      "orientation": "horizontal",
+      "commands": [
+        {
+          "commandId": "drawing.constraint.horizontal",
+          "groupKey": "primary",
+          "order": 10
+        },
+        {
+          "commandId": "drawing.constraint.vertical",
+          "groupKey": "primary",
+          "order": 20
+        },
+        {
+          "commandId": "drawing.constraint.parallel",
+          "groupKey": "primary",
+          "order": 30
+        },
+        {
+          "commandId": "drawing.constraint.perpendicular",
+          "groupKey": "primary",
+          "order": 40
+        },
+        {
+          "commandId": "drawing.constraint.coincident",
+          "groupKey": "primary",
+          "order": 50
+        },
+        {
+          "commandId": "drawing.constraint.concentric",
+          "groupKey": "primary",
+          "order": 60
+        },
+        {
+          "commandId": "drawing.constraint.equal",
+          "groupKey": "primary",
+          "order": 70
+        },
+        {
+          "commandId": "drawing.constraint.tangent",
+          "groupKey": "primary",
+          "order": 80
+        },
+        {
+          "commandId": "drawing.constraint.fixed",
+          "groupKey": "primary",
+          "order": 90
         }
       ]
     },
@@ -9620,6 +9878,11 @@
     },
     {
       "tabId": "DRAWING.draft",
+      "groupId": "drawing-layers",
+      "order": 5
+    },
+    {
+      "tabId": "DRAWING.draft",
       "groupId": "drawing-views",
       "order": 10
     },
@@ -9632,6 +9895,11 @@
       "tabId": "DRAWING.draft",
       "groupId": "drawing-annotation",
       "order": 30
+    },
+    {
+      "tabId": "DRAWING.draft",
+      "groupId": "drawing-constraints",
+      "order": 35
     },
     {
       "tabId": "DRAWING.draft",

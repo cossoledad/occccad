@@ -3,8 +3,10 @@
 package workspace
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"io"
 	"math"
 	"reflect"
 	"strings"
@@ -46,7 +48,7 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 	initial := view.Document.VersionID
 	input := drawingFixture()
 	input.Entities[0].End.Y = 3
-	req := CommandRequest{RequestID: uuid.NewString(), ActorID: actor, Type: "EDIT_DRAWING", VersionID: initial, Drawing: &input}
+	req := CommandRequest{RequestID: uuid.NewString(), ActorID: actor, Type: "EDIT_DRAWING", VersionID: initial, Drawing: &DrawingBook{Sheets: []DrawingModel{input}}}
 	preview, err := s.PreviewCommand(ctx, id, req)
 	if err != nil || preview.Drawing == nil || preview.BaseVersionID != initial {
 		t.Fatalf("preview %v", err)
@@ -55,7 +57,7 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 		t.Fatal("preview did not reach the worker")
 	}
 	check, err := s.GetDocument(ctx, id, actor)
-	if err != nil || check.Document.VersionID != initial || len(check.Drawing.Entities) != 0 {
+	if err != nil || check.Document.VersionID != initial || len(check.Drawing.Sheets[0].Entities) != 0 {
 		t.Fatal("preview wrote a revision", err)
 	}
 	apply := func(req CommandRequest) DocumentView {
@@ -70,9 +72,15 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 		return v
 	}
 	solved := apply(req)
-	line := solved.Drawing.Entities[0]
+	line := solved.Drawing.Sheets[0].Entities[0]
 	if math.Abs(line.Start.Y-line.End.Y) > 1e-7 || !reflect.DeepEqual(solved.Drawing, preview.Drawing) {
 		t.Fatal("solution differs from preview", line)
+	}
+	fixed := solved.Drawing.Sheets[0]
+	fixed.Constraints = append(fixed.Constraints, DrawingConstraint{ID: "fix", Kind: "FIXED", References: []DrawingReference{{"a", "WHOLE"}}})
+	previewFixed, err := s.PreviewCommand(ctx, id, CommandRequest{RequestID: uuid.NewString(), ActorID: actor, Type: "EDIT_DRAWING", VersionID: solved.Document.VersionID, Drawing: &DrawingBook{Sheets: []DrawingModel{fixed}}})
+	if err != nil || len(previewFixed.Drawing.Sheets[0].Constraints) != 2 {
+		t.Fatal("fixing a horizontal line must preserve alignment", err)
 	}
 	if apply(req).Document.VersionID != solved.Document.VersionID {
 		t.Fatal("replayed command created another revision")
@@ -81,7 +89,7 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 	if err = s.ExecuteCommand(ctx, id, req); err == nil || !strings.Contains(err.Error(), "DRAWING_BASE_REVISION_CHANGED") {
 		t.Fatalf("stale update %v", err)
 	}
-	if len(apply(CommandRequest{Type: "UNDO"}).Drawing.Entities) != 0 {
+	if len(apply(CommandRequest{Type: "UNDO"}).Drawing.Sheets[0].Entities) != 0 {
 		t.Fatal("undo did not restore empty drawing")
 	}
 	redo := apply(CommandRequest{Type: "REDO"})
@@ -89,10 +97,10 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 		t.Fatal("redo changed accepted solution")
 	}
 	layout := *redo.Drawing
-	layout.Sheet.Scale = .5
+	layout.Sheets[0].Sheet.Scale = .5
 	previousCalls := solves.Load()
 	page := apply(CommandRequest{Type: "EDIT_DRAWING", VersionID: redo.Document.VersionID, Drawing: &layout})
-	if solves.Load() != previousCalls || !reflect.DeepEqual(page.Drawing.Entities, redo.Drawing.Entities) {
+	if solves.Load() != previousCalls || !reflect.DeepEqual(page.Drawing.Sheets[0].Entities, redo.Drawing.Sheets[0].Entities) {
 		t.Fatal("paper edit invalidated geometry")
 	}
 	for _, format := range []string{"PDF", "DXF"} {
@@ -116,7 +124,7 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 		t.Fatal("copy", err)
 	}
 	restored := apply(CommandRequest{Type: "RESTORE", VersionID: initial})
-	if len(restored.Drawing.Entities) != 0 || restored.Document.Name != title {
+	if len(restored.Drawing.Sheets[0].Entities) != 0 || restored.Document.Name != title {
 		t.Fatal("restore changed title or failed to restore definition")
 	}
 	if !reflect.DeepEqual(apply(CommandRequest{Type: "UNDO"}).Drawing, solved.Drawing) {
@@ -229,12 +237,26 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	}
 	ref := support(projection, true)
 	gap, dia := 2., 30.
-	sheet.Drawing.Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: .5,
+	sheet.Drawing.Sheets[0].Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: .5,
 		Entities:    []DrawingEntity{{ID: "stock", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 12}, {ID: "rim", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 15}},
 		Dimensions:  []DrawingDimension{{ID: "bore", EntityID: ref, Kind: "DIAMETER", LayerID: "annotation", Position: SketchPoint2{40, 30}}},
 		Constraints: []DrawingConstraint{{ID: "size", Kind: "DIAMETER", Value: &dia, References: []DrawingReference{{EntityID: "rim", SubElement: "WHOLE"}}}},
 		Links:       []DrawingLink{{ID: "a", EntityID: "stock", SupportID: ref, Gap: &gap}, {ID: "b", EntityID: "rim", SupportID: ref}}}}
+	// The second page deliberately uses the same view ID. Its local link is
+	// independent, but both pages must update against one source snapshot.
+	second := newDrawing()
+	second.ID, second.Name = "detail-page", "Detail"
+	second.Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: 1,
+		Entities:    []DrawingEntity{{ID: "leader", LayerID: "detail", Kind: "LINE", Start: &SketchPoint2{}, End: &SketchPoint2{X: 26, Y: 2}}},
+		Dimensions:  []DrawingDimension{},
+		Constraints: []DrawingConstraint{{ID: "h", Kind: "HORIZONTAL", References: []DrawingReference{{"leader", "WHOLE"}}}},
+		Links:       []DrawingLink{{ID: "pin", EntityID: "leader", SupportID: ref, Anchor: "CENTER", End: "START"}}}}
+	sheet.Drawing.Sheets = append(sheet.Drawing.Sheets, second)
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", Drawing: sheet.Drawing})
+	leader := sheet.Drawing.Sheets[1].Views[0].Entities[0]
+	if math.Abs(leader.Start.X-12) > 1e-6 || math.Abs(leader.End.Y-leader.Start.Y) > 1e-6 {
+		t.Fatal("line pin and relation", *leader.Start, *leader.End)
+	}
 	baseline := sheet.Document.VersionID
 	outsider := uuid.NewString()
 	if _, e := s.GetDocument(ctx, id, outsider); e == nil {
@@ -302,9 +324,9 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		}
 		return out
 	}
-	bypass := *sheet.Drawing
-	bypass.Views = append([]DrawingView{}, sheet.Drawing.Views...)
-	bypass.Views[0].RevisionID = changed.Document.VersionID
+	bypass := drawingBook(sheet.Drawing.Sheets[0], sheet.Drawing.Sheets[1])
+	bypass.Sheets[0].Views = append([]DrawingView{}, sheet.Drawing.Sheets[0].Views...)
+	bypass.Sheets[0].Views[0].RevisionID = changed.Document.VersionID
 	if e := s.ExecuteCommand(ctx, id, CommandRequest{ActorID: f.actor, RequestID: uuid.NewString(), VersionID: baseline, Type: "EDIT_DRAWING", Drawing: &bypass}); e == nil {
 		t.Fatal("changed source without confirmation")
 	}
@@ -313,7 +335,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	if out.DrawingDigest == "" || len(out.DrawingIssues) > 0 {
 		t.Fatal(out.DrawingIssues)
 	}
-	detail := out.Drawing.Views[0]
+	detail := out.Drawing.Sheets[0].Views[0]
 	if math.Abs(detail.Entities[0].Radius-14) > 1e-6 || math.Abs(detail.Entities[1].Radius-15) > 1e-6 {
 		t.Fatal("wrong allowance or diameter", detail)
 	}
@@ -323,7 +345,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		t.Fatal("accepted view differs")
 	}
 	sheet = command(CommandRequest{Type: "UNDO"})
-	if sheet.Drawing.Views[0].RevisionID != snap.RevisionID || sheet.Drawing.Views[0].Entities[0].Radius != 12 {
+	if sheet.Drawing.Sheets[0].Views[0].RevisionID != snap.RevisionID || sheet.Drawing.Sheets[0].Views[0].Entities[0].Radius != 12 {
 		t.Fatal("undo")
 	}
 	sheet = command(CommandRequest{Type: "REDO"})
@@ -363,30 +385,47 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	check(original, 10)
 	update = &DrawingUpdate{RevisionID: removed.Document.VersionID}
 	broken := preview(update)
-	if len(broken.DrawingIssues) != 1 || broken.DrawingDigest == "" {
+	if len(broken.DrawingIssues) != 2 || broken.DrawingIssues[0].SheetID == broken.DrawingIssues[1].SheetID || broken.DrawingDigest == "" {
 		t.Fatal(broken.DrawingIssues)
 	}
 	update.Digest = broken.DrawingDigest
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", DrawingUpdate: update})
-	detached := sheet.Drawing.Views[0]
+	detached := sheet.Drawing.Sheets[0].Views[0]
+	if v := sheet.Drawing.Sheets[1].Views[0]; !v.Links[0].Detached || v.RevisionID != removed.Document.VersionID || math.Abs(v.Entities[0].Start.X-12) > 1e-6 {
+		t.Fatal("second sheet lost line", v)
+	}
 	if !detached.Links[0].Detached || detached.Entities[0].Center.X < 0 || len(detached.Dimensions[0].Frozen) == 0 {
 		t.Fatal(detached)
 	}
 	for _, format := range []string{"DXF", "PDF"} {
 		data, _, e := s.DrawingExport(ctx, id, sheet.Document.VersionID, format, f.actor)
-		if format == "DXF" && bytes.Contains(data, []byte("\nDIMENSION\n")) {
-			t.Fatal("stale dimension in DXF")
+		if format == "DXF" && e == nil {
+			archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+			if err != nil || len(archive.File) != 2 {
+				t.Fatal("expected two DXFs", err)
+			}
+			for _, item := range archive.File {
+				reader, err := item.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload, err := io.ReadAll(reader)
+				reader.Close()
+				if err != nil || bytes.Contains(payload, []byte("\nDIMENSION\n")) {
+					t.Fatal("stale dimension in DXF", item.Name, err)
+				}
+			}
 		}
 		if e != nil || len(data) == 0 {
 			t.Fatal(format, e)
 		}
 	}
 	sheet = command(CommandRequest{Type: "UNDO"})
-	if sheet.Drawing.Views[0].Links[0].Detached {
+	if sheet.Drawing.Sheets[0].Views[0].Links[0].Detached || sheet.Drawing.Sheets[1].Views[0].Links[0].Detached {
 		t.Fatal("undo lost association")
 	}
 	sheet = command(CommandRequest{Type: "REDO"})
-	if !reflect.DeepEqual(sheet.Drawing.Views[0], detached) {
+	if !reflect.DeepEqual(sheet.Drawing.Sheets[0].Views[0], detached) {
 		t.Fatal("redo rebound reference")
 	}
 	unmount := DrawingMountCommand{RequestID: uuid.NewString(), DrawingID: id}

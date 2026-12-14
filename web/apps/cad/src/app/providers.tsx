@@ -21,7 +21,7 @@ export function AppProviders({ children }: PropsWithChildren) {
     return () => document.fonts?.removeEventListener("loadingdone", clearSelectMeasurements);
   }, []);
   return <QueryClientProvider client={queryClient}>
-    <ConfigProvider locale={zhCN} select={{classNames:{popup:{root:"cad-select-popup"}},styles:({props})=>selectPopupStyles(props)}} theme={{
+    <ConfigProvider wave={{disabled:true}} locale={zhCN} select={{classNames:{popup:{root:"cad-select-popup"}},styles:({props})=>selectPopupStyles(props)}} theme={{
       algorithm: theme.defaultAlgorithm,
       token: {
         colorPrimary: palette.primary, colorInfo: palette.primary, colorSuccess: palette.success,
@@ -30,11 +30,14 @@ export function AppProviders({ children }: PropsWithChildren) {
         colorTextSecondary: palette.textSecondary, colorTextDisabled: palette.textDisabled, colorBgElevated: palette.surface, colorPrimaryBg: palette.primarySoft,
         colorPrimaryBorder: palette.primaryBorder, colorPrimaryHover: palette.primaryHover,
         fontFamily: uiTokens.fontFamily, fontSize: uiTokens.fontSize, fontWeightStrong: uiTokens.fontTitleWeight,
+        controlOutline: "transparent", borderRadiusSM: 5,
         controlHeight: uiTokens.controlHeight, controlHeightSM: uiTokens.statusActionHeight,
         boxShadow: uiTokens.shadowPanel, boxShadowSecondary: uiTokens.shadowPopup, boxShadowTertiary: uiTokens.shadowInline,
         motion:false, motionDurationMid: "0.14s", motionDurationSlow: "0.16s", zIndexPopupBase: uiTokens.layerPopup,
       },
       components: {
+        Select: { optionSelectedBg: palette.primarySoft, optionSelectedColor: palette.primary,
+          optionActiveBg: palette.subtle, optionSelectedFontWeight: 600, optionHeight: 32 },
         Button: { primaryShadow: "none", defaultShadow: "none", fontWeight: uiTokens.fontWeight },
         Layout: { bodyBg: palette.canvas, headerBg: palette.chrome, siderBg: palette.chrome },
         Menu: { darkItemBg: palette.chrome, darkItemSelectedBg: palette.primary },

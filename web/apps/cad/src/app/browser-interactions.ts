@@ -12,9 +12,21 @@ export function installBrowserInteractions(root: Document): () => void {
   const selectStart = (event: Event) => {
     if (!allowText(event.target)) event.preventDefault();
   };
+  // Escape restores focus to the invoking button. Only keyboard navigation
+  // should reveal its focus indicator after a pointer-initiated command.
+  const pointer = () => { root.documentElement.dataset.cadFocus = "pointer"; };
+  const keyboard = (event: KeyboardEvent) => {
+    if (event.key === "Tab" || event.key.startsWith("Arrow") || event.key === "F10")
+      delete root.documentElement.dataset.cadFocus;
+  };
+  root.addEventListener("pointerdown", pointer, true);
+  root.addEventListener("keydown", keyboard, true);
   root.addEventListener("contextmenu", contextMenu, true);
   root.addEventListener("selectstart", selectStart, true);
   return () => {
+    root.removeEventListener("pointerdown", pointer, true);
+    root.removeEventListener("keydown", keyboard, true);
+    delete root.documentElement.dataset.cadFocus;
     root.removeEventListener("contextmenu", contextMenu, true);
     root.removeEventListener("selectstart", selectStart, true);
   };

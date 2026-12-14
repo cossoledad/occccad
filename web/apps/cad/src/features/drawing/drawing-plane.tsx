@@ -1,3 +1,4 @@
+import { relationNames, type Relation } from "./constraints";
 import { StrokeLayer, pixels } from "./stroke";
 import { dimensionHitTarget, annotationWindow, dynamicReadout, track, alignPoint, type Guide } from "./precision";
 import { CadIcon } from "../../cad/overlay/cad-icons";
@@ -21,12 +22,14 @@ import {
 import { rotated, projectionInk } from "./model";
 import { dimensionMark, entityMark, graphics, path, type Mark } from "./vectors";
 import { groupTools, transformEntity, offsetEntity } from "./modify";
-import { snapPoint, windowSelection } from "./picking";
+import { type SnapHit, snapPoint, windowSelection } from "./picking";
 
 type Props = {
+  externalSnap: (p: Point, r: number) => SnapHit | undefined;
   batch: Float32Array;
   layout?: boolean;
   placeNote?: (at: Point) => void;
+  pointTargets: boolean;
   previewNote?: (at: Point) => void;
   otherView?: (view: string, id: string) => void;
 
@@ -44,7 +47,7 @@ type Props = {
   fit: number;
   cursor: Point;
   onCursor: (p: Point) => void;
-  pick: (point: Point, id?: string, extend?: boolean, scalar?: number, supportId?: string) => void;
+  pick: (point: Point, id?: string, extend?: boolean, scalar?: number, hit?: SnapHit) => void;
   select: (ids: string[], extend: boolean) => void;
   finish: () => void;
   moveDimension?: (id: string, position: Point) => void;
@@ -109,6 +112,9 @@ const DrawingObjects = memo(function DrawingObjects({
   const visible = new Set(items.map((i) => i.id)),
     entities = new Map([...model.entities, ...supports].map((e) => [e.id, e]));
   const labels = new Map<string, number>();
+  const focus = new Set(
+    model.constraints.filter((c) => selected.has(c.id)).flatMap((c) => c.references.map((r) => r.entityId)),
+  );
   const annotated = new Set(model.dimensions.filter((d) => visible.has(d.id)).map((d) => d.entityId));
   return (
     <>
@@ -123,7 +129,7 @@ const DrawingObjects = memo(function DrawingObjects({
             model.sheet.scale,
             dim.frozen?.[1] ?? entities.get(dim.secondId ?? ""),
           );
-        const chosen = moving || selected.has(id);
+        const chosen = moving || selected.has(id) || focus.has(id);
         return (
           <g
             key={id}
@@ -147,9 +153,17 @@ const DrawingObjects = memo(function DrawingObjects({
         const id = c.references[0].entityId,
           e = entities.get(id);
         if (!e || !visible.has(id) || (c.value !== undefined && annotated.has(id))) return null;
-        const a = anchor(e),
-          index = labels.get(id) ?? 0;
-        labels.set(id, index + 1);
+        const role = c.references[0].subElement;
+        const a =
+          e.kind === "LINE" && role === "END"
+            ? e.end
+            : e.kind === "LINE" && role === "START"
+              ? e.start
+              : anchor(e);
+        const slot = id + ":" + role;
+        const index = labels.get(slot) ?? 0;
+        labels.set(slot, index + 1);
+        const lit = selected.has(c.id) || c.references.some((r) => selected.has(r.entityId));
         const text = c.value === undefined ? "" : fmt(c.value);
         return (
           <g
@@ -157,26 +171,23 @@ const DrawingObjects = memo(function DrawingObjects({
             data-item={c.id}
             transform={`translate(${a.x} ${a.y}) rotate(${(-rotation * 180) / Math.PI}) scale(${1 / zoom} ${-1 / zoom}) translate(0 ${-14 - index * 18})`}
             className="drawing-badge"
+            data-relation={c.kind}
           >
+            <title>{relationNames[c.kind as Relation] ?? "驱动尺寸"}</title>
             <rect
               x={text ? -5 - text.length * 3.5 : -9}
               y={-8}
               width={text ? 10 + text.length * 7 : 18}
               height="16"
               rx="3"
-              fill={selected.has(c.id) ? "#0964cc" : "#daefed"}
+              fill={lit ? "#0964cc" : "#daefed"}
             />
             {text ? (
-              <text
-                fontSize={12}
-                textAnchor="middle"
-                dominantBaseline="central"
-                fill={selected.has(c.id) ? "white" : "#166d61"}
-              >
+              <text fontSize={12} textAnchor="middle" dominantBaseline="central" fill={lit ? "white" : "#166d61"}>
                 {text}
               </text>
             ) : (
-              <g transform="translate(-8 -8) scale(.8)" color={selected.has(c.id) ? "white" : "#166d61"}>
+              <g transform="translate(-8 -8) scale(.8)" color={lit ? "white" : "#166d61"}>
                 <CadIcon name={c.kind.toLowerCase()} />
               </g>
             )}
@@ -215,6 +226,8 @@ export const SupportTargets = memo(function SupportTargets({
   );
 });
 export function DrawingPlane({
+  externalSnap,
+  pointTargets,
   batch,
   layout,
   placeNote,
@@ -311,15 +324,27 @@ export function DrawingPlane({
     const rect = ref.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
-  const centerRef = useRef<string | undefined>(undefined);
+  const capture = useRef<SnapHit | undefined>(undefined);
+  function closestSnap(p: Point, draft: Point[] = []) {
+    const r = 12 / zoom;
+    const local = snapPoint(targets, p, r, draft);
+    const external = externalSnap(p, r);
+    if (!local) return external;
+    if (!external) return local;
+    // At a shared vertex, retain the view even when the source edge is ambiguous.
+    if (external.owner && distance(external.point, local.point) < 1e-8) return external;
+    return distance(p, external.point) < distance(p, local.point) - 1e-8 ? external : local;
+  }
   function locate(at: Point) {
-    let p = world(at);
-    const found =
-      snap && !["select", "erase", "trim", "extend"].includes(tool)
-        ? snapPoint(targets, p, 10 / zoom, points)
-        : undefined;
-    centerRef.current = tool === "circle" && !points.length ? found?.supportId : undefined;
-    setHint(centerRef.current ? "关联圆心" : (found?.label ?? ""));
+    const p = world(at);
+    const enabled = snap && !["select", "erase", "trim", "extend"].includes(tool);
+    const found = enabled ? closestSnap(p, points) : undefined;
+    capture.current = found;
+    setHint(
+      tool === "circle" && !points.length && found?.supportId && found.anchor === "CENTER"
+        ? "关联圆心"
+        : (found?.label ?? ""),
+    );
     if (found) {
       setGuides([]);
       if (tracking)
@@ -343,6 +368,13 @@ export function DrawingPlane({
     return aligned.point;
   }
   function notePoint(at: Point, alt: boolean) {
+    const found = snap && !alt ? closestSnap(world(at)) : undefined;
+    setHint(found?.label ?? "");
+    if (found) {
+      onCursor(found.point);
+      setGuides([]);
+      return mul(rotated(sub(found.point, s.center), rotation), s.scale);
+    }
     const raw = { x: ((at.x - center.x) * s.scale) / zoom, y: ((center.y - at.y) * s.scale) / zoom };
     const result = alignPoint(
       raw,
@@ -359,7 +391,9 @@ export function DrawingPlane({
     if (e.button === 0) {
       if (layout) return;
       if (placeNote) {
+        e.preventDefault();
         placeNote(notePoint(at, e.altKey));
+        setHint("");
         setGuides([]);
         return;
       }
@@ -371,7 +405,11 @@ export function DrawingPlane({
         return;
       }
     }
-    const id = (e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined;
+    const border = (e.target as Element).closest("[data-border]")?.getAttribute("data-border");
+    const id =
+      border && (tool === "select" || tool === "erase")
+        ? "frame:" + border
+        : ((e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined);
     const dim =
       moveDimension &&
       tool === "select" &&
@@ -428,7 +466,7 @@ export function DrawingPlane({
         ],
         d.extend,
       );
-    } else pick(locate(at), d.id, d.extend, undefined, centerRef.current);
+    } else pick(locate(at), d.id, d.extend, undefined, capture.current);
   }
   const drafts: Entity[] = geometry(tool, [...points, cursor], "preview");
   const drafting = tool === "line" || tool === "arc" || tool === "circle" || tool === "rectangle";
@@ -506,6 +544,24 @@ export function DrawingPlane({
                 zoom={zoom}
                 placement={placement}
               />
+              {pointTargets &&
+                visible.flatMap((e) =>
+                  (e.kind === "LINE" ? [e.start, e.end] : [e.kind === "POINT" ? e.point : e.center]).map(
+                    (p, i) => (
+                      <g key={e.id + ":" + i} data-item={e.id}>
+                        <circle cx={p.x} cy={p.y} r={9 / zoom} fill="transparent" />
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={3.5 / zoom}
+                          fill="white"
+                          stroke="#1677cf"
+                          strokeWidth={1.5 / zoom}
+                        />
+                      </g>
+                    ),
+                  ),
+                )}
               <g
                 pointerEvents="none"
                 color="#1473dc"

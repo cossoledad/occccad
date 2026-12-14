@@ -26,8 +26,9 @@ export function useWorkbenchTab(documentSessions:DocumentSessions|undefined,host
  return [tab,(id:string)=>setSections(previous=>({...previous,[workbench]:id}))] as const;
 }
 
-export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, workbench, catalog,tabs:contextTabs,onTabChange,extraShortcuts,toolbarAccessory }: {
-  toolbarAccessory?:React.ReactNode;
+export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, workbench, catalog,tabs:contextTabs,onTabChange,extraShortcuts,toolbarField }: {
+  /** Pair a single command with its live value in the same two-row group. */
+  toolbarField?:{groupId:string;width:number;content:React.ReactNode};
   extraShortcuts?:{name:string;display:string}[]; documentSessions?: DocumentSessions; hostDocumentId?: string;
   toolbars: ToolbarCatalogEntry[]; workbench: CadWorkbenchID; catalog?:WorkbenchCatalog;tabs:WorkbenchCatalog["tabs"];onTabChange?:(tab:WorkbenchCatalog["tabs"][number])=>void;
 }) {
@@ -75,7 +76,7 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
   const [availableWidth,setAvailableWidth]=useState(0);
   const [,refreshLayout]=useState(0);
   const [measureLabel,setMeasureLabel]=useState<((label:string)=>number)>(()=>approximateToolbarTextWidth);
-  const layoutGroups=groups.map(toolbar=>({id:toolbar.id,name:toolbar.name,variants:toolbarVariantGroups(toolbar.items.filter(item=>registry.state(item.commandId).visible)).map(family=>({...family,
+  const layoutGroups=groups.map(toolbar=>({id:toolbar.id,fieldWidth:toolbarField?.groupId===toolbar.id?toolbarField.width:undefined,name:toolbar.name,variants:toolbarVariantGroups(toolbar.items.filter(item=>registry.state(item.commandId).visible)).map(family=>({...family,
     displayCommandId:family.items.find(item=>registry.state(item.commandId).active)?.commandId??toolbarVariantDefault(family).commandId}))}));
   const layout=layoutToolbar(layoutGroups,availableWidth,measureLabel);
   useLayoutEffect(()=>{
@@ -104,10 +105,10 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
       </Tooltip>
     </div>
     <div className="workbench-ribbon">
-      {toolbarAccessory}
      <div ref={ribbon} className="workbench-toolbar-scroll" role="toolbar" aria-label="工作台命令"><div className="workbench-command-groups" style={{gap:toolbarMetrics.groupGap}}>
       {layout.groups.map(toolbar=><section key={toolbar.id} className="workbench-command-group" aria-label={toolbar.label} style={{width:toolbar.width}}>
         <div className="workbench-command-items" style={{gridTemplateRows:`repeat(2, ${toolbarMetrics.rowHeight}px)`,gridTemplateColumns:toolbar.columns.map(width=>`${width}px`).join(" ")}}>
+          {toolbarField?.groupId===toolbar.id && <div className="workbench-tool-slot">{toolbarField.content}</div>}
           {toolbar.controls.map(control=><div className={`workbench-tool-slot${control.iconOnly?" icon-only":""}`} key={control.key} style={{width:control.width}}>
             <ToolbarVariantButton group={{...control.family,items:control.items}} toolbarName={control.toolbarName} onDefaultChange={()=>refreshLayout(value=>value+1)}/>
           </div>)}

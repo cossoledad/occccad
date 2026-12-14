@@ -32,6 +32,8 @@ export type SpecificationTreeNode = {
   hideProperties?:boolean;
   onEditNode?:()=>void;
   onUpdateNode?:()=>void;
+  updateDisabled?:boolean;
+  onBeforeContextMenu?:()=>void;
   axis?:string;
   parameterAlias?: string;
   key: string; title: ReactNode; icon?: ReactNode; children?: SpecificationTreeNode[];
@@ -226,6 +228,7 @@ export function SpecificationTree(props: {
   };
   const contextSelection = (event: MouseEvent<HTMLElement>, node: SpecificationTreeNode) => {
     event.preventDefault(); event.stopPropagation();
+    node.onBeforeContextMenu?.();
     const exactNodeSelected = selectedKeys.includes(node.key);
     const menuSelectionSignature = props.nodeSelectionToken?.(node)??(exactNodeSelected ? selectionToken : node.selection ? selectionSetToken([node.selection]) : "");
     if (!exactNodeSelected) {
@@ -309,7 +312,7 @@ export function SpecificationTree(props: {
             node.openDocument?{key:"open-document-tab",icon:menuIcon("tree.open-document"),label:menuLabel("tree.open-document"),onClick:()=>invokeDefault(node)}:null,
             node.detachDocument?{key:"detach",icon:menuIcon("tree.detach"),label:"取消挂载",onClick:()=>{setContextMenu(undefined);node.detachDocument?.()}}:null,
             node.onEditNode?{key:"edit",icon:menuIcon("tree.edit"),label:menuLabel("tree.edit"),onClick:()=>invokeDefault(node)}:null,
-            node.onUpdateNode?{key:"update",icon:menuIcon("tree.update"),label:menuLabel("tree.update"),onClick:()=>{setContextMenu(undefined);node.onUpdateNode?.()}}:null,
+            node.onUpdateNode?{key:"update-source",disabled:node.updateDisabled,icon:menuIcon("tree.update"),label:menuLabel("tree.update"),onClick:()=>{setContextMenu(undefined);node.onUpdateNode?.()}}:null,
             node.kind === "INSTANCE" && node.documentId && onOpenDocumentTab ? {
               key: "open-document-tab", icon: menuIcon('tree.open-document'), label: menuLabel('tree.open-document'),
               onClick: () => { setContextMenu(undefined); onOpenDocumentTab(node); } } : null,

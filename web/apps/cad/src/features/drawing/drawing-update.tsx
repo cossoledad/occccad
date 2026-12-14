@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { useOperationFailureNotification } from "../../cad/command/operation-feedback";
 import { useQuery } from "@tanstack/react-query";
-import { Modal, Button, Spin } from "antd";
+import { Select, Modal, Button, Spin } from "antd";
 import { api } from "../../api/client";
 import { type DrawingView, type Drawing, type DrawingUpdate, paper } from "./model";
 import { useProjections, Views, supportsFor } from "./view-scene";
@@ -37,7 +38,8 @@ function changedMeasurements(
   return changes;
 }
 type Props = {
-  root: Drawing;
+  book: import("./model").DrawingBook;
+  pageId: string;
   id: string;
   version: string;
   revisionId: string;
@@ -45,7 +47,10 @@ type Props = {
   close: () => void;
   accept: (u: DrawingUpdate) => void;
 };
-export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accept, close }: Props) {
+export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, busy, accept, close }: Props) {
+  const pages = book.sheets.filter((s) => s.views?.length);
+  const [sheetId, setSheetId] = useState(pageId);
+  const root = pages.find((s) => s.id === sheetId) ?? pages[0];
   const old = useProjections(root);
   const [width, height] = paper(root.sheet);
   const drawingUpdate = { revisionId };
@@ -60,11 +65,12 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
   const data = preview.data;
   // The domain preview evaluates every direction first. Fetch its display
   // paths only after it returns, sharing the immutable projection cache.
-  const current = useProjections(data?.drawing);
+  const after = data?.drawing?.sheets.find((s) => s.id === root.id);
+  const current = useProjections(after);
   const loading = old.loading || current.loading || preview.isPending;
   const failed = preview.error || old.error || current.error;
   useOperationFailureNotification(failed, "更新工程图");
-  const changes = data?.drawing ? changedMeasurements(root, data.drawing, old, current) : [];
+  const changes = after ? changedMeasurements(root, after, old, current) : [];
   const ready = data?.drawingDigest && !failed && !loading;
   return (
     <Modal
@@ -72,7 +78,7 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
       title="更新零件视图"
       width={920}
       onCancel={busy ? undefined : close}
-      okText="接受更新"
+      okText={pages.length > 1 ? "更新全部图页" : "接受更新"}
       cancelText="取消"
       confirmLoading={busy}
       okButtonProps={{ disabled: !ready }}
@@ -80,6 +86,14 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
     >
       <div className="drawing-review">
         <div className="source-row">
+          {pages.length > 1 && (
+            <Select
+              aria-label="更新预览图页"
+              value={root.id}
+              onChange={setSheetId}
+              options={pages.map((s) => ({ value: s.id, label: s.name }))}
+            />
+          )}
           <span>
             <b style={{ color: "#bd6029" }}>原图</b>　/　<b style={{ color: "#006e75" }}>更新后</b>　
             {root.views?.length} 个视图
@@ -102,7 +116,7 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
                 <g className="previous-view" opacity=".55">
                   <Views root={root} projections={old.projections} ink="#cd6826" />
                 </g>
-                {data?.drawing && <Views root={data.drawing} projections={current.projections} ink="#006e75" />}
+                {after && <Views root={after} projections={current.projections} ink="#006e75" />}
               </g>
             </svg>
           </>

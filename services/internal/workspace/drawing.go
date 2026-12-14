@@ -14,7 +14,12 @@ import (
 
 // Drawing is an independent planar definition. All lengths are mm; angles
 // are radians. Sheet.Center is the model point placed at the page center.
+type DrawingBook struct {
+	Sheets []DrawingModel `json:"sheets"`
+}
 type DrawingModel struct {
+	ID               string              `json:"id"`
+	Name             string              `json:"name"`
 	ProjectionLayers []DrawingLayer      `json:"projectionLayers,omitempty"`
 	Views            []DrawingView       `json:"views,omitempty"`
 	SchemaVersion    int                 `json:"schemaVersion"`
@@ -33,13 +38,16 @@ type DrawingNote struct {
 	Height   float64      `json:"height"`
 }
 type DrawingSheet struct {
-	NoFrame  bool          `json:"noFrame,omitempty"`
-	Title    string        `json:"title,omitempty"`
-	Notes    []DrawingNote `json:"notes,omitempty"`
-	Format   string        `json:"format"`
-	Portrait bool          `json:"portrait"`
-	Scale    float64       `json:"scale"`
-	Center   SketchPoint2  `json:"center"`
+	Fields        map[string]string `json:"fields,omitempty"`
+	Omit          []string          `json:"omit,omitempty"`
+	number, total int
+	NoFrame       bool          `json:"noFrame,omitempty"`
+	Title         string        `json:"title,omitempty"`
+	Notes         []DrawingNote `json:"notes,omitempty"`
+	Format        string        `json:"format"`
+	Portrait      bool          `json:"portrait"`
+	Scale         float64       `json:"scale"`
+	Center        SketchPoint2  `json:"center"`
 }
 type DrawingLayer struct {
 	ID     string  `json:"id"`
@@ -96,7 +104,7 @@ func (m DrawingModel) projectionLayers() []DrawingLayer {
 }
 
 func newDrawing() DrawingModel {
-	return DrawingModel{SchemaVersion: 1, Sheet: DrawingSheet{Format: "A4", Scale: 1},
+	return DrawingModel{ID: "sheet-main", Name: "图页 1", SchemaVersion: 1, Sheet: DrawingSheet{Format: "A4", Scale: 1},
 		Layers:   []DrawingLayer{{ID: "outline", Name: "轮廓线", Color: "#20364c", Width: .5}, {ID: "detail", Name: "细实线", Color: "#18699b", Width: .25}, {ID: "hidden", Name: "虚线", Color: "#63788e", Width: .25, Dashed: true}, {ID: "annotation", Name: "标注", Color: "#076f63", Width: .25}},
 		Entities: []DrawingEntity{}, Dimensions: []DrawingDimension{}, Constraints: []DrawingConstraint{}}
 }
@@ -131,6 +139,20 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		}
 		ids[id] = true
 		return true
+	}
+	if len(m.Sheet.Omit) > 256 || len(m.Sheet.Fields) > 16 {
+		return invalid("frame")
+	}
+	for _, key := range m.Sheet.Omit {
+		if !drawingID.MatchString(key) {
+			return invalid("frame key")
+		}
+	}
+	for key, value := range m.Sheet.Fields {
+		limit, ok := titleFieldLimits[key]
+		if !ok || !validPaperText(value, limit) {
+			return invalid("title field")
+		}
 	}
 	if len(m.Sheet.Notes) > 500 || !validPaperText(m.Sheet.Title, 40) {
 		return invalid("title or note count")
@@ -244,10 +266,31 @@ func (m *DrawingModel) solve(ctx context.Context, s *Service, requestID string, 
 	if err != nil || len(input.Constraints) == 0 {
 		return err
 	}
+	// FIXED already holds the orientation of a line. Keep its original
+	// alignment in the definition so unfixing restores the design intent,
+	// but don't submit a second equation for an already satisfied axis.
+	fixedLines := map[string]SketchEntity{}
+	for _, c := range input.Constraints {
+		if c.Kind == "FIXED" {
+			fixedLines[c.References[0].EntityID] = SketchEntity{}
+		}
+	}
+	for _, e := range input.Entities {
+		if _, fixed := fixedLines[e.ID]; fixed && e.Kind == "LINE" {
+			fixedLines[e.ID] = e
+		}
+	}
 	input.Constraints = append(input.Constraints, pins...)
 	relations := input.Constraints[:0]
 	for _, c := range input.Constraints {
-		if involved[c.References[0].EntityID] {
+		id := c.References[0].EntityID
+		if e := fixedLines[id]; e.Kind == "LINE" && len(c.References) == 1 {
+			const axisToleranceMM = 1e-9
+			if c.Kind == "HORIZONTAL" && math.Abs(e.Start.Y-e.End.Y) <= axisToleranceMM || c.Kind == "VERTICAL" && math.Abs(e.Start.X-e.End.X) <= axisToleranceMM {
+				continue
+			}
+		}
+		if involved[id] {
 			relations = append(relations, c)
 		}
 	}
@@ -359,12 +402,12 @@ var drawingAddress = modelcore.PropertyAddress{EntityID: "drawing", SlotID: "dra
 
 type drawingDocument struct {
 	Metadata DocumentMetadata `json:"metadata"`
-	Drawing  DrawingModel     `json:"drawing"`
+	Drawing  DrawingBook      `json:"drawing"`
 }
 
 func applyDrawing(raw, payload json.RawMessage) (json.RawMessage, modelcore.ChangeSet, error) {
 	var doc drawingDocument
-	var next DrawingModel
+	var next DrawingBook
 	var changes modelcore.ChangeSet
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, changes, err
@@ -372,11 +415,17 @@ func applyDrawing(raw, payload json.RawMessage) (json.RawMessage, modelcore.Chan
 	if err := json.Unmarshal(payload, &next); err != nil {
 		return nil, changes, err
 	}
-	if _, err := next.planarInput(); err != nil {
+	if err := next.validate(); err != nil {
 		return nil, changes, err
 	}
-	if err := checkDrawingLocks(doc.Drawing, next); err != nil {
-		return nil, changes, err
+	for _, old := range doc.Drawing.Sheets {
+		page := next.page(old.ID)
+		if err := checkDrawingLocks(old, page); err != nil {
+			return nil, changes, err
+		}
+		if err := checkViewLocks(old, page); err != nil {
+			return nil, changes, err
+		}
 	}
 	change, err := modelcore.NewChange(modelcore.ChangeUpdate, drawingAddress, doc.Drawing, next)
 	if err != nil {

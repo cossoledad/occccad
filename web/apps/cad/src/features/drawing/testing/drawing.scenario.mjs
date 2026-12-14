@@ -28,6 +28,13 @@ try {
   assert.deepEqual(intersections(line, cut), [{ x: 8, y: 0 }]);
   assert.equal(snapPoint([line, cut], { x: 8.01, y: 0.01 }, 0.1).label, "交点");
   assert.equal(snapPoint([line], b, 0.1).label, "端点");
+  const edge = { ...line, id: "projected-a" };
+  const reversed = { ...edge, start: edge.end, end: edge.start };
+  for (const support of [edge, reversed]) {
+    assert.equal(snapPoint([support], b, 0.1).anchor, "X_MAX");
+    assert.equal(snapPoint([support], origin, 0.1).anchor, "X_MIN");
+    assert.equal(snapPoint([support], { x: 10, y: 0 }, 0.1).anchor, "MID");
+  }
   assert.equal(snapPoint([line], { x: 10, y: 0 }, 0.1).label, "中点");
   const [circle] = geometry("circle", [origin, a], "l");
   circle.id = "circle";
@@ -46,6 +53,31 @@ try {
     constraints: [{ id: "h", kind: "HORIZONTAL", references: [{ entityId: "line", subElement: "WHOLE" }] }],
   };
   const { alignPoint, track, dynamicReadout } = await load("precision");
+  const { planRelation, relationPoint, relationKinds } = await load("constraints");
+  const { builtinCatalog } = await server.ssrLoadModule("/src/cad/command/workbench-catalog.ts");
+  for (const kind of relationKinds) {
+    const item = builtinCatalog.commands.find((c) => c.id === "drawing.constraint." + kind.toLowerCase());
+    assert.equal(item?.repeatable, false, "activate before the first pick, without the double-click delay");
+  }
+  cut.id = "cut";
+  const pair = { ...m, entities: [line, cut] };
+  const ends = new Map([
+    [line.id, relationPoint(line, b)],
+    [cut.id, relationPoint(cut, cut.start)],
+  ]);
+  assert.equal(planRelation(pair, "PARALLEL", [line.id], ends).waiting, true);
+  assert.equal(planRelation(pair, "COINCIDENT", [line.id, cut.id], new Map()).error, "请直接点击要重合的端点");
+  const joined = planRelation(pair, "COINCIDENT", [line.id, cut.id], ends).model;
+  assert.deepEqual(
+    joined.constraints.at(-1).references.map((r) => r.subElement),
+    ["END", "START"],
+  );
+  assert.equal(planRelation(joined, "COINCIDENT", [cut.id, line.id], ends).error, "已存在此约束");
+  assert.equal(
+    planRelation({ ...pair, constraints: [] }, "FIXED", [cut.id, line.id], ends).model.constraints.length,
+    2,
+  );
+  assert.ok(planRelation(pair, "TANGENT", [line.id, cut.id], ends).error);
   const { chainConstraints } = await load("model");
   assert.deepEqual(alignPoint({ x: 3.1, y: 0.1 }, [origin, a], 0.2).point, { x: 3, y: 0 });
   assert.deepEqual(track(a, origin, [], 0.1, true, true).point, { x: 0, y: 4 });
@@ -53,6 +85,17 @@ try {
   assert.deepEqual(track(a, origin, [], 0, false, false).point, a);
   assert.equal(dynamicReadout("rotate", [origin], { x: 0, y: 8 }), "旋转 90°");
   assert.equal(dynamicReadout("offset", [], a, line), "偏移 4 mm");
+  const run = geometry("line", [origin, { x: 10, y: 0 }, b], "l");
+  assert.deepEqual(chainConstraints([line], [true, true]), []);
+  assert.equal(chainConstraints([line], [true, false])[0].kind, "HORIZONTAL");
+  assert.deepEqual(
+    chainConstraints(run, [true, false, true]).map((c) => c.kind),
+    ["HORIZONTAL", "COINCIDENT"],
+  );
+  assert.deepEqual(
+    chainConstraints(geometry("rectangle", [origin, a], "l"), [true, true, true, true]).map((c) => c.kind),
+    Array(4).fill("COINCIDENT"),
+  );
   assert.equal(chainConstraints(geometry("rectangle", [origin, a], "l")).length, 8);
   const frozen = graphics({ ...m, entities: [], dimensions: [{ ...d, entityId: "", frozen: [line] }] });
   assert.equal(frozen[0].detached, true);
@@ -137,6 +180,9 @@ try {
   assert.equal(copy.dimensions[1].entityId, copy.entities[2].id);
   assert.equal(copy.constraints[1].references[0].entityId, copy.entities[2].id);
   assert.notEqual(copy.entities[2].id, "line");
+  const partial = removeItems(m, new Set(["frame:top", "frame:page"]));
+  assert.deepEqual(partial.sheet.omit, ["top", "page"]);
+  assert.deepEqual(partial.entities, m.entities);
   assert.equal(removeItems(m, new Set(["line"])).dimensions.length, 0);
   assert.equal(removeItems(m, new Set(["line"])).constraints.length, 0);
   assert.equal(dimensionMark(line, d, 0.5).text.value, "20");

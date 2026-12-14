@@ -16,10 +16,11 @@ import (
 )
 
 type sheetDXF struct {
-	drawing *drawing.Drawing
-	dashed  *table.LineType
-	scale   float64
-	names   map[string]bool
+	drawing    *drawing.Drawing
+	dashed     *table.LineType
+	scale      float64
+	names      map[string]bool
+	wideStroke float64
 }
 
 func newSheetDXF(s DrawingSheet) (*sheetDXF, error) {
@@ -32,7 +33,7 @@ func newSheetDXF(s DrawingSheet) (*sheetDXF, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sheetDXF{d, dashed, s.Scale, map[string]bool{"0": true, "defpoints": true}}, nil
+	return &sheetDXF{drawing: d, dashed: dashed, scale: s.Scale, names: map[string]bool{"0": true, "defpoints": true}}, nil
 }
 
 func (w *sheetDXF) layer(l DrawingLayer) error {
@@ -58,7 +59,13 @@ func (w *sheetDXF) layer(l DrawingLayer) error {
 	}
 	r, g, b := layerRGB(l)
 	layer.SetTrueColor(uint8(r), uint8(g), uint8(b))
-	layer.SetLineWeight(int(math.Round(l.Width * 100)))
+	// DXF lineweights stop at 2.11 mm. Wide marks (including trimming
+	// marks) use an actual model-space width, scaled like the paper geometry.
+	w.wideStroke = 0
+	if l.Width > 2.11 {
+		w.wideStroke = l.Width / w.scale
+	}
+	layer.SetLineWeight(int(math.Round(min(l.Width, 2.11) * 100)))
 	return nil
 }
 func (w *sheetDXF) entity(e DrawingEntity) error {
@@ -68,6 +75,14 @@ func (w *sheetDXF) entity(e DrawingEntity) error {
 	case "POINT":
 		_, err = d.Point(e.Point.X, e.Point.Y, 0)
 	case "LINE":
+		if w.wideStroke > 0 {
+			line, err := d.LwPolyline(false, []float64{e.Start.X, e.Start.Y}, []float64{e.End.X, e.End.Y})
+			if err != nil {
+				return err
+			}
+			line.ConstantWidth = w.wideStroke
+			return nil
+		}
 		_, err = d.Line(e.Start.X, e.Start.Y, 0, e.End.X, e.End.Y, 0)
 	case "CIRCLE":
 		_, err = d.Circle(e.Center.X, e.Center.Y, 0, e.Radius)

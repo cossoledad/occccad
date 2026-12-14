@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -337,5 +338,60 @@ func TestDrawingPaperNotes(t *testing.T) {
 	m.Sheet.Notes[0].Text = "x\n0"
 	if _, err := m.planarInput(); err == nil {
 		t.Fatal("accepted line break")
+	}
+}
+
+func TestDrawingBookPages(t *testing.T) {
+	a, b := newDrawing(), newDrawing()
+	b.ID, b.Name, b.Sheet.Format = "sheet-b", "局部/详图:2", "A3"
+	book := drawingBook(a, b)
+	pdf, kind, err := renderBook(t.Context(), book, "PDF", nil)
+	if err != nil || kind != "application/pdf" || bytes.Count(pdf, []byte("/Type /Page\n")) != 2 {
+		t.Fatal(err, kind, len(pdf))
+	}
+	data, kind, err := renderBook(t.Context(), book, "DXF", nil)
+	if err != nil || kind != "application/zip" {
+		t.Fatal(err, kind)
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(z.File) != 2 {
+		t.Fatal(err)
+	}
+	for i, item := range z.File {
+		if item.Name != []string{"01-图页 1.dxf", "02-局部_详图_2.dxf"}[i] {
+			t.Fatal(item.Name)
+		}
+		r, err := item.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := dxf.FromReader(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok := false
+		marks := 0
+		for _, o := range file.Entities() {
+			if segment, yes := o.(*entity.LwPolyline); yes && segment.ConstantWidth == 5 {
+				marks++
+			}
+			if tx, yes := o.(*entity.Text); yes && tx.Value == []string{"1 / 2", "2 / 2"}[i] {
+				ok = true
+			}
+		}
+		if marks != 8 {
+			t.Fatal("missing trim marks", marks)
+		}
+		if !ok {
+			t.Fatal("missing page number", i)
+		}
+	}
+	if drawingBook(a, a).validate() == nil || drawingBook().validate() == nil {
+		t.Fatal("accepted invalid sheets")
+	}
+	line := DrawingEntity{Kind: "LINE", Start: &SketchPoint2{X: 20}, End: &SketchPoint2{}}
+	if anchorPoint(line, "MID").X != 10 || anchorPoint(line, "X_MIN").X != 0 || anchorPoint(line, "Y_MAX") != nil {
+		t.Fatal("anchor role")
 	}
 }

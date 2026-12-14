@@ -932,6 +932,73 @@
         }
       ]
     },
+    "drawingLayers": {
+      "family": "view",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M2 6l8-4 8 4-8 4Z",
+            "className": "icon-face"
+          }
+        },
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M2 6l8-4 8 4-8 4Z"
+          }
+        },
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M2 10l8 4 8-4M2 14l8 4 8-4",
+            "className": "icon-operation"
+          }
+        }
+      ]
+    },
+    "drawingSheet": {
+      "family": "reference",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M2 3.5h16v13H2Z"
+          }
+        },
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M8 16.5v-5h10M13 12v4",
+            "className": "icon-operation"
+          }
+        },
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M5 7h4"
+          }
+        }
+      ]
+    },
+    "drawingEdit": {
+      "family": "curve",
+      "elements": [
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M10 3H3v14h14v-6"
+          }
+        },
+        {
+          "tag": "path",
+          "attributes": {
+            "d": "M7 13l1-3 8-8 2 2-8 8Z M14 4l2 2",
+            "className": "icon-operation"
+          }
+        }
+      ]
+    },
     "drawingText": {
       "family": "constraint",
       "elements": [

@@ -36,6 +36,8 @@ type DrawingView struct {
 	Links       []DrawingLink       `json:"links"`
 }
 type DrawingLink struct {
+	End       string   `json:"end,omitempty"`
+	Anchor    string   `json:"anchor,omitempty"`
 	Detached  bool     `json:"detached,omitempty"`
 	ID        string   `json:"id"`
 	EntityID  string   `json:"entityId"`
@@ -47,6 +49,7 @@ type DrawingUpdate struct {
 	Digest     string `json:"digest,omitempty"`
 }
 type DrawingIssue struct {
+	SheetID   string `json:"sheetId"`
 	ViewID    string `json:"viewId"`
 	SupportID string `json:"supportId"`
 	Kind      string `json:"kind"`
@@ -102,6 +105,7 @@ func (m DrawingModel) validateViews() error {
 		for id := range layers {
 			used[id] = true
 		}
+		lines := map[string]bool{}
 		circles := map[string]bool{}
 		for _, e := range v.Entities {
 			if projected(e.ID) {
@@ -109,6 +113,7 @@ func (m DrawingModel) validateViews() error {
 			}
 			used[e.ID] = true
 			circles[e.ID] = e.Kind == "CIRCLE"
+			lines[e.ID] = e.Kind == "LINE"
 		}
 		for _, c := range v.Constraints {
 			used[c.ID] = true
@@ -120,17 +125,22 @@ func (m DrawingModel) validateViews() error {
 			used[dim.ID] = true
 		}
 		for _, link := range v.Links {
-			if projected(link.ID) || !drawingID.MatchString(link.ID) || used[link.ID] || !circles[link.EntityID] || related[link.EntityID] || (!link.Detached && !projected(link.SupportID) || link.Detached && (link.SupportID != "" || link.Gap != nil)) || link.Gap != nil && !(math.Abs(*link.Gap) <= 1e7) {
-				return invalid("circle link")
+			key := link.EntityID + ":" + link.End
+			valid := circles[link.EntityID] && link.End == "" && link.Anchor == ""
+			if link.End != "" {
+				valid = lines[link.EntityID] && (link.End == "START" || link.End == "END") && link.Gap == nil && validAnchor(link.Anchor)
+			}
+			if projected(link.ID) || !drawingID.MatchString(link.ID) || used[link.ID] || !valid || related[key] || (!link.Detached && !projected(link.SupportID) || link.Detached && (link.SupportID != "" || link.Gap != nil)) || link.Gap != nil && !(math.Abs(*link.Gap) <= 1e7) {
+				return invalid("projection link")
 			}
 			used[link.ID] = true
-			related[link.EntityID] = true
+			related[key] = true
 		}
 	}
 	return nil
 }
-func (s *Service) requireDrawingSource(ctx context.Context, actor string, m DrawingModel) error {
-	if len(m.Views) == 0 {
+func (s *Service) requireDrawingSource(ctx context.Context, actor string, m DrawingBook) error {
+	if m.source() == nil {
 		return nil
 	}
 	if actor == "" {
@@ -141,7 +151,7 @@ func (s *Service) requireDrawingSource(ctx context.Context, actor string, m Draw
 	if actor == "" {
 		return access.ErrForbidden
 	}
-	_, err := access.New(s.database).RequireDocument(ctx, m.Views[0].PartID, actor, access.RoleViewer)
+	_, err := access.New(s.database).RequireDocument(ctx, m.source().PartID, actor, access.RoleViewer)
 	return err
 }
 
@@ -154,9 +164,6 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	if err := s.requireDrawingSource(ctx, prepared.actorID, *next); err != nil {
-		return nil, "", err
-	}
 	first := next.Views[0]
 	if len(before.Views) > 0 && (first.PartID != before.Views[0].PartID || update == nil && first.RevisionID != before.Views[0].RevisionID) {
 		return nil, "", fmt.Errorf("%w: DRAWING_UPDATE_REQUIRED", ErrValidation)
@@ -294,6 +301,10 @@ func (s *Service) retargetDrawing(ctx context.Context, v *DrawingView, old, curr
 		if err != nil {
 			return nil, err
 		}
+		if target != "" && l.End != "" && anchorPoint(current.shapes[target], l.Anchor) == nil {
+			issues = append(issues, DrawingIssue{ViewID: v.ID, SupportID: l.SupportID, Kind: "LINE", Reason: "ANCHOR_INVALID"})
+			target = ""
+		}
 		v.Links[i].SupportID = target
 		if target == "" {
 			v.Links[i].Detached = true
@@ -346,6 +357,51 @@ func detachInvalidMeasurements(old DrawingView, v *DrawingView, before, after *P
 	return issues
 }
 
+func validAnchor(a string) bool {
+	switch a {
+	case "CENTER", "MID", "X_MIN", "X_MAX", "Y_MIN", "Y_MAX", "ARC_START", "ARC_END":
+		return true
+	}
+	return false
+}
+
+// The branch is a geometric role on one uniquely resolved support. Never
+// persist the HLR segment order. A collapsed branch is no longer usable.
+func anchorPoint(e DrawingEntity, a string) *SketchPoint2 {
+	if a == "CENTER" && (e.Kind == "CIRCLE" || e.Kind == "ARC") {
+		return e.Center
+	}
+	if e.Kind == "ARC" && (a == "ARC_START" || a == "ARC_END") {
+		t := e.StartAngle
+		if a == "ARC_END" {
+			t = e.EndAngle
+		}
+		return &SketchPoint2{e.Center.X + e.Radius*math.Cos(t), e.Center.Y + e.Radius*math.Sin(t)}
+	}
+	if e.Kind != "LINE" || e.Start == nil || e.End == nil {
+		return nil
+	}
+	x, y := e.Start, e.End
+	if a == "MID" {
+		return &SketchPoint2{(x.X + y.X) / 2, (x.Y + y.Y) / 2}
+	}
+	var delta float64
+	switch a {
+	case "X_MIN", "X_MAX":
+		delta = x.X - y.X
+	case "Y_MIN", "Y_MAX":
+		delta = x.Y - y.Y
+	default:
+		return nil
+	}
+	if math.Abs(delta) < 1e-7 {
+		return nil
+	}
+	if (delta < 0) == strings.HasSuffix(a, "MIN") {
+		return x
+	}
+	return y
+}
 func (s *Service) solveDetail(ctx context.Context, request string, old DrawingView, v *DrawingView, before, next DrawingModel, proj *PartProjection) error {
 	prev, m := old.detail(before), v.detail(next)
 	if reflect.DeepEqual(old.Entities, v.Entities) && reflect.DeepEqual(old.Constraints, v.Constraints) && reflect.DeepEqual(old.Links, v.Links) && old.RevisionID == v.RevisionID {
@@ -354,14 +410,32 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 	// A projected circle is a one-way datum. Concentricity fixes only the
 	// centre. A signed stock allowance also fixes the resulting radius.
 	var fixed []SketchConstraint
+	points := map[string][]DrawingLink{}
 	linked := map[string]DrawingLink{}
 	for _, l := range v.Links {
 		if !l.Detached {
-			linked[l.EntityID] = l
+			if l.End != "" {
+				points[l.EntityID] = append(points[l.EntityID], l)
+			} else {
+				linked[l.EntityID] = l
+			}
 		}
 	}
 	for i := range m.Entities {
 		e := &m.Entities[i]
+		for _, l := range points[e.ID] {
+			target := anchorPoint(proj.shapes[l.SupportID], l.Anchor)
+			if target == nil {
+				return fmt.Errorf("%w: DRAWING_SUPPORT_INVALID", ErrValidation)
+			}
+			at := *target
+			if l.End == "START" {
+				e.Start = &at
+			} else {
+				e.End = &at
+			}
+			fixed = append(fixed, SketchConstraint{ID: l.ID, Kind: "FIXED_POINT", FixedPoint: target, References: []SketchGeometryRef{{Target: "ENTITY", EntityID: e.ID, SubElement: l.End}}})
+		}
 		link, ok := linked[e.ID]
 		if !ok {
 			continue
@@ -394,6 +468,16 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 		return err
 	}
 	for _, e := range m.Entities {
+		for _, l := range points[e.ID] {
+			target := anchorPoint(proj.shapes[l.SupportID], l.Anchor)
+			at := e.Start
+			if l.End == "END" {
+				at = e.End
+			}
+			if math.Hypot(at.X-target.X, at.Y-target.Y) > 1e-6 {
+				return fmt.Errorf("%w: DRAWING_LINK_CONFLICT", ErrValidation)
+			}
+		}
 		if link, ok := linked[e.ID]; ok {
 			src := proj.shapes[link.SupportID]
 			if math.Hypot(e.Center.X-src.Center.X, e.Center.Y-src.Center.Y) > 1e-6 || link.Gap != nil && math.Abs(e.Radius-src.Radius-*link.Gap) > 1e-6 {

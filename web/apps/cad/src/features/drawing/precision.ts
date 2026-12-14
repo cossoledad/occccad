@@ -124,9 +124,15 @@ export function annotationWindow(svg: SVGSVGElement, a: Point, b: Point) {
     t = base.top + Math.min(a.y, b.y),
     bottom = base.top + Math.max(a.y, b.y);
   const hits: string[] = [];
-  for (const node of svg.querySelectorAll<SVGGraphicsElement>("[data-note], [data-dimension]")) {
+  for (const node of svg.querySelectorAll<SVGGraphicsElement>("[data-note], [data-dimension], [data-border]")) {
     const rect = node.getBoundingClientRect();
     if (!rect.width && !rect.height) continue;
+    if (node.dataset.border) {
+      const inside = rect.left >= l && rect.right <= r && rect.top >= t && rect.bottom <= bottom;
+      if (inside || (b.x < a.x && rect.right >= l && rect.left <= r && rect.bottom >= t && rect.top <= bottom))
+        hits.push("frame:" + node.dataset.border);
+      continue;
+    }
     let hit = rect.left >= l && rect.right <= r && rect.top >= t && rect.bottom <= bottom;
     if (!hit && b.x < a.x) {
       const intersects = (q: DOMRect) => q.right >= l && q.left <= r && q.bottom >= t && q.top <= bottom;

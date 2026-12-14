@@ -371,6 +371,9 @@ func (server *Server) downloadJob(writer http.ResponseWriter, request *http.Requ
 	if json.Unmarshal(job.Payload, &payload) == nil && strings.TrimSpace(payload.FileName) != "" {
 		fileName = filepath.Base(payload.FileName)
 	}
+	if export.Format == "DXF" && object.ContentType == "application/zip" {
+		fileName = strings.TrimSuffix(fileName, filepath.Ext(fileName)) + ".zip"
+	}
 	writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
 	if _, err := io.Copy(writer, reader); err != nil {
 		return

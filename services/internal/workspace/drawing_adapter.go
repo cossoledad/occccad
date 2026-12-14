@@ -13,7 +13,7 @@ func drawingAdapter() DocumentAdapter {
 	return DocumentAdapter{
 		ID: "DRAWING",
 		Initialize: func(context.Context, *Service, CreateDocumentRequest) (any, error) {
-			return drawingDocument{Drawing: newDrawing()}, nil
+			return drawingDocument{Drawing: drawingBook(newDrawing())}, nil
 		},
 		PrepareCommandModel: func(*preparedDomainMutation) error { return nil },
 		Prepare:             prepareDrawing,
@@ -28,11 +28,13 @@ func drawingAdapter() DocumentAdapter {
 				if err := json.Unmarshal(raw, &doc); err != nil {
 					return "", nil, err
 				}
-				if len(doc.Drawing.Views) == 0 || req.Drawing != nil || doc.Drawing.Views[0].RevisionID == req.DrawingUpdate.RevisionID {
+				if doc.Drawing.source() == nil || req.Drawing != nil || doc.Drawing.source().RevisionID == req.DrawingUpdate.RevisionID {
 					return "", nil, fmt.Errorf("%w: invalid drawing update", ErrValidation)
 				}
-				for i := range doc.Drawing.Views {
-					doc.Drawing.Views[i].RevisionID = req.DrawingUpdate.RevisionID
+				for _, page := range doc.Drawing.Sheets {
+					for i := range page.Views {
+						page.Views[i].RevisionID = req.DrawingUpdate.RevisionID
+					}
 				}
 				return typeEditDrawing, doc.Drawing, nil
 			}
@@ -44,15 +46,25 @@ func drawingAdapter() DocumentAdapter {
 		Project: func(_ context.Context, _ *Service, d DocumentSummary, raw []byte) (DocumentView, error) {
 			var doc drawingDocument
 			err := json.Unmarshal(raw, &doc)
-			return DocumentView{Document: d, Drawing: &doc.Drawing}, err
+			if err != nil {
+				return DocumentView{}, err
+			}
+			if err = doc.Drawing.validate(); err != nil {
+				return DocumentView{}, err
+			}
+			frames := map[string]DrawingFrame{}
+			for i, page := range doc.Drawing.Sheets {
+				frames[page.ID] = drawingFrame(page.Sheet, i+1, len(doc.Drawing.Sheets))
+			}
+			return DocumentView{Document: d, Drawing: &doc.Drawing, DrawingFrames: frames}, err
 		},
 		Structure: func(_ context.Context, _ *Service, root DocumentStructureNode, raw []byte, _ InstancePath, _ map[string]bool) (DocumentStructureNode, error) {
 			var doc drawingDocument
 			if err := json.Unmarshal(raw, &doc); err != nil {
 				return root, err
 			}
-			for _, l := range doc.Drawing.Layers {
-				root.Children = append(root.Children, DocumentStructureNode{Kind: "DRAWING_LAYER", ID: l.ID, Name: l.Name})
+			for _, l := range doc.Drawing.Sheets {
+				root.Children = append(root.Children, DocumentStructureNode{Kind: "DRAWING_SHEET", ID: l.ID, Name: l.Name})
 			}
 			return root, nil
 		},
@@ -100,7 +112,7 @@ func drawingAdapter() DocumentAdapter {
 	}
 }
 
-func (s *Service) evaluateDrawingViews(ctx context.Context, p preparedDomainMutation, next *DrawingModel, update *DrawingUpdate) ([]DrawingIssue, string, error) {
+func (s *Service) evaluateDrawingViews(ctx context.Context, p preparedDomainMutation, next *DrawingBook, update *DrawingUpdate) ([]DrawingIssue, string, error) {
 	var old drawingDocument
 	if err := json.Unmarshal(p.modelJSON, &old); err != nil {
 		return nil, "", err
@@ -108,7 +120,7 @@ func (s *Service) evaluateDrawingViews(ctx context.Context, p preparedDomainMuta
 	if err := s.requireDrawingSource(ctx, p.actorID, old.Drawing); err != nil {
 		return nil, "", err
 	}
-	return s.updateDrawingViews(ctx, p, old.Drawing, next, update)
+	return s.updateBook(ctx, p, old.Drawing, next, update)
 }
 func solveDrawing(ctx context.Context, s *Service, prepared preparedDomainMutation, next json.RawMessage) (drawingDocument, error) {
 	var doc, old drawingDocument
@@ -118,14 +130,21 @@ func solveDrawing(ctx context.Context, s *Service, prepared preparedDomainMutati
 	if err := json.Unmarshal(prepared.modelJSON, &old); err != nil {
 		return doc, err
 	}
-	affected := affectedDrawingGeometry(old.Drawing, doc.Drawing)
-	if len(affected) == 0 {
-		return doc, nil
+	for i := range doc.Drawing.Sheets {
+		page := &doc.Drawing.Sheets[i]
+		before := old.Drawing.page(page.ID)
+		affected := affectedDrawingGeometry(before, *page)
+		if len(affected) == 0 {
+			continue
+		}
+		if err := page.solve(ctx, s, prepared.requestID, affected); err != nil {
+			return doc, err
+		}
+		if err := checkDrawingLocks(before, *page); err != nil {
+			return doc, err
+		}
 	}
-	if err := doc.Drawing.solve(ctx, s, prepared.requestID, affected); err != nil {
-		return doc, err
-	}
-	return doc, checkDrawingLocks(old.Drawing, doc.Drawing)
+	return doc, nil
 }
 
 func drawingEvaluation(raw json.RawMessage, changes modelcore.ChangeSet, rev string) (documentEvaluationResult, error) {
@@ -140,7 +159,7 @@ func prepareDrawing(rev string, raw []byte) ([]byte, string, *modelcore.Dependen
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, "", nil, manifest, err
 	}
-	if _, err := doc.Drawing.planarInput(); err != nil {
+	if err := doc.Drawing.validate(); err != nil {
 		return nil, "", nil, manifest, err
 	}
 	encoded, err := json.Marshal(doc)
@@ -198,7 +217,7 @@ func applyDrawingHistory(raw json.RawMessage, values map[modelcore.PropertyAddre
 	if v, ok := values[drawingAddress]; ok {
 		// History contains a full definition. Decoding onto the current slices
 		// would retain omitted fields such as views, rotation and secondId.
-		var restored DrawingModel
+		var restored DrawingBook
 		if err := json.Unmarshal(v, &restored); err != nil {
 			return nil, err
 		}
