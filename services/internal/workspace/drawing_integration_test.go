@@ -242,6 +242,29 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		Dimensions:  []DrawingDimension{{ID: "bore", EntityID: ref, Kind: "DIAMETER", LayerID: "annotation", Position: SketchPoint2{40, 30}}},
 		Constraints: []DrawingConstraint{{ID: "size", Kind: "DIAMETER", Value: &dia, References: []DrawingReference{{EntityID: "rim", SubElement: "WHOLE"}}}},
 		Links:       []DrawingLink{{ID: "a", EntityID: "stock", SupportID: ref, Gap: &gap}, {ID: "b", EntityID: "rim", SupportID: ref}}}}
+	front := &sheet.Drawing.Sheets[0].Views[0]
+	left := support(projection, false)
+	front.Dimensions = append(front.Dimensions,
+		DrawingDimension{ID: "pitch", EntityID: ref, Anchor: "CENTER", SecondID: left, SecondAnchor: "CENTER", Kind: "DISTANCE", LayerID: "annotation", Position: SketchPoint2{0, -35}},
+		DrawingDimension{ID: "outer", EntityID: ref, Anchor: "QUAD_E", SecondID: left, SecondAnchor: "CENTER", Kind: "X", LayerID: "annotation", Position: SketchPoint2{0, -45}},
+	)
+	checkPitch := func(v DrawingView, p PartProjection, outer string) {
+		t.Helper()
+		if len(v.Dimensions) != 3 {
+			t.Fatal("missing dimensions", v.Dimensions)
+		}
+		for _, dim := range v.Dimensions[1:] {
+			want := "30"
+			if dim.ID == "outer" {
+				want = outer
+			}
+			result, err := drawingMeasure(dim, p.shapes[dim.EntityID], p.shapes[dim.SecondID])
+			if err != nil || dimensionLayout(dim, result, v.Scale).text != want {
+				t.Fatalf("expected %s: %+v (%v)", want, dim, err)
+			}
+		}
+	}
+	checkPitch(*front, projection, "40")
 	// The second page deliberately uses the same view ID. Its local link is
 	// independent, but both pages must update against one source snapshot.
 	second := newDrawing()
@@ -336,6 +359,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		t.Fatal(out.DrawingIssues)
 	}
 	detail := out.Drawing.Sheets[0].Views[0]
+	checkPitch(detail, current, "42")
 	if math.Abs(detail.Entities[0].Radius-14) > 1e-6 || math.Abs(detail.Entities[1].Radius-15) > 1e-6 {
 		t.Fatal("wrong allowance or diameter", detail)
 	}
@@ -391,6 +415,14 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	update.Digest = broken.DrawingDigest
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", DrawingUpdate: update})
 	detached := sheet.Drawing.Sheets[0].Views[0]
+	if len(detached.Dimensions) != 3 {
+		t.Fatal("lost measurement snapshot", detached.Dimensions)
+	}
+	for _, d := range detached.Dimensions[1:] {
+		if len(d.Frozen) != 2 || d.EntityID != "" || d.SecondID != "" || d.SecondAnchor != "CENTER" || math.Abs(d.Frozen[0].Radius-12) > 1e-6 {
+			t.Fatal("bore measurement not detached", d)
+		}
+	}
 	if v := sheet.Drawing.Sheets[1].Views[0]; !v.Links[0].Detached || v.RevisionID != removed.Document.VersionID || math.Abs(v.Entities[0].Start.X-12) > 1e-6 {
 		t.Fatal("second sheet lost line", v)
 	}

@@ -69,8 +69,8 @@ export function viewModel(root: Drawing, v: DrawingView): Drawing {
 export function supportsFor(p?: Projection): Entity[] {
   const items: Entity[] = [];
   for (const c of p?.curves ?? []) {
-    if (!c.supportId || c.hidden) continue;
-    const base = { id: c.supportId, layerId: "" };
+    if (!c.supportId) continue;
+    const base = { id: c.supportId, layerId: c.hidden ? "projection-hidden" : "projection-visible" };
     if (c.kind === "LINE") items.push({ ...base, kind: "LINE", start: c.points[0], end: c.points[1] });
     else if ("center" in c)
       items.push({
@@ -83,6 +83,12 @@ export function supportsFor(p?: Projection): Entity[] {
       });
   }
   return items;
+}
+export function availableSupports(items: Entity[], root: Drawing, showHidden: boolean, snapping = false) {
+  const layers = projectionInk(root).filter(
+    (l) => !l.hidden && (!l.dashed || showHidden) && (!snapping || !l.noSnap),
+  );
+  return items.filter((e) => layers.some((l) => l.id === e.layerId));
 }
 export function frame(v: DrawingView) {
   return `translate(${v.position.x} ${v.position.y}) rotate(${((v.rotation ?? 0) * 180) / Math.PI}) scale(${v.scale}) translate(${-v.origin.x} ${-v.origin.y})`;
@@ -196,9 +202,9 @@ const Source = memo(function Source({
 });
 // Parent coordinates are paper millimetres about the sheet centre, Y up.
 const emptySelection = new Set<string>();
-const OtherTargets = memo(function OtherTargets({ p, scale }: { p: Projection; scale: number }) {
-  const items = useMemo(() => supportsFor(p), [p]);
-  return <SupportTargets supports={items} selected={emptySelection} scale={scale} />;
+const OtherTargets = memo(function OtherTargets({ p, root, v }: { p: Projection; root: Drawing; v: DrawingView }) {
+  const items = useMemo(() => availableSupports(supportsFor(p), root, v.showHidden), [p, root, v.showHidden]);
+  return <SupportTargets supports={items} selected={emptySelection} scale={v.scale} />;
 });
 const ViewBoundary = memo(function ViewBoundary({ p, scale }: { p: Projection; scale: number }) {
   const b = projectionBounds(p);
@@ -245,9 +251,7 @@ export function Views({
           <g key={v.id} data-projection={v.direction} transform={frame(v)} data-owner={v.id}>
             {p && v.id === focused && <ViewBoundary p={p} scale={v.scale} />}
             {p && <Source root={root} p={p} v={v} ink={ink} />}
-            {interactive && active !== v.id && p && !projectionInk(root).find((l) => !l.dashed)?.hidden && (
-              <OtherTargets p={p} scale={v.scale} />
-            )}
+            {interactive && active !== v.id && p && <OtherTargets p={p} root={root} v={v} />}
             {active !== v.id && (
               <Detail selected={selected} interactive={interactive} root={root} v={v} p={p} ink={ink} />
             )}

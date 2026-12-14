@@ -1,4 +1,5 @@
 import {
+  type AnchorRole,
   type Point,
   type Line,
   type Entity,
@@ -75,10 +76,101 @@ function near(e: Entity, p: Point, r: number) {
     p.y <= Math.max(e.start.y, e.end.y) + r
   );
 }
-export type SnapHit = { point: Point; label: string; supportId?: string; anchor?: string; owner?: string };
-export function lineRole(e: Line, start: boolean) {
+// The coincidence solver currently accepts line ends, explicit points and centres.
+// Never advertise a midpoint or quadrant and then constrain an unrelated end.
+export function constraintSnap(entities: Entity[], p: Point, r: number, preferred?: string): SnapHit | undefined {
+  let best: SnapHit | undefined;
+  const offer = (entityId: string, point: Point, label: string) => {
+    const d = distance(p, point);
+    if (d < r || (d === r && preferred === entityId)) {
+      best = { entityId, point, label };
+      r = d;
+    }
+  };
+  for (const e of entities) {
+    if (e.kind === "LINE") {
+      offer(e.id, e.start, "端点");
+      offer(e.id, e.end, "端点");
+    } else if (e.kind === "POINT") offer(e.id, e.point, "点");
+    else offer(e.id, e.center, "圆心");
+  }
+  return best;
+}
+const quadrants = { QUAD_E: 0, QUAD_N: Math.PI / 2, QUAD_W: Math.PI, QUAD_S: -Math.PI / 2 };
+export function anchorPosition(e: Entity, role: AnchorRole): Point | undefined {
+  if (e.kind === "POINT") return;
+  if (e.kind === "LINE") {
+    if (role === "MID") return mid(e.start, e.end);
+    if (role === "START" || role === "END")
+      return e.id.startsWith("projected-") ? undefined : role === "START" ? e.start : e.end;
+    if (!["X_MIN", "X_MAX", "Y_MIN", "Y_MAX"].includes(role)) return;
+    const axis = role.startsWith("X") ? "x" : "y",
+      delta = e.start[axis] - e.end[axis];
+    if (Math.abs(delta) < 1e-7) return;
+    return delta < 0 === role.endsWith("MIN") ? e.start : e.end;
+  }
+  if (role === "CENTER") return e.center;
+  if (e.kind === "ARC" && (role === "ARC_START" || role === "ARC_END"))
+    return onCircle(e, role === "ARC_START" ? e.startAngle : e.endAngle);
+  if (role in quadrants) {
+    const q = onCircle(e, quadrants[role as keyof typeof quadrants]);
+    if (onArc(e, q)) return q;
+  }
+}
+// Keep the middle of short edges and the rim of small holes available for
+// whole-object dimensions. Midpoints and quadrants have a separate point mode.
+export function dimensionSnap(
+  entities: Entity[],
+  p: Point,
+  radius: number,
+  precise = false,
+  preferred?: string,
+): SnapHit | undefined {
+  let best: SnapHit | undefined;
+  for (const e of entities) {
+    const offer = (point: Point, label: string, role?: AnchorRole, limit = radius) => {
+      const dist = distance(p, point);
+      if (dist > Math.min(radius, limit)) return;
+      if (best && distance(point, best.point) < 1e-8 && best.entityId !== e.id) {
+        if (preferred === e.id) best = { point, entityId: e.id, role, label };
+        else if (!preferred || preferred !== best.entityId) best = { point, label: "重叠点 · 请选择轮廓" };
+      } else if (!best || dist < distance(best.point, p)) best = { point, entityId: e.id, role, label };
+    };
+    if (e.kind === "POINT") offer(e.point, "点");
+    else if (e.kind === "LINE") {
+      const limit = precise ? radius : distance(e.start, e.end) * 0.25;
+      const projected = e.id.startsWith("projected-");
+      offer(e.start, "端点", projected ? lineRole(e, true) : "START", limit);
+      offer(e.end, "端点", projected ? lineRole(e, false) : "END", limit);
+      if (precise) offer(mid(e.start, e.end), "中点", "MID");
+    } else {
+      offer(e.center, "圆心", "CENTER", e.radius * 0.45);
+      if (e.kind === "ARC") {
+        const limit = precise ? radius : e.radius * Math.min(0.45, Math.abs(e.endAngle - e.startAngle) / 4);
+        offer(onCircle(e, e.startAngle), "端点", "ARC_START", limit);
+        offer(onCircle(e, e.endAngle), "端点", "ARC_END", limit);
+      }
+      if (precise)
+        for (const role of Object.keys(quadrants) as (keyof typeof quadrants)[]) {
+          const q = anchorPosition(e, role);
+          if (q) offer(q, "象限点", role);
+        }
+    }
+  }
+  return best;
+}
+export type SnapHit = {
+  role?: AnchorRole;
+  entityId?: string;
+  point: Point;
+  label: string;
+  supportId?: string;
+  anchor?: string;
+  owner?: string;
+};
+export function lineRole(e: Line, start: boolean): AnchorRole {
   const axis = Math.abs(e.end.x - e.start.x) >= Math.abs(e.end.y - e.start.y) ? "x" : "y";
-  return axis.toUpperCase() + (e.start[axis] < e.end[axis] === start ? "_MIN" : "_MAX");
+  return (axis.toUpperCase() + (e.start[axis] < e.end[axis] === start ? "_MIN" : "_MAX")) as AnchorRole;
 }
 export function snapPoint(entities: Entity[], p: Point, r: number, draft: Point[] = [], includeOrigin = true) {
   let best: SnapHit | undefined;

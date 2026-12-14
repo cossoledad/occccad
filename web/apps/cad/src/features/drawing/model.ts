@@ -42,7 +42,24 @@ export type Round = Item & {
 export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point });
 // Selection only. Persisted IDs cannot contain a colon.
 export const scopedDimension = (view: string, id: string) => "dimension:" + view + ":" + id;
+export type AnchorRole =
+  | "CENTER"
+  | "MID"
+  | "X_MIN"
+  | "X_MAX"
+  | "Y_MIN"
+  | "Y_MAX"
+  | "ARC_START"
+  | "ARC_END"
+  | "START"
+  | "END"
+  | "QUAD_E"
+  | "QUAD_N"
+  | "QUAD_W"
+  | "QUAD_S";
 export type Dimension = Item & {
+  anchor?: AnchorRole;
+  secondAnchor?: AnchorRole;
   frozen?: Entity[];
   entityId: string;
   secondId?: string;
@@ -112,7 +129,7 @@ export const projectionInk = (m: Drawing): Layer[] =>
       width: 0.25,
       dashed: true,
       locked: true,
-      noSnap: true,
+      noSnap: false,
       hidden: false,
     },
     {

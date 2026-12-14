@@ -11,13 +11,21 @@ func drawingMeasure(d DrawingDimension, a, b DrawingEntity) (DrawingEntity, erro
 	invalid := func() (DrawingEntity, error) {
 		return DrawingEntity{}, fmt.Errorf("%w: DRAWING_DIMENSION_INVALID", ErrValidation)
 	}
-	if a.Kind == "" || d.SecondID != "" && (b.Kind == "" || d.SecondID == d.EntityID) {
+	if a.Kind == "" || d.SecondID == "" && (d.Anchor != "" || d.SecondAnchor != "") ||
+		d.SecondID != "" && (b.Kind == "" || d.SecondID == d.EntityID && (d.Anchor == "" || d.SecondAnchor == "" || d.Anchor == d.SecondAnchor)) {
 		return invalid()
 	}
 	for _, e := range []DrawingEntity{a, b} {
 		if e.Kind == "LINE" && (e.Start == nil || e.End == nil || !(math.Hypot(e.Start.X-e.End.X, e.Start.Y-e.End.Y) > 1e-7)) {
 			return invalid()
 		}
+	}
+	var ok bool
+	if a, ok = measurementInput(a, d.Anchor); !ok {
+		return invalid()
+	}
+	if b, ok = measurementInput(b, d.SecondAnchor); !ok {
+		return invalid()
 	}
 	center := func(e DrawingEntity) SketchPoint2 {
 		if e.Point != nil {
@@ -104,6 +112,48 @@ func drawingMeasure(d DrawingDimension, a, b DrawingEntity) (DrawingEntity, erro
 		return invalid()
 	}
 	return DrawingEntity{Kind: "LINE", Start: &x, End: &y, Point: &original}, nil
+}
+
+// A point operand is resolved in the view's own coordinates before measuring.
+// A local sketch line has ordered ends. HLR may reverse an edge, so projected
+// ends must use an explicit min/max branch instead.
+func measurementInput(e DrawingEntity, role string) (DrawingEntity, bool) {
+	if role == "" {
+		return e, true
+	}
+	var p *SketchPoint2
+	switch role {
+	case "START", "END":
+		if projected(e.ID) || e.Kind != "LINE" {
+			return DrawingEntity{}, false
+		}
+		p = e.Start
+		if role == "END" {
+			p = e.End
+		}
+	case "QUAD_E", "QUAD_N", "QUAD_W", "QUAD_S":
+		if (e.Kind != "CIRCLE" && e.Kind != "ARC") || e.Center == nil {
+			return DrawingEntity{}, false
+		}
+		angle := map[string]float64{"QUAD_E": 0, "QUAD_N": math.Pi / 2, "QUAD_W": math.Pi, "QUAD_S": -math.Pi / 2}[role]
+		if e.Kind == "ARC" {
+			sweep := e.EndAngle - e.StartAngle
+			delta := math.Mod(math.Copysign(1, sweep)*(angle-e.StartAngle), 2*math.Pi)
+			if delta < 0 {
+				delta += 2 * math.Pi
+			}
+			if delta > math.Abs(sweep)+1e-9 && 2*math.Pi-delta > 1e-9 {
+				return DrawingEntity{}, false
+			}
+		}
+		p = &SketchPoint2{e.Center.X + e.Radius*math.Cos(angle), e.Center.Y + e.Radius*math.Sin(angle)}
+	default:
+		p = anchorPoint(e, role)
+	}
+	if p == nil || !validDrawingPoint(*p) {
+		return DrawingEntity{}, false
+	}
+	return DrawingEntity{ID: e.ID, Kind: "POINT", Point: p}, true
 }
 
 func drawingInputs(entities []DrawingEntity, supports map[string]DrawingEntity) func(string) DrawingEntity {

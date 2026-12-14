@@ -667,14 +667,12 @@ export function DrawingLayers({
                     icon={a.hidden ? <EyeInvisibleOutlined /> : <EyeOutlined />}
                     toggle={() => editInk(a, { hidden: !a.hidden })}
                   />
-                  {!a.dashed && (
-                    <Toggle
-                      label={a.noSnap ? "启用投影捕捉" : "停用投影捕捉"}
-                      pressed={!a.noSnap}
-                      icon={<AimOutlined />}
-                      toggle={() => editInk(a, { noSnap: !a.noSnap })}
-                    />
-                  )}
+                  <Toggle
+                    label={(a.noSnap ? "启用" : "停用") + a.name + "捕捉"}
+                    pressed={!a.noSnap}
+                    icon={<AimOutlined />}
+                    toggle={() => editInk(a, { noSnap: !a.noSnap })}
+                  />
                 </div>
               ))}
             </fieldset>

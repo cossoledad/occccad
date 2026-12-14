@@ -18,3 +18,14 @@ func TestDrawingHiddenCurves(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDrawingHiddenOverlap(t *testing.T) {
+	line := func(a, b float64, h bool, id string) ProjectionCurve {
+		return ProjectionCurve{Kind: "LINE", Points: []SketchPoint2{{a, 0}, {b, 0}}, Hidden: h, SupportID: id}
+	}
+	curves := []ProjectionCurve{line(3, 0, false, "a"), line(3, 8, false, "b"), line(0, 8, true, "back"), line(10, 15, true, "hole1"), line(15+1e-13, 10, true, "hole2"), line(18, 24, true, "hole3")}
+	got := visibleDrawingCurves(curves)
+	if len(got) != 4 || got[0].SupportID != "a" || got[1].SupportID != "b" || got[2].SupportID != "" || got[3].SupportID != "hole3" {
+		t.Fatal(got)
+	}
+}

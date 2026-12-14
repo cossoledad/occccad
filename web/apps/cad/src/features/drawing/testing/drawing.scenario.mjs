@@ -5,7 +5,8 @@ const server = await createServer({ appType: "custom", logLevel: "silent", serve
 try {
   const load = (name) => server.ssrLoadModule("/src/features/drawing/" + name + ".ts");
   const { parsePoint, origin, geometry, dimKind, removeItems } = await load("model");
-  const { intersections, snapPoint, windowSelection } = await load("picking");
+  const { intersections, snapPoint, windowSelection, dimensionSnap, constraintSnap, anchorPosition } =
+    await load("picking");
   const { graphics, dimensionMark } = await load("vectors");
   const a = { x: 3, y: 4 },
     b = { x: 20, y: 0 };
@@ -100,6 +101,15 @@ try {
   const frozen = graphics({ ...m, entities: [], dimensions: [{ ...d, entityId: "", frozen: [line] }] });
   assert.equal(frozen[0].detached, true);
   assert.equal(frozen[0].mark.text.value, "20");
+  assert.equal(constraintSnap([line], { x: 19.9, y: 0 }, 0.2).entityId, line.id);
+  assert.equal(constraintSnap([line], { x: 10, y: 0 }, 0.2), undefined);
+  assert.equal(dimensionSnap([line], b, 1).role, "END");
+  const projected = { ...line, id: "projected-a" };
+  assert.equal(dimensionSnap([projected], b, 1).role, "X_MAX");
+  assert.deepEqual(anchorPosition({ ...projected, start: b, end: origin }, "X_MAX"), b);
+  assert.equal(anchorPosition({ ...projected, end: { x: 0, y: 10 } }, "X_MAX"), undefined);
+  assert.equal(dimensionSnap([line], { x: 10, y: 0 }, 1), undefined);
+  assert.equal(dimensionSnap([line], { x: 10, y: 0 }, 1, true).role, "MID");
   const { dimensionFor } = await load("measure");
   const label = (es, p, mode) => {
     const spec = dimensionFor(es, p, mode);
@@ -150,6 +160,26 @@ try {
   assert.equal(projectionPaths(front).hidden, "M3 4L0 0");
   const views = [front, front, front];
   const bore = { kind: "CIRCLE", id: "projected-a", center: { x: 2, y: 3 }, radius: 5 };
+  const otherBore = { ...bore, id: "projected-c", center: { x: 5, y: 7 } };
+  assert.equal(dimensionSnap([bore], bore.center, 10).role, "CENTER");
+  assert.equal(dimensionSnap([bore], { x: 7, y: 3 }, 10), undefined);
+  assert.equal(dimensionSnap([bore], { x: 7, y: 3 }, 10, true).role, "QUAD_E");
+  assert.equal(dimensionSnap([bore, { ...bore, id: "other" }], bore.center, 1).entityId, undefined);
+  assert.equal(dimensionFor([bore], origin, "A", ["CENTER"]), undefined);
+  for (const [first, second, roles, mode, want] of [
+    [bore, otherBore, ["CENTER", "CENTER"], "A", "5"],
+    [bore, otherBore, ["CENTER", "CENTER"], "X", "3"],
+    [bore, otherBore, ["CENTER", "CENTER"], "Y", "4"],
+    [bore, bore, ["QUAD_E", "QUAD_W"], "A", "10"],
+    [line, line, ["START", "MID"], "A", "10"],
+    [line, otherBore, ["MID", "CENTER"], "X", "5"],
+    [line, bore, [undefined, "CENTER"], "A", "3"],
+  ]) {
+    const dim = dimensionFor([first, second], { x: 20, y: 20 }, mode, roles);
+    assert.equal(dimensionMark(first, dim, 1, second).text.value, want);
+    const frozen = { ...dim, entityId: "", secondId: "", layerId: "l", frozen: [first, second] };
+    assert.equal(graphics({ ...m, entities: [], dimensions: [frozen] })[0].mark.text.value, want);
+  }
   assert.equal(snapPoint([bore], bore.center, 0.1).supportId, bore.id);
   assert.equal(
     snapPoint([bore, { ...bore, id: "projected-b", radius: 7 }], bore.center, 0.1).supportId,

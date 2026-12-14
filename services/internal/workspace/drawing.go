@@ -73,13 +73,15 @@ type DrawingEntity struct {
 }
 type DrawingDimension struct {
 	// Detached inputs are editor-only snapshots, never live geometry or printable dimensions.
-	Frozen   []DrawingEntity `json:"frozen,omitempty"`
-	SecondID string          `json:"secondId,omitempty"`
-	ID       string          `json:"id"`
-	LayerID  string          `json:"layerId"`
-	EntityID string          `json:"entityId"`
-	Kind     string          `json:"kind"`
-	Position SketchPoint2    `json:"position"`
+	Frozen       []DrawingEntity `json:"frozen,omitempty"`
+	SecondID     string          `json:"secondId,omitempty"`
+	Anchor       string          `json:"anchor,omitempty"`
+	SecondAnchor string          `json:"secondAnchor,omitempty"`
+	ID           string          `json:"id"`
+	LayerID      string          `json:"layerId"`
+	EntityID     string          `json:"entityId"`
+	Kind         string          `json:"kind"`
+	Position     SketchPoint2    `json:"position"`
 }
 type DrawingConstraint struct {
 	ID         string             `json:"id"`
@@ -98,7 +100,7 @@ func (m DrawingModel) projectionLayers() []DrawingLayer {
 		return m.ProjectionLayers
 	}
 	return []DrawingLayer{
-		{ID: "projection-hidden", Name: "投影虚线", Color: "#63788e", Width: .25, Dashed: true, Locked: true, NoSnap: true},
+		{ID: "projection-hidden", Name: "投影虚线", Color: "#63788e", Width: .25, Dashed: true, Locked: true},
 		{ID: "projection-visible", Name: "投影轮廓", Color: "#20364c", Width: .5, Locked: true},
 	}
 }
@@ -177,7 +179,7 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 	}
 	for _, l := range m.projectionLayers() {
 		base := byID[l.ID]
-		if !claim(l.ID) || l.ID != base.ID || l.Name != base.Name || l.Dashed != base.Dashed || !l.Locked || base.NoSnap && !l.NoSnap || !drawingColor.MatchString(l.Color) || !(l.Width >= .05 && l.Width <= 3) {
+		if !claim(l.ID) || l.ID != base.ID || l.Name != base.Name || l.Dashed != base.Dashed || !l.Locked || !drawingColor.MatchString(l.Color) || !(l.Width >= .05 && l.Width <= 3) {
 			return invalid("projection layer")
 		}
 		names[l.Name] = true

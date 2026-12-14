@@ -319,6 +319,23 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await edit(() => click(88, 20));
   await expect(plane.getByText("20", { exact: true })).toBeVisible();
   await button("标注").click();
+  await button("取点").click();
+  await click(60, 10);
+  await expect(plane.locator("[data-dimension-point]")).toHaveCount(1);
+  const midpoint = point(37.5, 10);
+  await page.mouse.move(midpoint.x, midpoint.y);
+  await expect(plane.locator('[data-snap="中点"]')).toBeVisible();
+  await click(37.5, 10);
+  await expect(plane.locator("[data-dimension-point]")).toHaveCount(2);
+  await page.keyboard.press("Backspace");
+  await expect(plane.locator("[data-dimension-point]")).toHaveCount(1);
+  await expect(button("取点")).toHaveAttribute("aria-pressed", "true");
+  await click(37.5, 10);
+  await expect(plane.locator("[data-dimension-point]")).toHaveCount(2);
+  await edit(() => click(46, -6));
+  await expect(plane.getByText("22.5", { exact: true })).toBeVisible();
+  await edit(() => button("撤销").click());
+  await button("标注").click();
   await click(35, 10);
   await click(15, -8);
   await edit(() => click(32, -10));
@@ -359,8 +376,16 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await button("水平").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await edit(() => click(-50, -11));
+  await expect(plane.locator(".drawing-badge")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await click(-50, -12);
   await expect(plane.locator(".drawing-badge")).toHaveCount(1);
   await page.keyboard.press("Escape");
+  await button("显示约束").click();
+  await edit(() => run("REC", "15,5", "55,35"));
+  await expect(plane.locator(".drawing-badge")).toHaveCount(1);
+  await edit(() => button("撤销").click());
+  await button("自动约束").click();
   await edit(() => run("REC", "15,5", "55,35"));
   await expect(plane.locator(".drawing-badge")).toHaveCount(9);
   await expect(plane.locator('[data-relation="COINCIDENT"]')).toHaveCount(4);
@@ -373,6 +398,9 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await expect(plane.locator(".drawing-badge")).toHaveCount(2);
   await edit(() => run("L", "-15,-7", "-5,18", ""));
   await button("重合").click();
+  const firstEnd = point(-25, -12);
+  await page.mouse.move(firstEnd.x + 3, firstEnd.y);
+  await expect(plane.locator('[data-snap="端点"]')).toBeVisible();
   await click(-25, -12);
   await edit(() => click(-15, -7));
   await expect(plane.locator('[data-relation="COINCIDENT"]')).toHaveCount(1);
@@ -579,6 +607,67 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
     await expect(root).not.toHaveAttribute("data-version", rev!);
     await expect(root).toHaveAttribute("aria-busy", "false");
   }
+  // Start outside the active view. Centres have no painted SVG hit target.
+  const centers = await plane.locator('[data-projection="FRONT"] [data-support="CIRCLE"]').evaluateAll((els) =>
+    els
+      .map((el) => el.getBoundingClientRect())
+      .map((b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 }))
+      .sort((a, b) => a.y - b.y)
+      .slice(0, 2),
+  );
+  const clickPair = async (pair: { x: number; y: number }[], value: string, role?: string) => {
+    await root.getByRole("button", { name: "标注", exact: true }).click();
+    for (const q of pair) {
+      await page.mouse.move(q.x, q.y);
+      if (role) await expect(plane.locator('[data-snap="' + role + '"]')).toBeVisible();
+      await page.mouse.click(q.x, q.y);
+    }
+    if (role) await expect(plane.locator("[data-dimension-point]")).toHaveCount(2);
+    const before = await root.getAttribute("data-version");
+    await root.getByLabel("命令行").fill("46,38");
+    await root.getByLabel("命令行").press("Enter");
+    await expect(root).not.toHaveAttribute("data-version", before!);
+    await expect(plane.getByText(value, { exact: true }).first()).toBeVisible();
+    await expect(root).toHaveAttribute("aria-busy", "false");
+  };
+  await clickPair(centers, "68", "圆心");
+  const saved = await page.evaluate(async (id) => {
+    const { restApi } = await import("/src/api.ts");
+    return (await restApi.getDocument(id))
+      .drawing!.sheets[0].views!.find((v) => v.direction === "FRONT")!
+      .dimensions.at(-1);
+  }, id);
+  expect(saved).toMatchObject({ anchor: "CENTER", secondAnchor: "CENTER", kind: "DISTANCE" });
+  await root.getByLabel("撤销").click();
+  await expect(plane.getByText("68", { exact: true })).toHaveCount(0);
+  const virtual = plane.locator('[data-projection="TOP"] [data-hidden=true][data-support=LINE] path:first-child');
+  await expect(virtual).toHaveCount(2);
+  const walls = await virtual.evaluateAll((els) =>
+    els.map((el) => {
+      const path = el as SVGPathElement;
+      const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+      return { x, y };
+    }),
+  );
+  await root.getByRole("button", { name: "直线", exact: true }).click();
+  await page.mouse.move(walls[0].x, walls[0].y);
+  await expect(plane.locator('[data-snap="中点"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  const wallDims = plane.getByText("20", { exact: true });
+  const previousCount = await wallDims.count();
+  await clickPair(walls, "20");
+  await expect(wallDims).toHaveCount(previousCount + 1);
+  await root.getByLabel("图层管理").click();
+  await dialog.getByLabel("隐藏投影虚线").click();
+  await dialog.getByRole("button", { name: /确\s*定/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(plane.locator("[data-hidden=true][data-support]")).toHaveCount(0);
+  await expect(wallDims).toHaveCount(previousCount + 1);
+  await root.getByLabel("撤销").click();
+  await expect(plane.locator("[data-hidden=true][data-support]")).toHaveCount(4);
+  await root.getByLabel("撤销").click();
+  await expect(wallDims).toHaveCount(previousCount);
+  await expect(root).toHaveAttribute("aria-busy", "false");
   const bore = async () => {
     const hit = await plane.locator('[data-support="CIRCLE"]').evaluateAll(
       (els) =>

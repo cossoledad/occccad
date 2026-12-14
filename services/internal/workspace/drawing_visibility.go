@@ -31,7 +31,7 @@ func visibleDrawingCurves(curves []ProjectionCurve) []ProjectionCurve {
 		center             SketchPoint2
 		radius, start, end float64
 	}
-	seen := map[round]bool{}
+	seen := map[round]int{}
 	lines := map[lineKey][]span{}
 	for _, c := range curves {
 		if c.Hidden {
@@ -43,20 +43,36 @@ func visibleDrawingCurves(curves []ProjectionCurve) []ProjectionCurve {
 				continue
 			}
 			k, lo, hi := key(a, b)
+			if k.vertical && a.Y > b.Y || !k.vertical && a.X > b.X {
+				a, b = b, a
+			}
 			lines[k] = append(lines[k], span{lo, hi, a, b})
 		} else if c.Center != nil {
-			seen[round{*c.Center, c.Radius, c.StartAngle, c.EndAngle}] = true
+			seen[round{*c.Center, c.Radius, c.StartAngle, c.EndAngle}] = -1
 		}
 	}
-	// Prefix maximum gives one containing interval in logarithmic time, even
-	// when a single centreline contains thousands of disjoint visible edges.
-	for _, spans := range lines {
+	// A hidden edge can lie behind several consecutive visible edges.
+	// Merge only for the coverage query. Preserve each visible source.
+	for k, spans := range lines {
 		sort.Slice(spans, func(i, j int) bool { return spans[i].lo < spans[j].lo })
-		for i := 1; i < len(spans); i++ {
-			if prev := spans[i-1]; prev.hi > spans[i].hi {
-				spans[i].hi, spans[i].a, spans[i].b = prev.hi, prev.a, prev.b
+		union := spans[:0]
+		for _, s := range spans {
+			if len(union) > 0 {
+				prev := &union[len(union)-1]
+				dx, dy := prev.b.X-prev.a.X, prev.b.Y-prev.a.Y
+				aligned := func(p SketchPoint2) bool {
+					return math.Abs((p.X-prev.a.X)*dy-(p.Y-prev.a.Y)*dx) <= tol*math.Hypot(dx, dy)
+				}
+				if prev.hi+tol >= s.lo && aligned(s.a) && aligned(s.b) {
+					if s.hi > prev.hi {
+						prev.hi, prev.b = s.hi, s.b
+					}
+					continue
+				}
 			}
+			union = append(union, s)
 		}
+		lines[k] = union
 	}
 	covered := func(points []SketchPoint2) bool {
 		a, b := points[0], points[0]
@@ -87,26 +103,38 @@ func visibleDrawingCurves(curves []ProjectionCurve) []ProjectionCurve {
 		}
 		return true
 	}
-	hidden := map[[2]SketchPoint2]bool{}
+	hidden := map[[2]SketchPoint2]int{}
+	bin := func(p SketchPoint2) SketchPoint2 { return SketchPoint2{math.Round(p.X / tol), math.Round(p.Y / tol)} }
 	result := curves[:0]
+	// A coincident hidden span can represent several different holes. Emit
+	// the ink once but do not attach a dimension to an arbitrary one of them.
+	duplicate := func(index int, c ProjectionCurve) bool {
+		if index > 0 && result[index-1].SupportID != c.SupportID {
+			result[index-1].SupportID = ""
+		}
+		return index != 0
+	}
 	for _, c := range curves {
 		if c.Hidden {
 			if c.Center != nil {
 				r := round{*c.Center, c.Radius, c.StartAngle, c.EndAngle}
-				if seen[r] {
+				if duplicate(seen[r], c) {
 					continue
 				}
-				seen[r] = true
+				seen[r] = len(result) + 1
 			} else {
 				if covered(c.Points) {
 					continue
 				}
 				if c.Kind == "LINE" {
-					a, b := c.Points[0], c.Points[1]
-					if hidden[[2]SketchPoint2{a, b}] || hidden[[2]SketchPoint2{b, a}] {
+					a, b := bin(c.Points[0]), bin(c.Points[1])
+					if a.X > b.X || a.X == b.X && a.Y > b.Y {
+						a, b = b, a
+					}
+					if duplicate(hidden[[2]SketchPoint2{a, b}], c) {
 						continue
 					}
-					hidden[[2]SketchPoint2{a, b}] = true
+					hidden[[2]SketchPoint2{a, b}] = len(result) + 1
 				}
 			}
 		}

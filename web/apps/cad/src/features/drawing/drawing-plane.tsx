@@ -19,22 +19,29 @@ import {
   type Dimension,
   distance,
 } from "./model";
-import { rotated, projectionInk } from "./model";
+import { rotated } from "./model";
 import { dimensionMark, entityMark, graphics, path, type Mark } from "./vectors";
 import { groupTools, transformEntity, offsetEntity } from "./modify";
-import { type SnapHit, snapPoint, windowSelection } from "./picking";
+import { type SnapHit, dimensionSnap, constraintSnap, snapPoint, windowSelection } from "./picking";
 
 type Props = {
-  externalSnap: (p: Point, r: number) => SnapHit | undefined;
+  precisePoints: boolean;
+  pickedPoints: Point[];
+  placingDimension: boolean;
+  externalSnap: (p: Point, r: number, preferred?: string) => SnapHit | undefined;
   batch: Float32Array;
   layout?: boolean;
   placeNote?: (at: Point) => void;
   pointTargets: boolean;
+  concentric: boolean;
+  showRelations: boolean;
   previewNote?: (at: Point) => void;
   otherView?: (view: string, id: string) => void;
 
   draftDim?: Dimension;
   supports: Entity[];
+  pickable: Entity[];
+  snappable: Entity[];
   underlay: React.ReactNode;
   rotation: number;
   model: Drawing;
@@ -95,6 +102,7 @@ function MarkView({ mark, hit, rotation = 0 }: { rotation?: number; mark: Mark; 
 }
 const DrawingObjects = memo(function DrawingObjects({
   model,
+  showRelations,
   selected,
   zoom,
   placement,
@@ -102,6 +110,7 @@ const DrawingObjects = memo(function DrawingObjects({
   supports,
 }: {
   rotation: number;
+  showRelations: boolean;
   supports: Entity[];
   placement?: { id: string; position: Point };
   model: Drawing;
@@ -115,7 +124,9 @@ const DrawingObjects = memo(function DrawingObjects({
   const focus = new Set(
     model.constraints.filter((c) => selected.has(c.id)).flatMap((c) => c.references.map((r) => r.entityId)),
   );
-  const annotated = new Set(model.dimensions.filter((d) => visible.has(d.id)).map((d) => d.entityId));
+  const annotated = new Set(
+    model.dimensions.filter((d) => visible.has(d.id) && !d.secondId && !d.anchor).map((d) => d.entityId),
+  );
   return (
     <>
       {items.map(({ id, mark, layer, detached }) => {
@@ -150,6 +161,8 @@ const DrawingObjects = memo(function DrawingObjects({
         );
       })}
       {model.constraints.map((c) => {
+        const lit = selected.has(c.id) || c.references.some((r) => selected.has(r.entityId));
+        if (!showRelations && !lit && c.value === undefined) return null;
         const id = c.references[0].entityId,
           e = entities.get(id);
         if (!e || !visible.has(id) || (c.value !== undefined && annotated.has(id))) return null;
@@ -163,7 +176,6 @@ const DrawingObjects = memo(function DrawingObjects({
         const slot = id + ":" + role;
         const index = labels.get(slot) ?? 0;
         labels.set(slot, index + 1);
-        const lit = selected.has(c.id) || c.references.some((r) => selected.has(r.entityId));
         const text = c.value === undefined ? "" : fmt(c.value);
         return (
           <g
@@ -214,6 +226,7 @@ export const SupportTargets = memo(function SupportTargets({
           key={e.id}
           data-item={e.id}
           data-support={e.kind}
+          data-hidden={e.layerId === "projection-hidden" || undefined}
           className={selected.has(e.id) ? "chosen" : "item"}
           color={selected.has(e.id) ? "#1269ef" : "transparent"}
           stroke="currentColor"
@@ -227,7 +240,12 @@ export const SupportTargets = memo(function SupportTargets({
 });
 export function DrawingPlane({
   externalSnap,
+  precisePoints,
+  pickedPoints,
+  placingDimension,
   pointTargets,
+  concentric,
+  showRelations,
   batch,
   layout,
   placeNote,
@@ -235,6 +253,8 @@ export function DrawingPlane({
   otherView,
   draftDim,
   supports,
+  pickable,
+  snappable,
   underlay,
   rotation,
   model,
@@ -272,15 +292,21 @@ export function DrawingPlane({
   };
   const world = (p: Point) =>
     add(s.center, rotated({ x: (p.x - center.x) / zoom, y: (center.y - p.y) / zoom }, -rotation));
-  const ink = projectionInk(model).find((l) => l.id === "projection-visible")!;
+
   const layers = useMemo(() => new Map(model.layers.map((l) => [l.id, l])), [model]);
   const visible = useMemo(() => model.entities.filter((e) => !layers.get(e.layerId)?.hidden), [model, layers]);
+  const constraintTargets = useMemo(
+    () =>
+      pointTargets || concentric
+        ? visible.filter(
+            (e) => !layers.get(e.layerId)?.locked && (!concentric || e.kind === "CIRCLE" || e.kind === "ARC"),
+          )
+        : [],
+    [visible, layers, pointTargets, concentric],
+  );
   const targets = useMemo(
-    () => [
-      ...(ink.hidden || ink.noSnap ? [] : supports),
-      ...visible.filter((e) => !layers.get(e.layerId)?.noSnap),
-    ],
-    [visible, layers, supports, ink.hidden, ink.noSnap],
+    () => [...snappable, ...visible.filter((e) => !layers.get(e.layerId)?.noSnap)],
+    [visible, layers, snappable],
   );
   const target = [...visible, ...supports].find((e) => selected.has(e.id) && e.kind !== "POINT");
   useLayoutEffect(() => {
@@ -319,26 +345,48 @@ export function DrawingPlane({
     setHint("");
     setGuides([]);
     acquired.current = [];
-  }, [tool, snap, tracking, model, !!placeNote, !!previewNote]);
+  }, [
+    tool,
+    pointTargets,
+    concentric,
+    precisePoints,
+    placingDimension,
+    snap,
+    tracking,
+    model,
+    !!placeNote,
+    !!previewNote,
+  ]);
   function xy(e: { clientX: number; clientY: number }) {
     const rect = ref.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
   const capture = useRef<SnapHit | undefined>(undefined);
-  function closestSnap(p: Point, draft: Point[] = []) {
+  function closestSnap(p: Point, draft: Point[] = [], preferred?: string) {
+    if (placingDimension) return;
     const r = 12 / zoom;
-    const local = snapPoint(targets, p, r, draft);
-    const external = externalSnap(p, r);
+    const local =
+      tool === "dimension"
+        ? dimensionSnap(targets, p, r, precisePoints, preferred)
+        : snapPoint(targets, p, r, draft);
+    const external = externalSnap(p, r, preferred);
     if (!local) return external;
     if (!external) return local;
     // At a shared vertex, retain the view even when the source edge is ambiguous.
-    if (external.owner && distance(external.point, local.point) < 1e-8) return external;
+    if (tool !== "dimension" && external.owner && distance(external.point, local.point) < 1e-8) return external;
     return distance(p, external.point) < distance(p, local.point) - 1e-8 ? external : local;
   }
-  function locate(at: Point) {
+  function locate(at: Point, preferred?: string) {
     const p = world(at);
+    if (pointTargets || concentric) {
+      const match = constraintSnap(constraintTargets, p, 10 / zoom, preferred);
+      capture.current = match;
+      setHint(match?.label ?? "");
+      setGuides([]);
+      return match?.point ?? p;
+    }
     const enabled = snap && !["select", "erase", "trim", "extend"].includes(tool);
-    const found = enabled ? closestSnap(p, points) : undefined;
+    const found = enabled ? closestSnap(p, points, preferred) : undefined;
     capture.current = found;
     setHint(
       tool === "circle" && !points.length && found?.supportId && found.anchor === "CENTER"
@@ -401,6 +449,13 @@ export function DrawingPlane({
       const owner = target.closest("[data-owner]")?.getAttribute("data-owner");
       const hit = target.closest("[data-item]")?.getAttribute("data-item");
       if (owner !== undefined && owner !== null && hit && otherView) {
+        if (tool === "dimension" && snap) {
+          const point = closestSnap(world(at), [], hit);
+          if (point) {
+            pick(point.point, point.entityId, false, undefined, point);
+            return;
+          }
+        }
         otherView(owner, hit);
         return;
       }
@@ -442,7 +497,8 @@ export function DrawingPlane({
       setPlacement({ id: d.id, position: add(d.dimension, sub(world(at), d.start)) });
     } else setPlacement(undefined);
     if (previewNote) previewNote(notePoint(at, e.altKey));
-    if (!layout && !placeNote) onCursor(locate(at));
+    if (!layout && !placeNote)
+      onCursor(locate(at, (e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined));
   }
   function up(e: PointerEvent<SVGSVGElement>) {
     const d = drag.current;
@@ -466,7 +522,16 @@ export function DrawingPlane({
         ],
         d.extend,
       );
-    } else pick(locate(at), d.id, d.extend, undefined, capture.current);
+    } else {
+      const p = locate(at, d.id);
+      pick(
+        p,
+        pointTargets ? capture.current?.entityId : concentric ? (capture.current?.entityId ?? d.id) : d.id,
+        d.extend,
+        undefined,
+        capture.current,
+      );
+    }
   }
   const drafts: Entity[] = geometry(tool, [...points, cursor], "preview");
   const drafting = tool === "line" || tool === "arc" || tool === "circle" || tool === "rectangle";
@@ -501,6 +566,10 @@ export function DrawingPlane({
       }}
       onPointerDown={down}
       onPointerMove={move}
+      onPointerLeave={() => {
+        setHint("");
+        setGuides([]);
+      }}
       onPointerUp={up}
       onPointerCancel={release}
       onLostPointerCapture={release}
@@ -535,8 +604,9 @@ export function DrawingPlane({
         {!layout && (
           <>
             <g transform={`rotate(${(rotation * 180) / Math.PI} ${s.center.x} ${s.center.y})`}>
-              <SupportTargets supports={ink.hidden ? [] : supports} selected={selected} scale={s.scale} />
+              <SupportTargets supports={pickable} selected={selected} scale={s.scale} />
               <DrawingObjects
+                showRelations={showRelations}
                 rotation={rotation}
                 supports={supports}
                 model={model}
@@ -544,8 +614,21 @@ export function DrawingPlane({
                 zoom={zoom}
                 placement={placement}
               />
-              {pointTargets &&
-                visible.flatMap((e) =>
+              {pickedPoints.map((p, i) => (
+                <circle
+                  key={i}
+                  data-dimension-point=""
+                  cx={p.x}
+                  cy={p.y}
+                  r={4 / zoom}
+                  pointerEvents="none"
+                  fill="#087e71"
+                  stroke="white"
+                  strokeWidth={1 / zoom}
+                />
+              ))}
+              {(pointTargets || concentric) &&
+                constraintTargets.flatMap((e) =>
                   (e.kind === "LINE" ? [e.start, e.end] : [e.kind === "POINT" ? e.point : e.center]).map(
                     (p, i) => (
                       <g key={e.id + ":" + i} data-item={e.id}>
@@ -628,8 +711,21 @@ export function DrawingPlane({
           </g>
         )}
         {hint && (
-          <g transform={`translate(${at.x} ${at.y})`}>
-            <rect x="-5" y="-5" width="10" height="10" stroke="#008873" strokeWidth="2" fill="none" />
+          <g data-snap={hint} transform={`translate(${at.x} ${at.y})`}>
+            <g stroke="#008873" strokeWidth="2" fill="none">
+              {hint.includes("圆心") ? (
+                <>
+                  <circle r={6} />
+                  <path d="M-3 0H3M0 -3V3" />
+                </>
+              ) : hint === "中点" ? (
+                <path d="M0 -6L6 5H-6Z" />
+              ) : hint === "交点" ? (
+                <path d="M-5 -5L5 5M-5 5L5 -5" />
+              ) : (
+                <rect x="-5" y="-5" width="10" height="10" />
+              )}
+            </g>
             <rect x="12" y="-29" width={hint.length * 13 + 10} height="21" rx="4" fill="#066557" />
             <text x="17" y="-14" fill="#fff" fontSize="12">
               {hint}

@@ -13,11 +13,11 @@ import { useDocumentSessions } from "../../cad/document/document-session-context
 import { registerDocumentTab, updateOpenDocumentSummary } from "../workbench/open-document-tab";
 import { ViewPanel } from "./view-panel";
 import { DrawingUpdateDialog } from "./drawing-update";
-import { useProjections, viewModel, supportsFor, Views } from "./view-scene";
+import { useProjections, viewModel, supportsFor, availableSupports, Views } from "./view-scene";
 import { useLocation } from "react-router-dom";
 import { type DrawingUpdate } from "./model";
 import { ProjectionPreview } from "./projection-preview";
-import { snapPoint, type SnapHit } from "./picking";
+import { anchorPosition, dimensionSnap, snapPoint, type SnapHit } from "./picking";
 import { DrawingPlane } from "./drawing-plane";
 import { SheetTabs } from "./sheet-tabs";
 import { App } from "antd";
@@ -38,7 +38,7 @@ import {
 } from "./constraints";
 import { LayerSelect, ObjectEditor, SheetProperties, DrawingInspector, DrawingLayers } from "./drawing-inspector";
 import {
-  projectionInk,
+  type AnchorRole,
   scopedDimension,
   type Dimension,
   chainConstraints,
@@ -157,12 +157,24 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const batch = useMemo(() => lineBatch(root, scene.projections), [root, scene.projections]);
   const projection = active && scene.projections.get(active.direction);
   const supports = useMemo(() => supportsFor(projection), [projection]);
+  const pickable = useMemo(
+    () => availableSupports(supports, root, !!active?.showHidden),
+    [supports, root, active],
+  );
+  const snappable = useMemo(
+    () => availableSupports(supports, root, !!active?.showHidden, true),
+    [supports, root, active],
+  );
   const m = useMemo(() => (active ? viewModel(root, active) : root), [root, active]);
   const s = m.sheet;
-  const snapViews = useMemo(
-    () => (root.views ?? []).map((v) => ({ v, items: supportsFor(scene.projections.get(v.direction)) })),
-    [root, scene.projections],
-  );
+  const snapViews = useMemo(() => {
+    const local = (es: Entity[]) =>
+      es.filter((e) => root.layers.some((l) => l.id === e.layerId && !l.hidden && !l.noSnap));
+    return (root.views ?? []).map((v) => {
+      const items = availableSupports(supportsFor(scene.projections.get(v.direction)), root, v.showHidden, true);
+      return { v, items, all: [...local(v.entities), ...items] };
+    });
+  }, [root, scene.projections]);
   function toPaper(p: Point) {
     return mul(rotated(sub(p, s.center), active?.rotation ?? 0), s.scale);
   }
@@ -172,12 +184,44 @@ function SheetEditor({ view }: { view: DocumentView }) {
   function viewLocal(v: import("./model").DrawingView, p: Point) {
     return add(v.origin, rotated(mul(sub(p, v.position), 1 / v.scale), -(v.rotation ?? 0)));
   }
-  function externalSnap(p: Point, r: number) {
+  function externalSnap(p: Point, r: number, preferred?: string) {
     const paper = toPaper(p);
+    if (tool === "dimension") {
+      if (inputs.length) return;
+      let nearest: SnapHit | undefined;
+      const consider = (
+        items: Entity[],
+        raw: Point,
+        owner: string,
+        scale: number,
+        toLocal: (p: Point) => Point,
+      ) => {
+        const hit = dimensionSnap(items, raw, (r * s.scale) / scale, precisePoints, preferred);
+        if (!hit) return;
+        const point = toLocal(hit.point);
+        if (!nearest || distance(p, point) < distance(p, nearest.point)) nearest = { ...hit, point, owner };
+      };
+      const localInk = (items: Entity[]) =>
+        items.filter((e) => root.layers.some((l) => l.id === e.layerId && !l.hidden && !l.noSnap));
+      if (active)
+        consider(
+          localInk(root.entities),
+          add(root.sheet.center, mul(paper, 1 / root.sheet.scale)),
+          "",
+          root.sheet.scale,
+          (q) => fromPaper(mul(sub(q, root.sheet.center), root.sheet.scale)),
+        );
+      for (const { v, all } of snapViews) {
+        if (v.id === active?.id) continue;
+        consider(all, viewLocal(v, paper), v.id, v.scale, (q) =>
+          fromPaper(add(v.position, mul(rotated(sub(q, v.origin), v.rotation ?? 0), v.scale))),
+        );
+      }
+      return nearest;
+    }
     const border = frame?.lines.length ? snapPoint(frame.lines, paper, r * s.scale, [], false) : undefined;
     let best: SnapHit | undefined = border ? { ...border, point: fromPaper(border.point) } : undefined;
-    const ink = projectionInk(root).find((l) => !l.dashed);
-    if ((tool !== "line" && !note) || ink?.hidden || ink?.noSnap) return best;
+    if (tool !== "line" && !note) return best;
     for (const { v, items } of snapViews) {
       if (lockedView !== undefined && v.id !== lockedView) continue;
       const raw = viewLocal(v, paper),
@@ -214,6 +258,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
     [tool, setTool] = useState<Tool>("select");
   const [snap, setSnap] = useState(true),
     [tracking, setTracking] = useState(true),
+    [showRelations, setShowRelations] = useState(false),
     [autoConstraints, setAutoConstraints] = useState(false),
     [ortho, setOrtho] = useState(false),
     [fit, setFit] = useState(0);
@@ -235,15 +280,28 @@ function SheetEditor({ view }: { view: DocumentView }) {
     sourceProperties
   );
   const controlsDisabled = disabled || dialogOpen || !!points.length;
-  const support = supports.find((e) => selected.has(e.id));
+  const support = pickable.find((e) => selected.has(e.id));
   const target = support ?? m.entities.find((e) => selected.has(e.id) && e.kind !== "POINT");
   const [dimMode, setDimMode] = useState<Mode>("A");
-  const entity = (id?: string) => supports.find((e) => e.id === id) ?? m.entities.find((e) => e.id === id);
-  const inputs = [...selected]
-    .slice(0, 3)
-    .map(entity)
-    .filter((e): e is Entity => !!e);
-  const previewDim = tool === "dimension" ? dimensionFor(inputs, cursor, dimMode) : undefined;
+  const entity = (id?: string) => pickable.find((e) => e.id === id) ?? m.entities.find((e) => e.id === id);
+  const [dimPicks, setDimPicks] = useState<{ id: string; role?: AnchorRole }[]>([]);
+  const [precisePoints, setPrecisePoints] = useState(false);
+  const operands =
+    tool === "dimension" && dimPicks.length
+      ? dimPicks
+      : [...selected].slice(0, 3).map((id) => ({ id, role: undefined }));
+  const inputs: Entity[] = [],
+    roles: (AnchorRole | undefined)[] = [],
+    pickedPoints: Point[] = [];
+  for (const { id, role } of operands) {
+    const e = entity(id);
+    if (!e) continue;
+    inputs.push(e);
+    roles.push(role);
+    const point = role ? anchorPosition(e, role) : e.kind === "POINT" ? e.point : undefined;
+    if (point && tool === "dimension") pickedPoints.push(point);
+  }
+  const previewDim = tool === "dimension" ? dimensionFor(inputs, cursor, dimMode, roles) : undefined;
   const sceneSettings = useUIPreferences((state) => state.sceneSettings);
   const [top, bottom] = sceneBackgroundColors(sceneSettings);
   const [treeOpen, showTree] = useState(true),
@@ -309,6 +367,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
     centerRef.current = undefined;
     setLineHits([]);
     setInline(false);
+    setDimPicks([]);
+    setPrecisePoints(false);
     setDimMode("A");
     setTool(next);
     setPoints([]);
@@ -678,7 +738,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
         ? lineHits.map((hit) => !!(hit?.owner && hit.owner === active?.id && hit.supportId && hit.anchor))
         : [];
     const constraints =
-      tool === "rectangle" || (autoConstraints && tool === "line")
+      autoConstraints && (tool === "rectangle" || tool === "line")
         ? [...m.constraints, ...chainConstraints(created, pinned)]
         : m.constraints;
     if (constraints.length > 512) {
@@ -750,13 +810,38 @@ function SheetEditor({ view }: { view: DocumentView }) {
       return;
     }
     if (tool === "dimension") {
-      const e = entity(item);
-      if (e && inputs.length < 2 && !selected.has(e.id)) {
-        select([...inputs.map((v) => v.id), e.id]);
+      if (inputs.length < 2 && hit && !hit.entityId) {
+        setWarning(hit.label);
+        return;
+      }
+      if (hit?.owner !== undefined && hit.entityId) {
+        if (inputs.length) {
+          setWarning("请在同一视图内选择标注对象");
+          return;
+        }
+        activate(hit.owner);
+        reset(tool);
+        setDimPicks([{ id: hit.entityId, role: hit.role }]);
+        select([hit.entityId]);
+        return;
+      }
+      const e = entity(hit?.entityId ?? item);
+      if (e && inputs.length < 2) {
+        if (precisePoints && !hit) {
+          setWarning("请选择捕捉点");
+          return;
+        }
+        if (inputs[0]?.id === e.id && (!hit?.role || !roles[0] || roles[0] === hit.role)) {
+          setWarning("请选择不同的点或图元");
+          return;
+        }
+        const picks = [...inputs.map((v, i) => ({ id: v.id, role: roles[i] })), { id: e.id, role: hit?.role }];
+        setDimPicks(picks);
+        select(picks.map((v) => v.id));
         setDimMode("A");
         return;
       }
-      const candidate = dimensionFor(inputs, p, dimMode);
+      const candidate = dimensionFor(inputs, p, dimMode, roles);
       if (!candidate) {
         setWarning(inputs.length ? "再选择一个对象" : "选择图元");
         return;
@@ -892,7 +977,19 @@ function SheetEditor({ view }: { view: DocumentView }) {
     }
     submit(geometry(tool, next, layer.id));
   }
+  function toggleSnap() {
+    if (snap) setPrecisePoints(false);
+    setSnap(!snap);
+  }
+  const canBack = points.length > 0 || (tool === "dimension" && inputs.length > 0);
   function back() {
+    if (tool === "dimension") {
+      const remaining = inputs.slice(0, -1).map((e, i) => ({ id: e.id, role: roles[i] }));
+      setDimPicks(remaining);
+      select(remaining.map((o) => o.id));
+      setDimMode("A");
+      return;
+    }
     if (tool === "line") setLineHits(lineHits.slice(0, -1));
     if (tool === "stretch" && points.length <= 2) select([]);
     setPoints(points.slice(0, -1));
@@ -963,16 +1060,16 @@ function SheetEditor({ view }: { view: DocumentView }) {
       )
         return;
       if (e.key === "Escape") {
-        if (tool === "select") select([]);
+        if (tool === "select" || tool === "dimension") select([]);
         reset();
       } else if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase()))
         history(e.shiftKey || e.key.toLowerCase() === "y");
-      else if (e.key === "F3") setSnap(!snap);
+      else if (e.key === "F3") toggleSnap();
       else if (e.key === "F11") setTracking(!tracking);
       else if (e.key === "F8") setOrtho(!ortho);
       else if (disabled || e.ctrlKey || e.altKey || e.metaKey) return;
       else if (e.key === "Delete") run("erase");
-      else if (e.key === "Backspace" && points.length) back();
+      else if (e.key === "Backspace" && canBack) back();
       else if (e.key === " " || e.key === "Enter") finish();
       else if (/^[a-zA-Z0-9@.,+-]$/.test(e.key)) {
         setInput(e.key);
@@ -987,7 +1084,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       if (input) setInput("");
-      else reset();
+      else {
+        if (tool === "dimension") select([]);
+        reset();
+      }
       field.current?.blur();
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -1008,13 +1108,15 @@ function SheetEditor({ view }: { view: DocumentView }) {
           ? "选择第二个对象"
           : "选择第一个对象"
     : tool === "dimension"
-      ? inputs.length === 0
-        ? "选择图元"
-        : !previewDim
-          ? "选择第二个对象"
-          : inputs.length === 1
-            ? "点空白处放置，或选第二个对象"
-            : "放置尺寸"
+      ? precisePoints && inputs.length < 2
+        ? "选择端点、中点、圆心或象限点"
+        : inputs.length === 0
+          ? "选择图元或捕捉点"
+          : !previewDim
+            ? "选择第二个对象"
+            : inputs.length === 1
+              ? "点空白处放置，或选第二个对象"
+              : "放置尺寸"
       : promptFor(tool, points.length, tool === "offset" ? !!target : selected.size > 0);
   const structure = useMemo(
     () => (
@@ -1156,7 +1258,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
                               ? directions[active.direction] + " · " + help
                               : help}
               </span>
-              {points.length > 0 && (
+              {canBack && (
                 <button onClick={back} disabled={disabled}>
                   <RollbackOutlined aria-hidden /> 回退
                 </button>
@@ -1171,9 +1273,21 @@ function SheetEditor({ view }: { view: DocumentView }) {
                   <CheckOutlined aria-hidden /> 完成
                 </button>
               )}
+              {tool === "dimension" && inputs.length < 2 && (
+                <button
+                  aria-pressed={precisePoints}
+                  title="仅取点，包含中点和象限点"
+                  onClick={() => {
+                    setPrecisePoints(!precisePoints);
+                    setSnap(true);
+                  }}
+                >
+                  取点
+                </button>
+              )}
               {previewDim &&
                 previewDim.kind !== "ANGLE" &&
-                (!inputs[1] || inputs.every((e) => e.kind !== "LINE")) && (
+                (!inputs[1] || inputs.every((e, i) => roles[i] || e.kind !== "LINE")) && (
                   <span className="dim-modes">
                     {(
                       (inputs.length === 1 && ["CIRCLE", "ARC"].includes(inputs[0].kind)
@@ -1208,15 +1322,22 @@ function SheetEditor({ view }: { view: DocumentView }) {
               <span className="drawing-coordinates">
                 <em>X</em> {fmt(cursor.x)}　<em>Y</em> {fmt(cursor.y)}　mm
               </span>
-              <button aria-pressed={snap} onClick={() => setSnap(!snap)}>
+              <button aria-pressed={snap} onClick={toggleSnap}>
                 <AimOutlined /> 捕捉 <kbd>F3</kbd>
               </button>
               <button
                 aria-pressed={autoConstraints}
-                title="为连续直线添加端点重合、水平和竖直约束"
+                title="为新绘制的直线和矩形添加重合、水平和竖直约束"
                 onClick={() => setAutoConstraints(!autoConstraints)}
               >
                 自动约束
+              </button>
+              <button
+                aria-pressed={showRelations}
+                title="显示全部几何约束，关闭时仅显示选中对象的约束"
+                onClick={() => setShowRelations(!showRelations)}
+              >
+                显示约束
               </button>
               <button aria-pressed={tracking} onClick={() => setTracking(!tracking)}>
                 追踪 <kbd>F11</kbd>
@@ -1365,6 +1486,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
                 setWarning("同一尺寸的两条边需来自同一视图，按 Esc 后重新选择");
                 return;
               }
+              if (tool === "dimension" && precisePoints) return;
               activate(owner);
               reset(tool);
               select([id]);
@@ -1372,6 +1494,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
             rotation={active?.rotation ?? 0}
             draftDim={previewDim}
             supports={supports}
+            precisePoints={precisePoints}
+            pickedPoints={pickedPoints}
+            placingDimension={tool === "dimension" && inputs.length >= 2}
+            pickable={pickable}
+            snappable={snappable}
             underlay={
               <g transform={`translate(${s.center.x} ${s.center.y}) scale(${1 / s.scale})`}>
                 <PaperGraphics
@@ -1439,6 +1566,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
             onCursor={setCursor}
             pick={dialogOpen ? () => {} : pick}
             pointTargets={relation === "COINCIDENT"}
+            concentric={relation === "CONCENTRIC"}
+            showRelations={showRelations}
             select={(ids, extend) => {
               if (dialogOpen) return;
               if (relation && ids.length)

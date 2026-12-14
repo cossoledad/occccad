@@ -1115,6 +1115,15 @@
     ]
   },
   {
+    "path": "services/internal/workspace/drawing_parts_integration_test.go",
+    "resources": [
+      "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#newSketchWorkflowFixture",
+      "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#workflowEntity",
+      "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#workflowConstraint",
+      "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#workflowRef"
+    ]
+  },
+  {
     "path": "services/internal/workspace/geometric_feature_integration_test.go",
     "resources": [
       "fixture dependency: services/internal/workspace/sketch_workflow_integration_test.go#newSketchWorkflowFixture"

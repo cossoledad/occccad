@@ -118,7 +118,7 @@ func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direc
 // The cache belongs to the running evaluator. It only holds immutable
 // revision-scoped geometry. Callers check source access on every request.
 func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, direction string) (*PartProjection, error) {
-	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/drawing-hlr-v4"
+	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/drawing-hlr-v5"
 	return s.drawingViews.read(ctx, key, 64<<20, func() (*PartProjection, int64, error) {
 		inputs, err := s.drawingBodies(ctx, snap)
 		if err != nil {
@@ -162,18 +162,23 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 			}
 			out.Curves = append(out.Curves, pc)
 		}
-		out.Curves = joinProjectedRims(out.Curves)
+		// Discard completely covered duplicates before exposing pickable supports.
+		// Visibility never participates in identity or repairs split intervals.
+		out.Curves = visibleDrawingCurves(joinProjectedRims(out.Curves))
 		for i := range out.Curves {
 			c := &out.Curves[i]
-			if c.Hidden || counts[c.SupportID] != 1 {
-				delete(out.sources, c.SupportID)
-				delete(out.branches, c.SupportID)
+			if counts[c.SupportID] != 1 {
 				c.SupportID = ""
 				continue
 			}
 			out.shapes[c.SupportID] = c.entity()
 		}
-		out.Curves = visibleDrawingCurves(out.Curves)
+		for id := range out.sources {
+			if _, ok := out.shapes[id]; !ok {
+				delete(out.sources, id)
+				delete(out.branches, id)
+			}
+		}
 		data, err := json.Marshal(out)
 		if err != nil {
 			return nil, 0, err

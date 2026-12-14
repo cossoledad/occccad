@@ -1,4 +1,6 @@
+import { anchorPosition } from "./picking";
 import {
+  type AnchorRole,
   type Entity,
   type Line,
   type Point,
@@ -26,9 +28,26 @@ function closest(line: Line, p: Point) {
 }
 const intersection = (a: Line, b: Line) =>
   add(a.start, mul(dir(a), cross(sub(b.start, a.start), dir(b)) / cross(dir(a), dir(b))));
-export function dimensionFor(inputs: Entity[], position: Point, mode: Mode = "A"): Dimension | undefined {
-  let [a, b] = inputs;
-  if (!a || inputs.length > 2 || (b && a.id === b.id)) return;
+function operand(e: Entity | undefined, role?: AnchorRole): Entity | undefined {
+  if (!role || !e) return e;
+  const point = anchorPosition(e, role);
+  if (point) return { kind: "POINT", id: e.id, layerId: e.layerId, point };
+}
+export function dimensionFor(
+  inputs: Entity[],
+  position: Point,
+  mode: Mode = "A",
+  roles: (AnchorRole | undefined)[] = [],
+): Dimension | undefined {
+  let a = operand(inputs[0], roles[0]),
+    b = operand(inputs[1], roles[1]);
+  if (
+    !a ||
+    inputs.length > 2 ||
+    (inputs[1] && !b) ||
+    (b && a.id === b.id && (!roles[0] || !roles[1] || roles[0] === roles[1]))
+  )
+    return;
   let kind: Dimension["kind"];
   if (!b) {
     if (a.kind === "POINT") return;
@@ -48,10 +67,21 @@ export function dimensionFor(inputs: Entity[], position: Point, mode: Mode = "A"
     if (modPi(angle(sub(position, vertex)) - from) > modPi(angle(dir(b)) - from)) [a, b] = [b, a];
     kind = "ANGLE";
   } else kind = a.kind !== "LINE" && b.kind !== "LINE" && (mode === "X" || mode === "Y") ? mode : "DISTANCE";
-  return { id: "", layerId: "", entityId: a.id, secondId: b?.id, position, kind };
+  return {
+    ...(roles[0] ? { anchor: roles[0] } : {}),
+    ...(roles[1] ? { secondAnchor: roles[1] } : {}),
+    id: "",
+    layerId: "",
+    entityId: a.id,
+    secondId: b?.id,
+    position,
+    kind,
+  };
 }
-export function measurement(a: Entity, d: Dimension, b?: Entity) {
-  if (d.secondId && !b) return;
+export function measurement(first: Entity, d: Dimension, second?: Entity) {
+  let a = operand(first, d.anchor),
+    b = operand(second, d.secondAnchor);
+  if (!a || ((d.secondId || second || d.secondAnchor) && !b)) return;
   if (d.kind === "ANGLE") {
     if (a.kind !== "LINE" || b?.kind !== "LINE" || Math.abs(cross(dir(a), dir(b))) <= 1e-8) return;
     const center = intersection(a, b);

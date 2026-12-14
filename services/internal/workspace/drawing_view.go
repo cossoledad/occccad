@@ -248,7 +248,7 @@ func (s *Service) retargetDrawing(ctx context.Context, v *DrawingView, old, curr
 			return "", fmt.Errorf("%w: DRAWING_ORIGINAL_SUPPORT_UNAVAILABLE", ErrValidation)
 		}
 		var target string
-		reason := "SPLIT_OR_HIDDEN"
+		reason := "SUPPORT_UNAVAILABLE"
 
 		res, err := s.ResolvePersistentSelection(ctx, v.PartID, ResolvePersistentSelectionRequest{Selection: orig, SourceVersionID: old.RevisionID, TargetVersionID: current.RevisionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
 		if err != nil {
@@ -544,7 +544,7 @@ func preservesDetached(old, next DrawingView) bool {
 	}
 	for _, d := range next.Dimensions {
 		prior := dims[d.ID]
-		if len(prior.Frozen)+len(d.Frozen) > 0 && (d.EntityID != "" || d.SecondID != "" || d.Kind != prior.Kind || !reflect.DeepEqual(prior.Frozen, d.Frozen)) {
+		if len(prior.Frozen)+len(d.Frozen) > 0 && (d.EntityID != "" || d.SecondID != "" || d.Kind != prior.Kind || d.Anchor != prior.Anchor || d.SecondAnchor != prior.SecondAnchor || !reflect.DeepEqual(prior.Frozen, d.Frozen)) {
 			return false
 		}
 	}

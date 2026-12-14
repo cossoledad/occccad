@@ -1,4 +1,5 @@
 import {
+  type AnchorRole,
   type Entity,
   type Drawing,
   type Line,
@@ -86,11 +87,15 @@ export function transformDrawing(
         d.secondId &&
         mapping.has(d.entityId) &&
         mapping.has(d.secondId);
+      const mirrored = (role?: AnchorRole) =>
+        tool !== "mirror" ? role : role === "ARC_START" ? "ARC_END" : role === "ARC_END" ? "ARC_START" : role;
       const first = reverse ? d.secondId! : d.entityId;
       const second = reverse ? d.entityId : d.secondId;
       return {
         ...d,
         id: copy ? newId() : d.id,
+        anchor: mirrored(d.anchor),
+        secondAnchor: mirrored(d.secondAnchor),
         entityId: mapping.get(first) ?? first,
         secondId: second ? (mapping.get(second) ?? second) : undefined,
         position: change(d.position),

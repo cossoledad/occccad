@@ -141,6 +141,28 @@ func TestDrawingChangedMeasurement(t *testing.T) {
 	}
 }
 
+func TestDrawingAnchorLoss(t *testing.T) {
+	edge := DrawingEntity{ID: "projected-a", Kind: "LINE", Start: &SketchPoint2{}, End: &SketchPoint2{X: 8}}
+	before := &PartProjection{shapes: map[string]DrawingEntity{edge.ID: edge}}
+	upright := edge
+	upright.End = &SketchPoint2{Y: 8}
+	after := &PartProjection{shapes: map[string]DrawingEntity{edge.ID: upright}}
+	old := DrawingView{ID: "front", Dimensions: []DrawingDimension{{ID: "span", Kind: "DISTANCE", EntityID: edge.ID, SecondID: edge.ID, Anchor: "X_MIN", SecondAnchor: "X_MAX"}}}
+	next := old
+	next.Dimensions = append([]DrawingDimension{}, old.Dimensions...)
+	issues := detachInvalidMeasurements(old, &next, before, after)
+	frozen := next.Dimensions[0]
+	if len(issues) != 1 || len(frozen.Frozen) != 2 || frozen.SecondAnchor != "X_MAX" || frozen.Frozen[1].End.X != 8 || frozen.SecondID != "" || frozen.EntityID != "" {
+		t.Fatal(frozen, issues)
+	}
+	altered := next
+	altered.Dimensions = append([]DrawingDimension{}, next.Dimensions...)
+	altered.Dimensions[0].Anchor = "MID"
+	if preservesDetached(next, altered) {
+		t.Fatal("edited frozen point role")
+	}
+}
+
 func TestDrawingDetachedExport(t *testing.T) {
 	m := newDrawing()
 	m.Sheet.NoFrame = true
@@ -393,5 +415,80 @@ func TestDrawingBookPages(t *testing.T) {
 	line := DrawingEntity{Kind: "LINE", Start: &SketchPoint2{X: 20}, End: &SketchPoint2{}}
 	if anchorPoint(line, "MID").X != 10 || anchorPoint(line, "X_MIN").X != 0 || anchorPoint(line, "Y_MAX") != nil {
 		t.Fatal("anchor role")
+	}
+}
+
+func TestDrawingPointMeasurements(t *testing.T) {
+	line := DrawingEntity{ID: "edge", Kind: "LINE", Start: &SketchPoint2{0, 0}, End: &SketchPoint2{6, 0}}
+	first := DrawingEntity{ID: "first", Kind: "CIRCLE", Center: &SketchPoint2{0, 0}, Radius: 2}
+	second := DrawingEntity{ID: "second", Kind: "CIRCLE", Center: &SketchPoint2{3, 4}, Radius: 2}
+	arc := DrawingEntity{ID: "arc", Kind: "ARC", Center: &SketchPoint2{}, Radius: 4, EndAngle: math.Pi / 2}
+	for _, tc := range []struct {
+		a, b                    DrawingEntity
+		role, role2, kind, want string
+	}{
+		{first, second, "CENTER", "CENTER", "DISTANCE", "5"},
+		{first, second, "CENTER", "CENTER", "X", "3"},
+		{first, second, "CENTER", "CENTER", "Y", "4"},
+		{line, second, "MID", "CENTER", "DISTANCE", "4"},
+		{line, line, "START", "END", "DISTANCE", "6"},
+		{first, first, "QUAD_E", "QUAD_W", "DISTANCE", "4"},
+		{arc, first, "ARC_END", "CENTER", "DISTANCE", "4"},
+		{arc, first, "QUAD_S", "CENTER", "DISTANCE", ""},
+		{first, first, "CENTER", "CENTER", "DISTANCE", ""},
+		{line, arc, "CENTER", "ARC_END", "DISTANCE", ""},
+		{line, arc, "START", "ARC_END", "ANGLE", ""},
+		{line, arc, "Y_MIN", "CENTER", "X", ""},
+	} {
+		d := DrawingDimension{Kind: tc.kind, EntityID: tc.a.ID, SecondID: tc.b.ID, Anchor: tc.role, SecondAnchor: tc.role2, Position: SketchPoint2{10, 20}}
+		m, err := drawingMeasure(d, tc.a, tc.b)
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("accepted invalid roles %+v", d)
+			}
+			continue
+		}
+		if err != nil || dimensionLayout(d, m, 1).text != tc.want {
+			t.Errorf("%+v want %s, got %+v, %v", d, tc.want, m, err)
+		}
+	}
+}
+
+func TestDrawingHiddenPointExport(t *testing.T) {
+	m := newDrawing()
+	m.Sheet.NoFrame = true
+	a := ProjectionCurve{Kind: "LINE", Hidden: true, SupportID: "projected-left", Points: []SketchPoint2{{-8, 20}, {-8, 0}}}
+	b := ProjectionCurve{Kind: "LINE", Hidden: true, SupportID: "projected-right", Points: []SketchPoint2{{8, 0}, {8, 20}}}
+	shapes := map[string]DrawingEntity{a.SupportID: a.entity(), b.SupportID: b.entity()}
+	projections := map[string]*PartProjection{"TOP": {Curves: []ProjectionCurve{a, b}, shapes: shapes}}
+	d := DrawingDimension{ID: "hole", LayerID: "annotation", Kind: "DISTANCE", EntityID: a.SupportID, Anchor: "Y_MIN", SecondID: b.SupportID, SecondAnchor: "Y_MIN", Position: SketchPoint2{0, -12}}
+	m.Views = []DrawingView{{ID: "top", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "TOP", Scale: 0.5, Links: []DrawingLink{}, Entities: []DrawingEntity{}, Constraints: []DrawingConstraint{}, Dimensions: []DrawingDimension{d}}}
+	bad := d
+	bad.Anchor = "START"
+	if _, err := drawingMeasure(bad, a.entity(), b.entity()); err == nil {
+		t.Fatal("accepted unstable projected endpoint")
+	}
+	for _, show := range []bool{false, true} {
+		m.Views[0].ShowHidden = show
+		if _, _, err := renderDrawing(t.Context(), m, "PDF", projections); err != nil {
+			t.Fatal(err)
+		}
+		data, _, err := renderDrawing(t.Context(), m, "DXF", projections)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := dxf.FromReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var labels []string
+		for _, item := range file.Entities() {
+			if dim, ok := item.(*entity.Dimension); ok {
+				labels = append(labels, dim.Text)
+			}
+		}
+		if len(labels) != 1 || labels[0] != "16" {
+			t.Errorf("show=%t got %v", show, labels)
+		}
 	}
 }
