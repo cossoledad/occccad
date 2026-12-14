@@ -1,3 +1,6 @@
+import { dimensionHitTarget } from "./precision";
+import { scopedDimension } from "./model";
+import { pixels } from "./stroke";
 import { SupportTargets } from "./drawing-plane";
 import { memo, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -11,6 +14,8 @@ export function usePartHead(id?: string) {
     queryKey: ["drawing-head", id],
     queryFn: ({ signal }) => api.drawingSource(id!, signal),
     enabled: !!id,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
     retry: false,
   });
 }
@@ -33,8 +38,13 @@ export function useProjections(root?: Drawing) {
   const results = useQueries({
     queries: directions.map((dir) => projectionQuery(first!.partId, first!.revisionId, dir)),
   });
-  const projections = new Map<Direction, Projection>();
-  for (const r of results) if (r.data && !r.isError) projections.set(r.data.direction, r.data);
+  const get = (key: Direction) => results.find((r) => !r.isError && r.data?.direction === key)?.data;
+  const data = [get("FRONT"), get("TOP"), get("LEFT"), get("BOTTOM"), get("RIGHT"), get("BACK")];
+  const projections = useMemo(() => {
+    const map = new Map<Direction, Projection>();
+    for (const p of data) if (p) map.set(p.direction, p);
+    return map;
+  }, data);
   return { projections, error: results.find((r) => r.isError), loading: results.some((r) => r.isPending) };
 }
 
@@ -81,7 +91,9 @@ const Detail = memo(function Detail({
   p,
   ink,
   interactive,
+  selected,
 }: {
+  selected?: Set<string>;
   interactive?: boolean;
   root: Drawing;
   v?: DrawingView;
@@ -89,42 +101,54 @@ const Detail = memo(function Detail({
   ink?: string;
 }) {
   const model = v ? viewModel(root, v) : root;
-  const s = model.sheet.scale;
+
   return (
     <>
-      {graphics(model, supportsFor(p)).map(({ id, layer, mark }) => (
-        <g key={id} data-item={interactive ? id : undefined} data-owner={v?.id ?? ""}>
-          {interactive && (
+      {graphics(model, supportsFor(p)).map(({ id, layer, mark, detached }) => {
+        const key = interactive && mark.text ? scopedDimension(v?.id ?? "", id) : undefined;
+        const color = key && selected?.has(key) ? "#1269ef" : detached ? "#bc4924" : (ink ?? layer.color);
+        return (
+          <g
+            key={id}
+            data-detached={detached || undefined}
+            data-dimension={key}
+            ref={key ? dimensionHitTarget(mark.strokes) : undefined}
+            data-item={interactive ? id : undefined}
+            data-owner={v?.id ?? ""}
+          >
+            {interactive && (
+              <path
+                fill="none"
+                d={path(mark.strokes, (p) => p)}
+                stroke="transparent"
+                strokeWidth={11}
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="stroke"
+              />
+            )}
             <path
               fill="none"
-              d={path(mark.strokes, (p) => p)}
-              stroke="transparent"
-              strokeWidth={11}
+              stroke={color}
+              strokeDasharray={layer.dashed ? "8 4" : undefined}
               vectorEffect="non-scaling-stroke"
-              pointerEvents="stroke"
+              strokeWidth={pixels(layer.width)}
+              d={path(mark.strokes, (p) => p)}
             />
-          )}
-          <path
-            fill="none"
-            stroke={ink ?? layer.color}
-            strokeDasharray={layer.dashed ? `${4 / s} ${2 / s}` : undefined}
-            strokeWidth={layer.width / s}
-            d={path(mark.strokes, (p) => p)}
-          />
-          {mark.text && (
-            <text
-              transform={`translate(${mark.text.position.x} ${mark.text.position.y}) rotate(${(-(v?.rotation ?? 0) * 180) / Math.PI}) scale(1 -1)`}
-              textAnchor="middle"
-              dominantBaseline="central"
-              pointerEvents={interactive ? "all" : "none"}
-              fontSize={mark.text.size}
-              fill={ink ?? layer.color}
-            >
-              {mark.text.value}
-            </text>
-          )}
-        </g>
-      ))}
+            {mark.text && (
+              <text
+                transform={`translate(${mark.text.position.x} ${mark.text.position.y}) rotate(${(-(v?.rotation ?? 0) * 180) / Math.PI}) scale(1 -1)`}
+                textAnchor="middle"
+                dominantBaseline="central"
+                pointerEvents={interactive ? "all" : "none"}
+                fontSize={mark.text.size}
+                fill={color}
+              >
+                {mark.text.value}
+              </text>
+            )}
+          </g>
+        );
+      })}
     </>
   );
 });
@@ -140,18 +164,29 @@ const Source = memo(function Source({
   ink?: string;
 }) {
   const paths = useMemo(() => projectionPaths(p), [p]);
+  const arcs = useMemo(() => projectionPaths({ ...p, curves: p.curves.filter((c) => !("points" in c)) }), [p]);
   return (
     <>
       {projectionInk(root).map((l) =>
         l.hidden || (l.dashed && !v.showHidden) ? null : (
-          <path
+          <g
             key={l.id}
-            data-ink={l.id}
-            d={l.dashed ? paths.hidden : paths.visible}
             stroke={ink ?? l.color}
-            strokeWidth={l.width / v.scale}
-            strokeDasharray={l.dashed ? `${4 / v.scale} ${2 / v.scale}` : undefined}
-          />
+            strokeWidth={pixels(l.width)}
+            strokeDasharray={l.dashed ? "8 4" : undefined}
+          >
+            <path
+              className="drawing-ink-curves"
+              vectorEffect="non-scaling-stroke"
+              d={l.dashed ? arcs.hidden : arcs.visible}
+            />
+            <path
+              className="drawing-ink-all"
+              vectorEffect="non-scaling-stroke"
+              data-ink={l.id}
+              d={l.dashed ? paths.hidden : paths.visible}
+            />
+          </g>
         ),
       )}
     </>
@@ -188,7 +223,9 @@ export function Views({
   showPaper = false,
   interactive = false,
   focused,
+  selected,
 }: {
+  selected?: Set<string>;
   root: Drawing;
   showPaper?: boolean;
   focused?: string;
@@ -209,13 +246,15 @@ export function Views({
             {interactive && active !== v.id && p && !projectionInk(root).find((l) => !l.dashed)?.hidden && (
               <OtherTargets p={p} scale={v.scale} />
             )}
-            {active !== v.id && <Detail interactive={interactive} root={root} v={v} p={p} ink={ink} />}
+            {active !== v.id && (
+              <Detail selected={selected} interactive={interactive} root={root} v={v} p={p} ink={ink} />
+            )}
           </g>
         );
       })}
       {(active || showPaper) && (
         <g transform={`scale(${s.scale}) translate(${-s.center.x} ${-s.center.y})`}>
-          <Detail interactive={interactive} root={root} />
+          <Detail selected={selected} interactive={interactive} root={root} />
         </g>
       )}
     </g>

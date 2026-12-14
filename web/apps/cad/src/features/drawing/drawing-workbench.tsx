@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey } from "react";
+import { sceneBackgroundColors, sceneBackgroundIsLight } from "../../cad/rendering/scene-settings";
+import { useUIPreferences } from "../../state/ui-preferences";
+import { lineBatch } from "./stroke";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AimOutlined, BorderOutlined, CheckOutlined, RollbackOutlined } from "@ant-design/icons";
 import { api } from "../../api/client";
@@ -15,12 +18,21 @@ import { useLocation } from "react-router-dom";
 import { type DrawingUpdate } from "./model";
 import { ProjectionPreview } from "./projection-preview";
 import { DrawingPlane } from "./drawing-plane";
-import { Button } from "antd";
+import { Button, App } from "antd";
+import { WorkbenchLayout } from "../workbench/workbench-layout";
+import { InspectorTabs } from "../workbench/workbench-inspector-panel";
+import { useWorkbenchStore } from "../../state/workbench-store";
+import { useOperationFailureNotification } from "../../cad/command/operation-feedback";
 import { BlockOutlined } from "@ant-design/icons";
 import { type PaperNote } from "./model";
 import { DrawingTree, PaperGraphics, NoteDialog } from "./paper";
 import { DrawingInspector, DrawingLayers } from "./drawing-inspector";
 import {
+  scopedDimension,
+  type Dimension,
+  chainConstraints,
+  rotated,
+  mul,
   type Drawing,
   type Point,
   type Tool,
@@ -39,7 +51,7 @@ import {
   polar,
 } from "./model";
 import { dimensionFor, measurement, type Mode } from "./measure";
-import { groupTools, transformDrawing, offsetEntity, trimLine, inside } from "./modify";
+import { groupTools, transformPoint, transformDrawing, offsetEntity, trimLine, inside } from "./modify";
 import { CommandProvider } from "../../cad/command/command-context";
 import {
   builtinCatalog,
@@ -108,12 +120,14 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
   const [editing, activate] = useState(view.drawing?.views?.[0]?.id ?? "");
   const [hoverView, setHoverView] = useState<string>();
   const [note, setNote] = useState<PaperNote>();
+  const [followingNote, followNote] = useState<string>();
   const [layersOpen, showLayers] = useState(false);
   const [revision, setRevision] = useState("");
   const centerRef = useRef<string | undefined>(undefined);
   const root = view.drawing!,
     active = root.views?.find((v) => v.id === editing);
   const scene = useProjections(root);
+  const batch = useMemo(() => lineBatch(root, scene.projections), [root, scene.projections]);
   const projection = active && scene.projections.get(active.direction);
   const supports = useMemo(() => supportsFor(projection), [projection]);
   const m = useMemo(() => (active ? viewModel(root, active) : root), [root, active]);
@@ -139,10 +153,11 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     [cursor, setCursor] = useState(origin),
     [tool, setTool] = useState<Tool>("select");
   const [snap, setSnap] = useState(true),
+    [tracking, setTracking] = useState(true),
+    [autoConstraints, setAutoConstraints] = useState(false),
     [ortho, setOrtho] = useState(false),
     [fit, setFit] = useState(0);
   const [input, setInput] = useState(""),
-    [warning, setWarning] = useState(""),
     [busy, setBusy] = useState(false),
     [opening, setOpening] = useState(true);
   const field = useRef<HTMLInputElement>(null),
@@ -161,6 +176,33 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     .map(entity)
     .filter((e): e is Entity => !!e);
   const previewDim = tool === "dimension" ? dimensionFor(inputs, cursor, dimMode) : undefined;
+  const sceneSettings = useUIPreferences((state) => state.sceneSettings);
+  const [top, bottom] = sceneBackgroundColors(sceneSettings);
+  const [treeOpen, showTree] = useState(true),
+    [inspectorOpen, showInspector] = useState(true);
+  const { message } = App.useApp();
+  const setWarning = (content: string) => {
+    if (content) void message.warning({ key: "drawing-action", content });
+  };
+  useOperationFailureNotification(scene.error?.error, "加载投影", { retry: () => void scene.error?.refetch() });
+  async function restore(version: string) {
+    if (disabled || dialogOpen || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await api.restore(id, version);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.document(id) }),
+        client.invalidateQueries({ queryKey: queryKeys.history(id) }),
+        client.invalidateQueries({ queryKey: ["documents"] }),
+      ]);
+    } catch (e) {
+      feedback(e, "恢复工程图");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
   const registry = useMemo(() => new CommandRegistry(), []);
   useLayoutEffect(() => {
     sessions.open(id);
@@ -190,7 +232,6 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     setTool(next);
     setPoints([]);
     setInput("");
-    setWarning("");
   }
   function select(ids: string[], extend = false) {
     const next = extend ? new Set(selected) : new Set<string>();
@@ -199,7 +240,6 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
       else next.add(id);
     }
     setSelected(next);
-    setWarning("");
   }
   async function commit(
     type: "EDIT_DRAWING" | "UNDO" | "REDO",
@@ -210,7 +250,7 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     if (pending.current || disabled) return;
     pending.current = true;
     setBusy(true);
-    setWarning("");
+
     try {
       await client.cancelQueries({ queryKey: queryKeys.document(id) });
       const result = await api.command(id, { type, versionId: doc.versionId, drawing: next, drawingUpdate });
@@ -260,24 +300,61 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     reset();
     select([]);
   }
-  function save(next: Drawing, done?: () => void) {
-    if (!active) return void commit("EDIT_DRAWING", next, done);
+  // A window can include dimensions from multiple coordinate frames.
+  // Reposition them in paper space, preserving each original support pair.
+  function editOtherDimensions(next: Drawing, ids: Set<string>, change?: (point: Point) => Point, copy = false) {
+    if (![...ids].some((id) => id.startsWith("dimension:"))) return next;
+    const apply = (owner: string, dimensions: Dimension[], sheet: Drawing["sheet"], rotation = 0) =>
+      dimensions.flatMap((dim) => {
+        if (!ids.has(scopedDimension(owner, dim.id))) return [dim];
+        if (!change) return [];
+        const paper = mul(rotated(sub(dim.position, sheet.center), rotation), sheet.scale);
+        const position = add(sheet.center, rotated(mul(change(paper), 1 / sheet.scale), -rotation));
+        return copy ? [dim, { ...dim, position, id: newId() }] : [{ ...dim, position }];
+      });
+    return {
+      ...next,
+      dimensions: active ? apply("", next.dimensions, next.sheet) : next.dimensions,
+      views: next.views?.map((v) =>
+        v.id === active?.id
+          ? v
+          : { ...v, dimensions: apply(v.id, v.dimensions, viewModel(next, v).sheet, v.rotation) },
+      ),
+    };
+  }
+  function save(next: Drawing, done?: () => void, extra?: (model: Drawing) => Drawing) {
+    const apply = extra ?? ((model: Drawing) => model);
+    if (!active) return void commit("EDIT_DRAWING", apply(next), done);
     const { layers, entities, dimensions, constraints } = next;
     const links = active.links.filter((l) => entities.some((e) => e.id === l.entityId));
     if (centerRef.current && tool === "circle" && entities.length > m.entities.length)
       links.push({ id: newId(), entityId: entities.at(-1)!.id, supportId: centerRef.current });
     const views = root.views!.map((v) => (v === active ? { ...v, entities, dimensions, constraints, links } : v));
-    void commit("EDIT_DRAWING", { ...root, layers, projectionLayers: next.projectionLayers, views }, done);
+    void commit(
+      "EDIT_DRAWING",
+      apply({
+        ...root,
+        sheet: { ...root.sheet, notes: next.sheet.notes },
+        layers,
+        projectionLayers: next.projectionLayers,
+        views,
+      }),
+      done,
+    );
   }
   function erase(ids: Set<string>) {
     if (supports.some((e) => ids.has(e.id))) {
       setWarning("投影边由来源零件控制");
       return;
     }
-    save(removeItems(m, ids), () => {
-      reset();
-      select([]);
-    });
+    save(
+      removeItems(m, ids),
+      () => {
+        reset();
+        select([]);
+      },
+      (next) => editOtherDimensions(next, ids),
+    );
   }
   function begin(next: Tool) {
     if (points.length > 0 && next !== "select") {
@@ -305,7 +382,9 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     startNote: () => {
       reset();
       select([]);
-      setNote({ id: newId(), position: { ...origin }, text: "", height: 3.5 });
+      const id = newId();
+      followNote(id);
+      setNote({ id, position: { ...origin }, text: "", height: 3.5 });
     },
     begin,
     history,
@@ -411,7 +490,15 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
       return;
     }
     const created = es.map((e) => ({ ...e, id: newId() }));
-    save({ ...m, entities: [...m.entities, ...created] }, () => {
+    const constraints =
+      autoConstraints && (tool === "line" || tool === "rectangle")
+        ? [...m.constraints, ...chainConstraints(created)]
+        : m.constraints;
+    if (constraints.length > 512) {
+      setWarning("图页约束数量超出上限");
+      return;
+    }
+    save({ ...m, constraints, entities: [...m.entities, ...created] }, () => {
       reset();
       select([]);
     });
@@ -427,7 +514,7 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
   }
   function pick(p: Point, item?: string, extend = false, scalar?: number, supportId?: string) {
     if (busy || pending.current) return;
-    setWarning("");
+
     if (tool === "circle" && !points.length) centerRef.current = supportId;
     if (tool === "select") {
       select(item ? [item] : [], extend);
@@ -534,10 +621,38 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
         setWarning("指定不同的目标点");
         return;
       }
-      save(transformDrawing(m, selected, tool, points, p, active?.rotation), () => {
-        reset();
-        select([]);
-      });
+      const copy = tool === "copy" || tool === "mirror";
+      if (
+        copy &&
+        (m.dimensions.some((d) => d.frozen && selected.has(d.id)) ||
+          root.views?.some((v) => v.dimensions.some((d) => d.frozen && selected.has(scopedDimension(v.id, d.id)))))
+      ) {
+        setWarning("断连尺寸无法复制");
+        return;
+      }
+      const changed = transformDrawing(m, selected, tool, points, p, active?.rotation);
+      const change = transformPoint(tool, points, p, active?.rotation);
+      const changePaper = (point: Point) => {
+        const local = add(s.center, rotated(mul(point, 1 / s.scale), -(active?.rotation ?? 0)));
+        return mul(rotated(sub(change(local), s.center), active?.rotation ?? 0), s.scale);
+      };
+      changed.sheet = {
+        ...changed.sheet,
+        notes: m.sheet.notes?.flatMap((n) => {
+          if (!selected.has("note:" + n.id)) return [n];
+          const position = changePaper(n.position);
+          const moved = { ...n, scaleFor: undefined, position };
+          return tool === "copy" || tool === "mirror" ? [n, { ...moved, id: newId() }] : [moved];
+        }),
+      };
+      save(
+        changed,
+        () => {
+          reset();
+          select([]);
+        },
+        (next) => editOtherDimensions(next, selected, changePaper, copy),
+      );
       return;
     }
     if (points.length && distance(p, points.at(-1)!) < 1e-7) {
@@ -556,12 +671,11 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     submit(geometry(tool, next, layer.id));
   }
   function back() {
-    setWarning("");
     if (tool === "stretch" && points.length <= 2) select([]);
     setPoints(points.slice(0, -1));
   }
   function enter() {
-    if (disabled) return;
+    if (disabled || dialogOpen) return;
     const text = input.trim().toUpperCase();
     setInput("");
     if (!text) {
@@ -631,6 +745,7 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
       } else if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase()))
         history(e.shiftKey || e.key.toLowerCase() === "y");
       else if (e.key === "F3") setSnap(!snap);
+      else if (e.key === "F11") setTracking(!tracking);
       else if (e.key === "F8") setOrtho(!ortho);
       else if (disabled || e.ctrlKey || e.altKey || e.metaKey) return;
       else if (e.key === "Delete") run("erase");
@@ -672,6 +787,11 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
       <DrawingTree
         documentID={id}
         hover={setHoverView}
+        properties={() => {
+          showInspector(true);
+          useWorkbenchStore.getState().setInspectorTab("properties");
+        }}
+        update={disabled ? undefined : setRevision}
         name={doc.name}
         root={root}
         active={active?.id}
@@ -693,19 +813,21 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
         <WorkbenchCommands
           toolbarAccessory={
             <div className="drawing-layer-tools" role="toolbar" aria-label="图层">
-              <i style={{ background: layer.color }} />
-              <select
-                aria-label="当前图层"
-                disabled={controlsDisabled}
-                value={layer.id}
-                onChange={(e) => setLayerID(e.target.value)}
-              >
-                {root.layers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
+              <label>
+                <i style={{ background: layer.color }} />
+                <select
+                  aria-label="当前图层"
+                  disabled={controlsDisabled}
+                  value={layer.id}
+                  onChange={(e) => setLayerID(e.target.value)}
+                >
+                  {root.layers.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <Button
                 size="small"
                 type="text"
@@ -731,6 +853,7 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
               .map(([key, value]) => ({ name: toolNames[value], display: key + " ↵" })),
             { name: "捕捉", display: "F3" },
             { name: "正交", display: "F8" },
+            { name: "追踪", display: "F11" },
           ]}
         />
       </CommandProvider>
@@ -738,244 +861,302 @@ export function DrawingWorkbench({ view }: { view: DocumentView }) {
     [registry, catalog, sessions, id, toolbars, layer, root.layers, controlsDisabled],
   );
   return (
-    <main className="drawing-workbench cad-workbench" aria-busy={busy || opening} data-version={doc.versionId}>
-      {deck}
-      {structure}
-      {layersOpen && (
-        <DrawingLayers
-          root={root}
-          active={layer}
-          disabled={disabled}
-          close={() => showLayers(false)}
-          apply={(draft, id) => {
-            const finish = () => {
-              showLayers(false);
-              setLayerID(id);
-            };
-            if (draft === root) finish();
-            else void commit("EDIT_DRAWING", draft, finish);
-          }}
-        />
-      )}
-      {note && (
-        <NoteDialog
-          busy={busy}
-          value={note}
-          existing={!!root.sheet.notes?.some((n) => n.id === note.id)}
-          close={() => setNote(undefined)}
-          change={setNote}
-          save={(value) => {
-            const notes = (root.sheet.notes ?? []).filter((n) => n.id !== note.id);
-            if (value) notes.push(value);
-            void commit("EDIT_DRAWING", { ...root, sheet: { ...root.sheet, notes } }, () => setNote(undefined));
-          }}
-        />
-      )}
-      {revision && (
-        <DrawingUpdateDialog
-          root={root}
-          id={id}
-          version={doc.versionId}
-          revisionId={revision}
-          busy={disabled}
-          close={() => setRevision("")}
-          accept={(u) =>
-            void commit(
-              "EDIT_DRAWING",
-              undefined,
-              () => {
-                switchView(editing);
-                setRevision("");
-              },
-              u,
-            )
-          }
-        />
-      )}
-      <DrawingInspector
-        root={root}
-        model={m}
-        selected={selected}
-        select={select}
-        save={save}
-        disabled={controlsDisabled}
-      >
-        <ViewPanel
-          root={root}
-          active={active}
-          busy={busy || opening || !!points.length || dialogOpen}
-          disabled={controlsDisabled}
-          layer={layer}
-          target={support}
-          selected={selected}
-          update={setRevision}
-          change={(views) =>
-            void commit("EDIT_DRAWING", { ...root, views }, () =>
-              switchView(views.some((v) => v.id === editing) ? editing : ""),
-            )
-          }
-        />
-      </DrawingInspector>
-      <div className="drawing-area">
-        <DrawingPlane
-          layout={!!project}
-          placeNote={note ? (position) => setNote({ ...note, position }) : undefined}
-          otherView={(owner, id) => {
-            if (dialogOpen || busy) return;
-            if (tool === "dimension" && inputs.length) {
-              setWarning("同一尺寸的两条边需来自同一视图，按 Esc 后重新选择");
-              return;
-            }
-            activate(owner);
-            reset(tool);
-            select([id]);
-          }}
-          rotation={active?.rotation ?? 0}
-          draftDim={previewDim}
-          supports={supports}
-          underlay={
-            <g transform={`translate(${s.center.x} ${s.center.y}) scale(${1 / s.scale})`}>
-              <PaperGraphics
-                sheet={root.sheet}
-                draft={note}
-                edit={tool === "select" && !controlsDisabled ? setNote : undefined}
-              />
-              {project && (sourceID || mounts.isPending) && (
-                <ProjectionPreview
-                  model={root}
-                  key={doc.versionId}
-                  partID={sourceID}
-                  editing={project === "layout"}
-                  selectedID={active?.id}
-                  busy={disabled}
-                  close={() => setProject(undefined)}
-                  place={(views, selectedID) =>
-                    void commit("EDIT_DRAWING", { ...root, views }, () => {
-                      switchView(selectedID);
-                      setProject(undefined);
-                    })
-                  }
-                />
-              )}
-              {!project && (
-                <Views
-                  root={root}
-                  active={active?.id}
-                  focused={hoverView ?? (tool === "select" && !selected.size ? active?.id : undefined)}
-                  interactive={!dialogOpen && (tool === "dimension" || tool === "select")}
-                  projections={scene.projections}
-                />
-              )}
-            </g>
-          }
-          model={m}
-          tool={tool}
-          points={points}
-          selected={selected}
-          snap={snap}
-          ortho={ortho}
-          fit={fit}
-          cursor={cursor}
-          onCursor={setCursor}
-          pick={dialogOpen ? () => {} : pick}
-          select={select}
-          finish={finish}
-          moveDimension={
-            disabled || dialogOpen
-              ? undefined
-              : (id, position) =>
-                  save({ ...m, dimensions: m.dimensions.map((d) => (d.id === id ? { ...d, position } : d)) }, () =>
-                    select([id]),
+    <main
+      style={{ "--drawing-background": "linear-gradient(" + top + "," + bottom + ")" } as React.CSSProperties}
+      className="drawing-workbench cad-workbench"
+      aria-busy={busy || opening}
+      data-version={doc.versionId}
+    >
+      <WorkbenchLayout
+        lightScene={sceneBackgroundIsLight(sceneSettings)}
+        viewportLabel="二维图页"
+        treeOpen={treeOpen}
+        onTreeChange={showTree}
+        inspectorOpen={inspectorOpen}
+        onInspectorChange={showInspector}
+        commands={deck}
+        tree={structure}
+        inspector={
+          <InspectorTabs
+            documentID={id}
+            canRestore={!controlsDisabled}
+            onRestore={(entry) => void restore(entry.versionId)}
+          >
+            <DrawingInspector
+              root={root}
+              model={m}
+              selected={selected}
+              select={select}
+              save={save}
+              disabled={controlsDisabled}
+            >
+              <ViewPanel
+                select={select}
+                root={root}
+                active={active}
+                busy={busy || opening || !!points.length || dialogOpen}
+                disabled={controlsDisabled}
+                layer={layer}
+                target={support}
+                selected={selected}
+                update={setRevision}
+                change={(views) =>
+                  void commit(
+                    "EDIT_DRAWING",
+                    {
+                      ...root,
+                      views,
+                      sheet: {
+                        ...root.sheet,
+                        notes: root.sheet.notes?.filter(
+                          (n) => !n.scaleFor || views.some((v) => v.id === n.scaleFor),
+                        ),
+                      },
+                    },
+                    () => switchView(views.some((v) => v.id === editing) ? editing : ""),
                   )
-          }
-        />
-        {scene.error ? (
-          <div role="alert" className="drawing-warning">
-            投影加载失败，图纸显示不完整 <button onClick={() => void scene.error?.refetch()}>重试</button>
-          </div>
-        ) : scene.loading ? (
-          <div className="drawing-warning">正在生成投影…</div>
-        ) : (
-          warning && (
-            <div className="drawing-warning" role="alert">
-              {warning}
-            </div>
-          )
-        )}
-      </div>
-      <div className="drawing-command">
-        <b>{project ? "投影" : note ? "文字" : layersOpen ? "图层" : toolNames[tool]}</b>
-        <span role="status">
-          {opening
-            ? "正在打开…"
-            : busy
-              ? "正在提交…"
-              : doc.permission === "VIEWER"
-                ? "只读"
-                : project
-                  ? "点击图页定位或拖动视图，滚轮调整视图比例"
-                  : note
-                    ? "点击图页设置插入点"
-                    : layersOpen
-                      ? ""
-                      : help}
-        </span>
-        {points.length > 0 && (
-          <button onClick={back} disabled={disabled}>
-            <RollbackOutlined aria-hidden /> 回退
-          </button>
-        )}
-        {tool === "line" && points.length >= 3 && (
-          <button onClick={() => finish(true)} disabled={disabled}>
-            闭合
-          </button>
-        )}
-        {tool === "line" && points.length >= 2 && (
-          <button onClick={() => finish()} disabled={disabled}>
-            <CheckOutlined aria-hidden /> 完成
-          </button>
-        )}
-        {previewDim && previewDim.kind !== "ANGLE" && (!inputs[1] || inputs.every((e) => e.kind !== "LINE")) && (
-          <span className="dim-modes">
-            {(
-              (inputs.length === 1 && ["CIRCLE", "ARC"].includes(inputs[0].kind)
-                ? ["D", "R"]
-                : ["A", "X", "Y"]) as Mode[]
-            ).map((k) => (
-              <button
-                key={k}
-                aria-pressed={
-                  k === dimMode ||
-                  (dimMode === "A" &&
-                    ((previewDim.kind === "DIAMETER" && k === "D") || (previewDim.kind === "RADIUS" && k === "R")))
                 }
-                onClick={() => setDimMode(k)}
-              >
-                {{ D: "直径", R: "半径", X: "水平", Y: "竖直", A: "对齐" }[k]}
+              />
+            </DrawingInspector>
+          </InspectorTabs>
+        }
+        status={
+          <div className="drawing-command">
+            <b>{project ? "投影" : note ? "文字" : layersOpen ? "图层" : toolNames[tool]}</b>
+            <span role="status">
+              {opening
+                ? "正在打开…"
+                : busy
+                  ? "正在提交…"
+                  : doc.permission === "VIEWER"
+                    ? "只读"
+                    : project
+                      ? "点击图页定位或拖动视图，滚轮调整视图比例"
+                      : note
+                        ? "点击图页设置插入点"
+                        : layersOpen
+                          ? ""
+                          : help}
+            </span>
+            {points.length > 0 && (
+              <button onClick={back} disabled={disabled}>
+                <RollbackOutlined aria-hidden /> 回退
               </button>
-            ))}
-          </span>
-        )}
-        <input
-          ref={field}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={inputKey}
-          aria-label="命令行"
-          placeholder={tool === "select" ? "命令" : "坐标或数值"}
-          disabled={disabled || dialogOpen}
-        />
+            )}
+            {tool === "line" && points.length >= 3 && (
+              <button onClick={() => finish(true)} disabled={disabled}>
+                闭合
+              </button>
+            )}
+            {tool === "line" && points.length >= 2 && (
+              <button onClick={() => finish()} disabled={disabled}>
+                <CheckOutlined aria-hidden /> 完成
+              </button>
+            )}
+            {previewDim &&
+              previewDim.kind !== "ANGLE" &&
+              (!inputs[1] || inputs.every((e) => e.kind !== "LINE")) && (
+                <span className="dim-modes">
+                  {(
+                    (inputs.length === 1 && ["CIRCLE", "ARC"].includes(inputs[0].kind)
+                      ? ["D", "R"]
+                      : ["A", "X", "Y"]) as Mode[]
+                  ).map((k) => (
+                    <button
+                      key={k}
+                      aria-pressed={
+                        k === dimMode ||
+                        (dimMode === "A" &&
+                          ((previewDim.kind === "DIAMETER" && k === "D") ||
+                            (previewDim.kind === "RADIUS" && k === "R")))
+                      }
+                      onClick={() => setDimMode(k)}
+                    >
+                      {{ D: "直径", R: "半径", X: "水平", Y: "竖直", A: "对齐" }[k]}
+                    </button>
+                  ))}
+                </span>
+              )}
+            <input
+              ref={field}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={inputKey}
+              aria-label="命令行"
+              placeholder={tool === "select" ? "命令" : "坐标或数值"}
+              disabled={disabled || dialogOpen}
+            />
 
-        <span className="drawing-coordinates">
-          <em>X</em> {fmt(cursor.x)}　<em>Y</em> {fmt(cursor.y)}　mm
-        </span>
-        <button aria-pressed={snap} onClick={() => setSnap(!snap)}>
-          <AimOutlined /> 捕捉 <kbd>F3</kbd>
-        </button>
-        <button aria-pressed={ortho} onClick={() => setOrtho(!ortho)}>
-          <BorderOutlined /> 正交 <kbd>F8</kbd>
-        </button>
-      </div>
+            <span className="drawing-coordinates">
+              <em>X</em> {fmt(cursor.x)}　<em>Y</em> {fmt(cursor.y)}　mm
+            </span>
+            <button aria-pressed={snap} onClick={() => setSnap(!snap)}>
+              <AimOutlined /> 捕捉 <kbd>F3</kbd>
+            </button>
+            <button
+              aria-pressed={autoConstraints}
+              title="为连续直线和矩形添加端点重合、水平和垂直约束"
+              onClick={() => setAutoConstraints(!autoConstraints)}
+            >
+              自动约束
+            </button>
+            <button aria-pressed={tracking} onClick={() => setTracking(!tracking)}>
+              追踪 <kbd>F11</kbd>
+            </button>
+            <button aria-pressed={ortho} onClick={() => setOrtho(!ortho)}>
+              <BorderOutlined /> 正交 <kbd>F8</kbd>
+            </button>
+          </div>
+        }
+      >
+        {layersOpen && (
+          <DrawingLayers
+            root={root}
+            active={layer}
+            disabled={disabled}
+            close={() => showLayers(false)}
+            apply={(draft, id) => {
+              const finish = () => {
+                showLayers(false);
+                setLayerID(id);
+              };
+              if (draft === root) finish();
+              else void commit("EDIT_DRAWING", draft, finish);
+            }}
+          />
+        )}
+        {note && (
+          <NoteDialog
+            busy={busy}
+            value={note}
+            existing={!!root.sheet.notes?.some((n) => n.id === note.id)}
+            close={() => setNote(undefined)}
+            change={(value) => {
+              if (value.position !== note.position) followNote(undefined);
+              setNote(value);
+            }}
+            save={(value) => {
+              const notes = (root.sheet.notes ?? []).filter((n) => n.id !== note.id);
+              if (value) notes.push({ ...value, scaleFor: undefined });
+              void commit("EDIT_DRAWING", { ...root, sheet: { ...root.sheet, notes } }, () => setNote(undefined));
+            }}
+          />
+        )}
+        {revision && (
+          <DrawingUpdateDialog
+            root={root}
+            id={id}
+            version={doc.versionId}
+            revisionId={revision}
+            busy={disabled}
+            close={() => setRevision("")}
+            accept={(u) =>
+              void commit(
+                "EDIT_DRAWING",
+                undefined,
+                () => {
+                  switchView(editing);
+                  setRevision("");
+                },
+                u,
+              )
+            }
+          />
+        )}
+        <div className="drawing-area">
+          <DrawingPlane
+            batch={batch}
+            layout={!!project}
+            previewNote={
+              note && note.id === followingNote && note.text
+                ? (position) => setNote({ ...note, position })
+                : undefined
+            }
+            placeNote={
+              note
+                ? (position) => {
+                    followNote(undefined);
+                    setNote({ ...note, position });
+                  }
+                : undefined
+            }
+            otherView={(owner, id) => {
+              if (dialogOpen || busy) return;
+              if (tool === "dimension" && inputs.length) {
+                setWarning("同一尺寸的两条边需来自同一视图，按 Esc 后重新选择");
+                return;
+              }
+              activate(owner);
+              reset(tool);
+              select([id]);
+            }}
+            rotation={active?.rotation ?? 0}
+            draftDim={previewDim}
+            supports={supports}
+            underlay={
+              <g transform={`translate(${s.center.x} ${s.center.y}) scale(${1 / s.scale})`}>
+                <PaperGraphics
+                  sheet={root.sheet}
+                  selected={selected}
+                  hideScales={project === "layout"}
+                  draft={note}
+                  edit={tool === "select" && !controlsDisabled ? setNote : undefined}
+                />
+                {project && (sourceID || mounts.isPending) && (
+                  <ProjectionPreview
+                    model={root}
+                    snap={snap && tracking}
+                    key={doc.versionId}
+                    partID={sourceID}
+                    editing={project === "layout"}
+                    selectedID={active?.id}
+                    busy={disabled}
+                    close={() => setProject(undefined)}
+                    place={(views, selectedID, notes) =>
+                      void commit("EDIT_DRAWING", { ...root, views, sheet: { ...root.sheet, notes } }, () => {
+                        switchView(selectedID);
+                        setProject(undefined);
+                      })
+                    }
+                  />
+                )}
+                {!project && (
+                  <Views
+                    selected={selected}
+                    root={root}
+                    active={active?.id}
+                    focused={hoverView ?? (tool === "select" && !selected.size ? active?.id : undefined)}
+                    interactive={!dialogOpen && (tool === "dimension" || tool === "select")}
+                    projections={scene.projections}
+                  />
+                )}
+              </g>
+            }
+            model={m}
+            tool={tool}
+            points={points}
+            selected={selected}
+            snap={snap}
+            ortho={ortho}
+            tracking={tracking}
+            fit={fit}
+            cursor={cursor}
+            onCursor={setCursor}
+            pick={dialogOpen ? () => {} : pick}
+            select={select}
+            finish={finish}
+            moveDimension={
+              disabled || dialogOpen
+                ? undefined
+                : (id, position) =>
+                    save(
+                      { ...m, dimensions: m.dimensions.map((d) => (d.id === id ? { ...d, position } : d)) },
+                      () => select([id]),
+                    )
+            }
+          />
+        </div>
+      </WorkbenchLayout>
     </main>
   );
 }

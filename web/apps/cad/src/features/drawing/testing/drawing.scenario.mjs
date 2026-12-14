@@ -45,6 +45,18 @@ try {
     dimensions: [d],
     constraints: [{ id: "h", kind: "HORIZONTAL", references: [{ entityId: "line", subElement: "WHOLE" }] }],
   };
+  const { alignPoint, track, dynamicReadout } = await load("precision");
+  const { chainConstraints } = await load("model");
+  assert.deepEqual(alignPoint({ x: 3.1, y: 0.1 }, [origin, a], 0.2).point, { x: 3, y: 0 });
+  assert.deepEqual(track(a, origin, [], 0.1, true, true).point, { x: 0, y: 4 });
+  assert.equal(track({ x: 10, y: 10.01 }, origin, [], 0.1, false, true).guides.length, 1);
+  assert.deepEqual(track(a, origin, [], 0, false, false).point, a);
+  assert.equal(dynamicReadout("rotate", [origin], { x: 0, y: 8 }), "旋转 90°");
+  assert.equal(dynamicReadout("offset", [], a, line), "偏移 4 mm");
+  assert.equal(chainConstraints(geometry("rectangle", [origin, a], "l")).length, 8);
+  const frozen = graphics({ ...m, entities: [], dimensions: [{ ...d, entityId: "", frozen: [line] }] });
+  assert.equal(frozen[0].detached, true);
+  assert.equal(frozen[0].mark.text.value, "20");
   const { dimensionFor } = await load("measure");
   const label = (es, p, mode) => {
     const spec = dimensionFor(es, p, mode);

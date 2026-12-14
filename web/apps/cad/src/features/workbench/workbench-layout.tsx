@@ -4,13 +4,13 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode 
 import { MIN_STRUCTURE_TREE_WIDTH, MAX_STRUCTURE_TREE_WIDTH, useUIPreferences } from "../../state/ui-preferences";
 
 type WorkbenchLayoutProps = {
-  commands: ReactNode; tree: ReactNode; inspector: ReactNode; children: ReactNode; status: ReactNode;
+  viewportLabel?:string;commands: ReactNode; tree: ReactNode; inspector: ReactNode; children: ReactNode; status: ReactNode;
   treeOpen:boolean; onTreeChange:(open:boolean)=>void;
   inspectorOpen: boolean; onInspectorChange: (open: boolean) => void;lightScene?:boolean;
 };
 
 /** Presentation and panel lifecycle only. Model/command ownership stays in Workbench. */
-export function WorkbenchLayout({ commands, tree, inspector, children, status,
+export function WorkbenchLayout({viewportLabel="三维视口", commands, tree, inspector, children, status,
   treeOpen, onTreeChange, inspectorOpen, onInspectorChange,lightScene=false }: WorkbenchLayoutProps) {
   const width = useUIPreferences((state) => state.structureTreeWidth);
   const setWidth = useUIPreferences((state) => state.setStructureTreeWidth);
@@ -110,7 +110,7 @@ export function WorkbenchLayout({ commands, tree, inspector, children, status,
           onLostPointerCapture={(event) => { if (resize.current?.pointerId === event.pointerId) finishResize(true); }} />
         <div className="workbench-tree-content">{tree}</div>
       </aside>
-      <main className="workbench-stage"><section className="viewport-frame" aria-label="三维视口">{children}
+      <main className="workbench-stage"><section className="viewport-frame" aria-label={viewportLabel}>{children}
         {!treeOpen && <Button className="workbench-tree-restore" icon={<MenuUnfoldOutlined />}
           aria-label="展开模型结构" aria-expanded={false} aria-controls={treeId} onClick={() => onTreeChange(true)} />}
         {!inspectorOpen && <Button className="workbench-inspector-toggle" icon={<MenuFoldOutlined />}

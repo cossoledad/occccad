@@ -25,6 +25,8 @@ type DrawingModel struct {
 	Constraints      []DrawingConstraint `json:"constraints"`
 }
 type DrawingNote struct {
+	ScaleFor string       `json:"scaleFor,omitempty"`
+	Align    string       `json:"align,omitempty"`
 	ID       string       `json:"id"`
 	Position SketchPoint2 `json:"position"`
 	Text     string       `json:"text"`
@@ -62,12 +64,14 @@ type DrawingEntity struct {
 	EndAngle   float64       `json:"endAngle"`
 }
 type DrawingDimension struct {
-	SecondID string       `json:"secondId,omitempty"`
-	ID       string       `json:"id"`
-	LayerID  string       `json:"layerId"`
-	EntityID string       `json:"entityId"`
-	Kind     string       `json:"kind"`
-	Position SketchPoint2 `json:"position"`
+	// Detached inputs are editor-only snapshots, never live geometry or printable dimensions.
+	Frozen   []DrawingEntity `json:"frozen,omitempty"`
+	SecondID string          `json:"secondId,omitempty"`
+	ID       string          `json:"id"`
+	LayerID  string          `json:"layerId"`
+	EntityID string          `json:"entityId"`
+	Kind     string          `json:"kind"`
+	Position SketchPoint2    `json:"position"`
 }
 type DrawingConstraint struct {
 	ID         string             `json:"id"`
@@ -132,7 +136,10 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		return invalid("title or note count")
 	}
 	for _, n := range m.Sheet.Notes {
-		if !claim(n.ID) || !validDrawingPoint(n.Position) || !(n.Height >= 1 && n.Height <= 50) || strings.TrimSpace(n.Text) == "" || !validPaperText(n.Text, 200) {
+		if n.ScaleFor != "" && !drawingID.MatchString(n.ScaleFor) {
+			return invalid("scale note")
+		}
+		if (n.Align != "" && n.Align != "left" && n.Align != "center" && n.Align != "right") || !claim(n.ID) || !validDrawingPoint(n.Position) || !(n.Height >= 1 && n.Height <= 50) || strings.TrimSpace(n.Text) == "" || !validPaperText(n.Text, 200) {
 			return invalid("paper note")
 		}
 	}
@@ -189,7 +196,7 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		sketch.Entities = append(sketch.Entities, SketchEntity{ID: e.ID, Kind: e.Kind, Role: "PROFILE", Point: e.Point, Start: e.Start, End: e.End, Center: e.Center, Radius: e.Radius, StartAngle: e.StartAngle, EndAngle: e.EndAngle})
 	}
 	for _, d := range m.Dimensions {
-		if !claim(d.ID) || !layers[d.LayerID] || !validDrawingPoint(d.Position) {
+		if len(d.Frozen) > 0 || !claim(d.ID) || !layers[d.LayerID] || !validDrawingPoint(d.Position) {
 			return invalid("dimension identity or placement")
 		}
 	}

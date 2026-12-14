@@ -1,6 +1,9 @@
+import { alignPoint, type Guide } from "./precision";
+import { type PaperNote, fmt } from "./model";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
-import { Alert, Button, Checkbox, InputNumber, Radio, Spin } from "antd";
+import { Button, Checkbox, InputNumber, Radio, Spin } from "antd";
+import { useOperationFailureNotification } from "../../cad/command/operation-feedback";
 import { RotateLeftOutlined, RotateRightOutlined } from "@ant-design/icons";
 import { useQueries } from "@tanstack/react-query";
 import { projectionQuery, Views, usePartHead, useProjections } from "./view-scene";
@@ -9,8 +12,9 @@ import { paper, newId, rotated, add, sub, mul, type DrawingView, type Drawing, t
 
 type Props = {
   model: Drawing;
+  snap: boolean;
   close: () => void;
-  place: (views: DrawingView[], id: string) => void;
+  place: (views: DrawingView[], id: string, notes: PaperNote[]) => void;
   busy: boolean;
   partID?: string;
   editing: boolean;
@@ -31,11 +35,13 @@ function bounds(v: DrawingView, p: Projection) {
   return { center, w: (c * b.width + s * b.height) * v.scale, h: (s * b.width + c * b.height) * v.scale };
 }
 
-export function ProjectionPreview({ model, close, place, busy, partID, editing, selectedID }: Props) {
+export function ProjectionPreview({ model, snap, close, place, busy, partID, editing, selectedID }: Props) {
   const [mode, setMode] = useState<Direction | "THREE">("FRONT");
   const [selected, select] = useState(editing ? selectedID : undefined);
   const [patches, update] = useState<Record<string, Draft>>({});
   const [ids] = useState(() => [newId(), newId(), newId()]);
+  const [noteIDs] = useState(() => [newId(), newId(), newId()]);
+  const [guides, setGuides] = useState<Guide[]>([]);
   const drag = useRef<Drag | undefined>(undefined);
   const [width, height] = paper(model.sheet);
   const first = model.views?.[0];
@@ -75,10 +81,31 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
     const p = projections.get(v.direction);
     return p ? [{ v, ...bounds(v, p) }] : [];
   });
-  const overflow = boxes.some(
-    ({ center, w, h }) => 2 * Math.abs(center.x) + w > width || 2 * Math.abs(center.y) + h > height,
-  );
-  const message = String(failure?.error);
+  useOperationFailureNotification(failure?.error, "生成投影", { retry: () => void failure?.refetch() });
+  const labels = boxes.flatMap(({ v, center, h }, i) => {
+    const previous = model.sheet.notes?.find((n) => n.scaleFor === v.id);
+    if (editing && !previous) return [];
+    return [
+      {
+        id: previous?.id ?? noteIDs[i],
+        scaleFor: v.id,
+        text: v.scale >= 1 ? fmt(v.scale) + ":1" : "1:" + fmt(1 / v.scale),
+        align: "center" as const,
+        height: 3.5,
+        position: { x: center.x, y: center.y - h / 2 - 8 },
+      },
+    ];
+  });
+  const notes = [...(model.sheet.notes ?? []).filter((n) => !labels.some((l) => l.id === n.id)), ...labels];
+  function locate(e: PointerEvent<SVGRectElement>, v: DrawingView, raw: Point) {
+    const matrix = e.currentTarget.getScreenCTM()!;
+    const tolerance = 7 / Math.hypot(matrix.a, matrix.b);
+    const others = all.filter((a) => a.id !== v.id);
+    const anchors = others.map((a) => a.position).concat({ x: 0, y: 0 });
+    const aligned = alignPoint(raw, anchors, snap && !e.altKey ? tolerance : 0);
+    setGuides(aligned.guides);
+    patch(v, { position: aligned.point });
+  }
   function patch(v: DrawingView, fields: Partial<Draft>) {
     if (busy) return;
     select(v.id);
@@ -97,6 +124,7 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
     return { x, y };
   }
   function cancel() {
+    setGuides([]);
     const d = drag.current;
     if (!d) return;
     drag.current = undefined;
@@ -122,7 +150,7 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
         confirmLoading={busy}
         confirmDisabled={!ready || !active || all.length > 12 || busy}
         onConfirm={() => {
-          if (ready && active && !busy) place(all, active.id);
+          if (ready && active && !busy) place(all, active.id, notes);
         }}
       >
         <div className="drawing-projection-layout">
@@ -142,7 +170,7 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
                 }}
                 options={[
                   ...Object.entries(directions).map(([value, label]) => ({ value, label })),
-                  { label: "三视图", value: "THREE" },
+                  { label: "三视图", value: "THREE", disabled: (model.views?.length ?? 0) > 9 },
                 ]}
               />
             )}
@@ -220,28 +248,8 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
                 </Checkbox>
               </>
             )}
-            {all.length > 12 ? (
-              <Alert type="warning" title="每张图纸最多放置 12 个视图" />
-            ) : (
-              overflow && <Alert type="warning" title="超出纸边的部分会被 PDF 裁切" />
-            )}
           </section>
-
-          {failure ? (
-            <Alert
-              type="warning"
-              title={
-                message.includes("BODY_SCOPE")
-                  ? "零件中没有可投影的可见实体"
-                  : message.includes("NOT_UPDATED")
-                    ? "请先修复零件中失效的特征"
-                    : "无法生成投影，请检查来源零件"
-              }
-              action={<Button onClick={() => void failure.refetch()}>重试</Button>}
-            />
-          ) : !ready ? (
-            <Spin />
-          ) : null}
+          {!ready && !failure && <Spin />}
         </div>
       </CommandDialog>
       {ready && (
@@ -255,12 +263,36 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
             onPointerDown={(e) => {
               if (active && !e.button) {
                 e.stopPropagation();
-                patch(active, { position: point(e) });
+                locate(e, active, point(e));
               }
             }}
           />
           <Views root={{ ...model, views: all }} showPaper projections={projections} />
 
+          {labels.map((n) => (
+            <text
+              key={n.id}
+              x={n.position.x}
+              y={-n.position.y}
+              transform="scale(1 -1)"
+              textAnchor="middle"
+              fontSize={n.height}
+              fill="#233851"
+              pointerEvents="none"
+            >
+              {n.text}
+            </text>
+          ))}
+          {guides.map(({ from, to }, i) => (
+            <path
+              key={i}
+              stroke="#078579"
+              strokeDasharray="6 3"
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="none"
+              d={`M${from.x} ${from.y}L${to.x} ${to.y}`}
+            />
+          ))}
           {boxes.map(({ v, center, w, h }) => (
             <rect
               key={v.id}
@@ -285,11 +317,13 @@ export function ProjectionPreview({ model, close, place, busy, partID, editing, 
               }}
               onPointerMove={(e) => {
                 const d = drag.current;
-                if (d?.pointer === e.pointerId)
-                  patch(d.view, { position: add(d.view.position, sub(point(e), d.start)) });
+                if (d?.pointer === e.pointerId) locate(e, d.view, add(d.view.position, sub(point(e), d.start)));
               }}
               onPointerUp={(e) => {
-                if (drag.current?.pointer === e.pointerId) drag.current = undefined;
+                if (drag.current?.pointer === e.pointerId) {
+                  drag.current = undefined;
+                  setGuides([]);
+                }
               }}
               onPointerCancel={cancel}
               onLostPointerCapture={cancel}

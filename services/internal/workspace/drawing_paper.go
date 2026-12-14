@@ -43,7 +43,7 @@ func emitPaper(w drawingWriter, s DrawingSheet) error {
 			x    float64
 			text string
 		}{{-176, "TITLE"}, {-56, "SCALE"}, {-21, "SIZE"}} {
-			if err := w.text(point(r+label.x, b+12), label.text, 2.5); err != nil {
+			if err := w.text(point(r+label.x, b+12), label.text, 2.5, ""); err != nil {
 				return err
 			}
 		}
@@ -52,7 +52,7 @@ func emitPaper(w drawingWriter, s DrawingSheet) error {
 			text string
 		}{{-176, s.Title}, {-56, ratio}, {-21, s.Format}} {
 			if label.text != "" {
-				if err := w.text(point(r+label.x, b+4), label.text, 3.5); err != nil {
+				if err := w.text(point(r+label.x, b+4), label.text, 3.5, ""); err != nil {
 					return err
 				}
 			}
@@ -63,7 +63,7 @@ func emitPaper(w drawingWriter, s DrawingSheet) error {
 			return err
 		}
 		for _, n := range s.Notes {
-			if err := w.text(point(n.Position.X, n.Position.Y), n.Text, n.Height); err != nil {
+			if err := w.text(point(n.Position.X, n.Position.Y), n.Text, n.Height, n.Align); err != nil {
 				return err
 			}
 		}

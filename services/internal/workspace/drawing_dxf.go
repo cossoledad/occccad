@@ -140,7 +140,15 @@ func (w *sheetDXF) finish() ([]byte, error) {
 	return b.Bytes(), err
 }
 
-func (w *sheetDXF) text(p SketchPoint2, value string, h float64) error {
-	_, err := w.drawing.Text(value, p.X, p.Y, 0, h/w.scale)
+func (w *sheetDXF) text(p SketchPoint2, value string, h float64, align string) error {
+	t, err := w.drawing.Text(value, p.X, p.Y, 0, h/w.scale)
+	if err == nil {
+		switch align {
+		case "center":
+			t.Anchor(entity.CENTER_BASE)
+		case "right":
+			t.Anchor(entity.RIGHT_BASE)
+		}
+	}
 	return err
 }

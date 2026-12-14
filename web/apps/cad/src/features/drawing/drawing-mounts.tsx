@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
-import { Button, Popconfirm } from "antd";
-import { LinkOutlined, FileTextOutlined, DisconnectOutlined } from "@ant-design/icons";
+import { App } from "antd";
+import { LinkOutlined, FileTextOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useAppNavigation, useNavigationIntent } from "../../app/navigation";
@@ -41,6 +41,7 @@ export function useDrawingBranch(doc?: DocumentSummary) {
   const client = useQueryClient(),
     navigate = useAppNavigation(),
     feedback = useOperationFeedback();
+  const { modal } = App.useApp();
   return useMemo<SpecificationTreeNode | undefined>(() => {
     if (!part || !mounts.data?.length) return;
     const editable = part.permission === "OWNER" || part.permission === "EDITOR";
@@ -61,34 +62,20 @@ export function useDrawingBranch(doc?: DocumentSummary) {
       children: items.map((m) => ({
         key: "drawing/" + m.id,
         icon: <LinkOutlined />,
-        title: (
-          <span
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <Button
-              size="small"
-              type="link"
-              style={{ paddingInline: 0, maxWidth: 175 }}
-              title={m.name}
-              onClick={() => void navigate("/documents/" + m.id)}
-            >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{m.name}</span>
-            </Button>
-            {editable && (
-              <Popconfirm
-                title="仅取消挂载，保留工程图？"
-                okText="取消挂载"
-                cancelText="返回"
-                onConfirm={() => remove(m.id)}
-              >
-                <Button type="text" size="small" aria-label={"取消挂载 " + m.name} icon={<DisconnectOutlined />} />
-              </Popconfirm>
-            )}
-          </span>
-        ),
+        hideProperties: true,
+        openDocument: () => void navigate("/documents/" + m.id),
+        title: <span title={m.name}>{m.name}</span>,
+        detachDocument: editable
+          ? () =>
+              modal.confirm({
+                title: "仅取消挂载，保留工程图？",
+                content: m.name,
+                okText: "取消挂载",
+                cancelText: "返回",
+                onOk: () => remove(m.id),
+              })
+          : undefined,
       })),
     };
-  }, [part, mounts.data, navigate, client, feedback]);
+  }, [part, mounts.data, navigate, client, feedback, modal]);
 }

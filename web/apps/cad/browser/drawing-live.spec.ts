@@ -94,7 +94,13 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await expect(plane.locator("[data-frame]")).toContainText("1:2");
   await button("文字").click();
   await dialog.getByLabel("文字内容").fill("去毛刺");
+  await dialog.getByLabel("文字对齐").selectOption("center");
+  await expect(plane.locator("[data-text-boundary]")).toHaveCount(1);
   const bounds = (await plane.boundingBox())!;
+  const boundary = plane.locator("[data-text-boundary]");
+  const initial = (await boundary.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width * 0.35, bounds.y + bounds.height * 0.22);
+  await expect.poll(async () => (await boundary.boundingBox())!.x).toBeLessThan(initial.x - 20);
   await page.mouse.click(bounds.x + bounds.width * 0.35, bounds.y + bounds.height * 0.22);
   await change("note", () => dialog.getByRole("button", { name: /确\s*定/ }).click());
   const reload = Date.now();
@@ -104,11 +110,28 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await expect(plane.getByText("Ø30")).toBeVisible();
   await expect(root.getByLabel("纸张")).toHaveValue("A3");
   await expect(plane.getByText("去毛刺")).toBeVisible();
+  await expect(plane.getByText("去毛刺")).toHaveAttribute("text-anchor", "middle");
+  await expect(root.locator(".workbench-ribbon").getByLabel("图层管理")).toBeVisible();
+  await root.getByText("历史", { exact: true }).click();
+  await root.getByText("属性", { exact: true }).click();
   await button("图层管理").click();
   await expect(dialog.getByLabel("线宽")).toHaveValue("0.7");
   await dialog.getByRole("button", { name: /取\s*消/ }).click();
   await expect(root.getByRole("button", { name: /打印|导出/ })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("drawing.png") });
+  // Both paper text and dimension graphics participate in a selection window.
+  for (const label of ["去毛刺", "Ø30"]) {
+    const item = plane.getByText(label, { exact: true });
+    const box = (await item.boundingBox())!;
+    await page.mouse.move(box.x + box.width + 4, box.y - 4);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 4, box.y + box.height + 4, { steps: 5 });
+    await page.mouse.up();
+    await change("erase " + label, () => page.keyboard.press("Delete"));
+    await expect(item).toHaveCount(0);
+    await change("undo erase", () => root.getByLabel("撤销").click());
+    await expect(item).toBeVisible();
+  }
   const mismatch = page.waitForResponse(
     (r) => r.url().endsWith("/api/exchange/exports") && r.request().method() === "POST",
   );
@@ -252,9 +275,19 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await edit(() => click(32, -10));
   await expect(plane.getByText("90°", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("drawing-tools.png") });
+  await page.keyboard.press("Escape");
+  await button("自动约束").click();
+  await edit(() => run("L", "-90,-50", "-50,-50", "-50,-32", ""));
+  const kinds = await page.evaluate(async () => {
+    const { restApi } = await import("/src/api.ts");
+    return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!.constraints.map(
+      (c) => c.kind,
+    );
+  });
+  expect(kinds.sort()).toEqual(["COINCIDENT", "HORIZONTAL", "VERTICAL"]);
 });
 
-test("零件投影预览、挂载、三视图补绘与改孔后更新修复", async ({ page }, info) => {
+test("零件投影预览、挂载、三视图补绘与改孔后更新与断连", async ({ page }, info) => {
   const login = await page.request.post("/api/auth/login", {
     data: {
       email: process.env.OCCCCAD_ADMIN_EMAIL ?? "admin@occccad.local",
@@ -325,7 +358,7 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新修复", as
   await expect(svg.locator('[data-projection="FRONT"] path').last()).toHaveAttribute("d", /A10 10/);
   await dialog.getByText("三视图").click();
   await expect(svg.locator("[data-view]")).toHaveCount(3);
-  await expect(svg.locator('[data-projection="LEFT"] path').first()).toHaveAttribute("d", /M/);
+  await expect(svg.locator('[data-projection="LEFT"] path[data-ink]').first()).toHaveAttribute("d", /M/);
   await page.screenshot({ path: info.outputPath("projection.png") });
   expect(calls).toBe(3);
   await dialog.getByText("显示隐藏线").click();
@@ -407,9 +440,63 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新修复", as
   await bore();
   await root.getByText("添加同心圆").click();
   await expect(plane.locator(".item:not([data-support]),.chosen:not([data-support])")).toHaveCount(2);
+  await expect(plane).toHaveAttribute("data-strokes", "gpu");
   await page.screenshot({ path: info.outputPath("placed.png") });
+  // Integrate pixel coverage across the first straight edge in the active view.
+  const sampleStroke = () =>
+    plane.evaluate((svg) => {
+      const canvas = svg.querySelector("canvas")!;
+      const gl = canvas.getContext("webgl2")!;
+      const rect = canvas.getBoundingClientRect();
+      const line = svg.querySelector<SVGPathElement>(
+        ".item[data-support=LINE] path, .chosen[data-support=LINE] path",
+      )!;
+      const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM()!);
+      const width = line.getBoundingClientRect().width > 10 ? 1 : 11;
+      const height = 12 - width;
+      const samples = new Uint8Array(44);
+      gl.readPixels(
+        Math.floor(p.x - rect.left) - Math.floor(width / 2),
+        Math.floor(rect.bottom - p.y) - Math.floor(height / 2),
+        width,
+        height,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        samples,
+      );
+      return {
+        x: p.x,
+        y: p.y,
+        coverage: samples.filter((_, i) => i % 4 === 3).reduce((a, b) => a + b, 0) / 255,
+        length: line.getBoundingClientRect().width + line.getBoundingClientRect().height,
+      };
+    });
+  const before = await sampleStroke();
+  expect(before.coverage).toBeGreaterThan(0.8);
+  await page.mouse.move(before.x, before.y);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -120);
+  await expect.poll(async () => (await sampleStroke()).length).toBeGreaterThan(before.length * 1.5);
+  expect(Math.abs((await sampleStroke()).coverage - before.coverage)).toBeLessThan(0.55);
+  await root.getByRole("button", { name: "适合图纸", exact: true }).click();
 
   await expect(root.getByText("挂载到来源零件")).toBeHidden();
+  await page.keyboard.press("Escape");
+  // One window includes annotations owned by different view frames.
+  const windowBounds = (await plane.boundingBox())!;
+  await page.mouse.move(windowBounds.x + 5, windowBounds.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(windowBounds.x + windowBounds.width - 5, windowBounds.y + windowBounds.height - 5, {
+    steps: 5,
+  });
+  await page.mouse.up();
+  await expect(plane.locator("[data-dimension]")).toHaveCount(3);
+  await expect(plane.locator("[data-note]")).toHaveCount(3);
+  await page.keyboard.press("Delete");
+  await expect(plane.locator("[data-dimension],[data-note]")).toHaveCount(0);
+  await root.getByLabel("撤销").click();
+  await expect(plane.locator("[data-dimension]")).toHaveCount(3);
+  await expect(plane.locator("[data-note]")).toHaveCount(3);
+  await expect(root).toHaveAttribute("aria-busy", "false");
   const change = async (remove: boolean) =>
     page.evaluate(
       async ({ partID, sketchId, remove }) => {
@@ -428,6 +515,9 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新修复", as
     );
   await change(false);
   await root.getByLabel("检查来源更新").click();
+  await expect(tree.getByLabel("待更新")).toBeVisible();
+  await tree.locator("[data-tree-key=part]").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "属性…" }).click();
   await root.getByText("预览更新").click();
   await expect(dialog.getByText("Ø24", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/Ø20 → Ø24 mm/)).toBeVisible();
@@ -442,26 +532,20 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新修复", as
   await change(true);
   await root.getByLabel("检查来源更新").click();
   await root.getByText("预览更新").click();
-  await expect(dialog.getByRole("button", { name: "接受更新" })).toBeDisabled();
-  const replacement = dialog.getByRole("button", { name: /选择替代边/ }).first();
-  await expect(replacement).toBeVisible();
-  await replacement.evaluate(async (node) => {
-    const animations = node.closest('[role="dialog"]')!.getAnimations({ subtree: true });
-    await Promise.allSettled(
-      animations.filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished),
-    );
-  });
-  const hit = await replacement.evaluate((el) => {
-    const path = el as SVGPathElement;
-    const { x, y } = path.getPointAtLength(path.getTotalLength() / 4).matrixTransform(path.getScreenCTM()!);
-    return { x, y, onPath: document.elementFromPoint(x, y) === path };
-  });
-  expect(hit.onPath).toBeTruthy();
-  await page.mouse.click(hit.x, hit.y);
+  await expect(dialog.getByText(/断连对象不出图/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /选择替代边/ })).toHaveCount(0);
   await dialog.getByText("接受更新").click();
   await expect(dialog).toBeHidden();
-  await expect(plane.getByText("Ø8")).toBeVisible();
-  await page.goto("/documents/" + partID);
+  await expect(plane.getByText("Ø24")).toBeVisible();
+  await expect(plane.locator("[data-detached=true]")).toHaveCount(2);
+  await expect(tree.getByLabel("已断连")).toHaveCount(1);
+  await root.getByRole("button", { name: "2 项断连 · 不出图" }).click();
+  await expect(plane.locator(".chosen[data-detached=true]")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await page.screenshot({ path: info.outputPath("detached.png") });
+  await tree.locator("[data-tree-key=part]").click();
+  await expect(page).toHaveURL(new RegExp(id + "$"));
+  await tree.locator("[data-tree-key=part]").dblclick();
   const branch = page.locator('[data-tree-key="drawings/' + partID + '"]');
   const mounted = page.locator('[data-tree-key="drawing/' + id + '"]');
   async function expand() {
@@ -471,13 +555,16 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新修复", as
   }
   await expand();
   await mounted.getByTitle(name + " 工程图").click();
-  await expect(plane.getByText("Ø8")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(partID + "$"));
+  await expect(mounted).toHaveAttribute("aria-selected", "true");
+  await mounted.getByTitle(name + " 工程图").dblclick();
+  await expect(plane.getByText("Ø24")).toBeVisible();
   await root.getByLabel("图层管理").click();
   await dialog.getByLabel("隐藏投影轮廓").click();
   await dialog.getByRole("button", { name: /确\s*定/ }).click();
   await expect(dialog).toBeHidden();
   await expect(plane.locator("[data-support]")).toHaveCount(0);
-  await expect(plane.getByText("Ø8")).toBeVisible();
+  await expect(plane.getByText("Ø24")).toBeVisible();
   await root.getByLabel("图层管理").click();
   await dialog.getByLabel("显示投影轮廓").click();
   await dialog.getByRole("button", { name: /确\s*定/ }).click();
@@ -500,7 +587,7 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新修复", as
     "transform",
     /rotate\(90\) scale\(0.5\)/,
   );
-  await expect(plane.getByText("Ø8")).toBeVisible();
+  await expect(plane.getByText("Ø24")).toBeVisible();
   await root.getByRole("button", { name: "撤销", exact: true }).click();
   await expect(plane.locator('[data-projection="FRONT"]')).toHaveAttribute("transform", /rotate\(0\) scale\(1\)/);
 });

@@ -1,6 +1,9 @@
+import { StrokeLayer, pixels } from "./stroke";
+import { dimensionHitTarget, annotationWindow, dynamicReadout, track, alignPoint, type Guide } from "./precision";
 import { CadIcon } from "../../cad/overlay/cad-icons";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
+  fmt,
   type Drawing,
   type Entity,
   type Point,
@@ -11,7 +14,6 @@ import {
   mul,
   anchor,
   geometry,
-  fmt,
   paper,
   type Dimension,
   distance,
@@ -22,8 +24,10 @@ import { groupTools, transformEntity, offsetEntity } from "./modify";
 import { snapPoint, windowSelection } from "./picking";
 
 type Props = {
+  batch: Float32Array;
   layout?: boolean;
   placeNote?: (at: Point) => void;
+  previewNote?: (at: Point) => void;
   otherView?: (view: string, id: string) => void;
 
   draftDim?: Dimension;
@@ -36,6 +40,7 @@ type Props = {
   selected: Set<string>;
   snap: boolean;
   ortho: boolean;
+  tracking: boolean;
   fit: number;
   cursor: Point;
   onCursor: (p: Point) => void;
@@ -59,7 +64,7 @@ function MarkView({ mark, hit, rotation = 0 }: { rotation?: number; mark: Mark; 
     t = mark.text;
   return (
     <>
-      <path d={d} />
+      <path d={d} vectorEffect="non-scaling-stroke" />
       {hit && (
         <path
           d={d}
@@ -107,30 +112,33 @@ const DrawingObjects = memo(function DrawingObjects({
   const annotated = new Set(model.dimensions.filter((d) => visible.has(d.id)).map((d) => d.entityId));
   return (
     <>
-      {items.map(({ id, mark, layer }) => {
+      {items.map(({ id, mark, layer, detached }) => {
         const moving = placement?.id === id;
         const dim = moving ? model.dimensions.find((d) => d.id === id) : undefined;
-        const source = dim && entities.get(dim.entityId);
+        const source = dim?.frozen?.[0] ?? (dim && entities.get(dim.entityId));
         if (dim && source && placement)
           mark = dimensionMark(
             source,
             { ...dim, position: placement.position },
             model.sheet.scale,
-            entities.get(dim.secondId ?? ""),
+            dim.frozen?.[1] ?? entities.get(dim.secondId ?? ""),
           );
         const chosen = moving || selected.has(id);
         return (
           <g
             key={id}
             data-item={id}
-            data-dimension={mark.text ? true : undefined}
+            data-detached={detached || undefined}
+            data-dimension={mark.text ? id : undefined}
+            ref={mark.text ? dimensionHitTarget(mark.strokes) : undefined}
             className={chosen ? "chosen" : "item"}
             style={mark.text ? { cursor: "move" } : undefined}
-            color={chosen ? "#1269ef" : layer.color}
+            color={chosen ? "#1269ef" : detached ? "#bc4924" : layer.color}
             stroke="currentColor"
-            strokeWidth={Math.max(chosen ? 2 / zoom : 1 / zoom, layer.width / model.sheet.scale)}
-            strokeDasharray={layer.dashed ? [4 / model.sheet.scale, 2 / model.sheet.scale].join(" ") : undefined}
+            strokeWidth={Math.max(chosen ? 2 : 1, pixels(layer.width))}
+            strokeDasharray={layer.dashed ? [8, 4].join(" ") : undefined}
           >
+            {detached && <title>已断连 · 不参与出图</title>}
             <MarkView rotation={rotation} mark={mark} hit={11} />
           </g>
         );
@@ -198,7 +206,7 @@ export const SupportTargets = memo(function SupportTargets({
           className={selected.has(e.id) ? "chosen" : "item"}
           color={selected.has(e.id) ? "#1269ef" : "transparent"}
           stroke="currentColor"
-          strokeWidth={0.6 / scale}
+          strokeWidth={2}
         >
           <MarkView mark={entityMark(e, scale)} hit={11} />
         </g>
@@ -207,8 +215,10 @@ export const SupportTargets = memo(function SupportTargets({
   );
 });
 export function DrawingPlane({
+  batch,
   layout,
   placeNote,
+  previewNote,
   otherView,
   draftDim,
   supports,
@@ -220,6 +230,7 @@ export function DrawingPlane({
   selected,
   snap,
   ortho,
+  tracking,
   fit,
   cursor,
   onCursor,
@@ -234,6 +245,8 @@ export function DrawingPlane({
     [factor, setFactor] = useState(1);
   const [hint, setHint] = useState(""),
     [box, setBox] = useState<[Point, Point]>();
+  const acquired = useRef<Point[]>([]);
+  const [guides, setGuides] = useState<Guide[]>([]);
   const [placement, setPlacement] = useState<{ id: string; position: Point }>();
   const drag = useRef<Drag | undefined>(undefined);
   const s = model.sheet,
@@ -291,7 +304,9 @@ export function DrawingPlane({
   useEffect(() => {
     release();
     setHint("");
-  }, [tool, snap, model]);
+    setGuides([]);
+    acquired.current = [];
+  }, [tool, snap, tracking, model, !!placeNote, !!previewNote]);
   function xy(e: { clientX: number; clientY: number }) {
     const rect = ref.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -305,11 +320,38 @@ export function DrawingPlane({
         : undefined;
     centerRef.current = tool === "circle" && !points.length ? found?.supportId : undefined;
     setHint(centerRef.current ? "关联圆心" : (found?.label ?? ""));
-    if (found) return found.point;
+    if (found) {
+      setGuides([]);
+      if (tracking)
+        acquired.current = [found.point, ...acquired.current.filter((q) => distance(q, found.point) > 1e-7)].slice(
+          0,
+          6,
+        );
+      return found.point;
+    }
+    if (["select", "erase", "extend", "trim"].includes(tool)) return p;
     const a = points.at(-1);
-    if (ortho && a && ["line", "move", "copy"].includes(tool))
-      p = Math.abs(p.x - a.x) > Math.abs(p.y - a.y) ? { ...p, y: a.y } : { ...p, x: a.x };
-    return p;
+    const aligned = track(
+      p,
+      a,
+      snap && tracking ? acquired.current : [],
+      tracking ? 6 / zoom : 0,
+      ortho && !!a && ["line", "move", "copy", "mirror", "stretch"].includes(tool),
+      tracking,
+    );
+    setGuides(aligned.guides);
+    return aligned.point;
+  }
+  function notePoint(at: Point, alt: boolean) {
+    const raw = { x: ((at.x - center.x) * s.scale) / zoom, y: ((center.y - at.y) * s.scale) / zoom };
+    const result = alignPoint(
+      raw,
+      [origin, ...(model.sheet.notes ?? []).map((n) => n.position)],
+      snap && tracking && !alt ? (7 * s.scale) / zoom : 0,
+    );
+    const local = (p: Point) => add(s.center, rotated(mul(p, 1 / s.scale), -rotation));
+    setGuides(result.guides.map(({ from, to }) => ({ from: local(from), to: local(to) })));
+    return result.point;
   }
   function down(e: PointerEvent<SVGSVGElement>) {
     if (!e.currentTarget.contains(e.target as Node) || drag.current || e.button > 1) return;
@@ -317,7 +359,8 @@ export function DrawingPlane({
     if (e.button === 0) {
       if (layout) return;
       if (placeNote) {
-        placeNote({ x: ((at.x - center.x) * s.scale) / zoom, y: ((center.y - at.y) * s.scale) / zoom });
+        placeNote(notePoint(at, e.altKey));
+        setGuides([]);
         return;
       }
       const target = e.target as Element;
@@ -360,6 +403,7 @@ export function DrawingPlane({
     if (d?.dimension && d.id && distance(at, d.at) > 3) {
       setPlacement({ id: d.id, position: add(d.dimension, sub(world(at), d.start)) });
     } else setPlacement(undefined);
+    if (previewNote) previewNote(notePoint(at, e.altKey));
     if (!layout && !placeNote) onCursor(locate(at));
   }
   function up(e: PointerEvent<SVGSVGElement>) {
@@ -372,13 +416,16 @@ export function DrawingPlane({
       moveDimension?.(d.id, add(d.dimension, sub(world(at), d.start)));
     } else if (tool === "select" && !d.id && distance(at, d.at) > 3) {
       select(
-        windowSelection(
-          rotation
-            ? visible.map((e) => transformEntity("rotate", [origin], rotated({ x: 1, y: 0 }, rotation), e))
-            : visible,
-          rotated(d.start, rotation),
-          rotated(world(at), rotation),
-        ),
+        [
+          ...annotationWindow(e.currentTarget, d.at, at),
+          ...windowSelection(
+            rotation
+              ? visible.map((e) => transformEntity("rotate", [origin], rotated({ x: 1, y: 0 }, rotation), e))
+              : visible,
+            rotated(d.start, rotation),
+            rotated(world(at), rotation),
+          ),
+        ],
         d.extend,
       );
     } else pick(locate(at), d.id, d.extend, undefined, centerRef.current);
@@ -393,6 +440,7 @@ export function DrawingPlane({
     if (offset) drafts.push(offset);
   }
   const windowBox = tool === "stretch" && points.length === 1 ? [pixel(points[0]), pixel(cursor)] : box;
+  const readout = dynamicReadout(tool, points, cursor, target);
   const at = pixel(cursor),
     zero = pixel(origin);
   return (
@@ -435,6 +483,16 @@ export function DrawingPlane({
           strokeWidth={1 / zoom}
           className="paper-shadow"
         />
+      </g>
+      {!!batch.length && !layout && (
+        <StrokeLayer data={batch} w={size.x} h={size.y} x={center.x} y={center.y} z={zoom / s.scale} />
+      )}
+      <g
+        transform={`translate(${center.x} ${center.y}) scale(${zoom} ${-zoom}) translate(${-s.center.x} ${-s.center.y})`}
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
         {underlay}
         {!layout && (
           <>
@@ -452,8 +510,8 @@ export function DrawingPlane({
                 pointerEvents="none"
                 color="#1473dc"
                 stroke="currentColor"
-                strokeWidth={1.6 / zoom}
-                strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+                strokeWidth={1.6}
+                strokeDasharray={"5 3"}
               >
                 {drafts.map((e, i) => (
                   <MarkView key={i} mark={entityMark(e, s.scale)} />
@@ -480,11 +538,36 @@ export function DrawingPlane({
       <g pointerEvents="none">
         <path d={`M${zero.x - 5} ${zero.y}h10M${zero.x} ${zero.y - 5}v10`} stroke="#99a7b8" />
         {drafting && points.map((p, i) => <circle key={i} cx={pixel(p).x} cy={pixel(p).y} r={3} fill="#1777cb" />)}
-        {drafting && points.length > 0 && !(tool === "arc" && points.length === 2) && (
-          <g transform={`translate(${at.x + 12} ${at.y + 16})`}>
-            <rect width="86" height="22" rx="4" fill="#f2f8ff" stroke="#9ebbd9" />
-            <text x="6" y="15" fontSize="12" fill="#18548a">
-              {fmt(distance(points.at(-1)!, cursor))} mm
+        {guides.map(({ from, to }, i) => {
+          const a = pixel(from),
+            b = pixel(to);
+          return (
+            <line
+              key={i}
+              x1={a.x}
+              y1={a.y}
+              x2={b.x}
+              y2={b.y}
+              stroke="#008873"
+              strokeWidth="1"
+              strokeDasharray="6 3"
+            />
+          );
+        })}
+        {readout && (
+          <g
+            className="dynamic-readout"
+            transform={`translate(${Math.max(0, Math.min(size.x - 210, at.x + 14))} ${Math.max(0, Math.min(size.y - 26, at.y + 16))})`}
+          >
+            <rect
+              width={Math.max(84, readout.length * 7.5 + 20)}
+              height="23"
+              rx="4"
+              fill="#f2f8ff"
+              stroke="#9ebbd9"
+            />
+            <text x="7" y="16" fontSize="12" fill="#18548a">
+              {readout}
             </text>
           </g>
         )}

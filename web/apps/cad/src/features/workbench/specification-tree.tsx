@@ -27,6 +27,11 @@ const treeState = registerDocumentState<{ expanded: string[]; knownBranches: str
 
 export type SpecificationTreeNode = {
   initiallyExpanded?:boolean;
+  openDocument?:()=>void;
+  detachDocument?:()=>void;
+  hideProperties?:boolean;
+  onEditNode?:()=>void;
+  onUpdateNode?:()=>void;
   axis?:string;
   parameterAlias?: string;
   key: string; title: ReactNode; icon?: ReactNode; children?: SpecificationTreeNode[];
@@ -77,6 +82,7 @@ type TreeRowProps={context:object;entry:VisibleTreeNode;start:number;highlighted
 const TreeRow=memo(function TreeRow({render}:TreeRowProps){return render()},(a,b)=>a.context===b.context&&a.entry===b.entry&&a.start===b.start&&a.highlighted===b.highlighted);
 
 export function SpecificationTree(props: {
+  nodeSelectionToken?:(node:SpecificationTreeNode)=>string;
   repairAction?: ReactNode;
   documentSessions?: DocumentSessions; hostDocumentId?: string;
   nodes: SpecificationTreeNode[]; selectedKeys: readonly string[]; ancestorHintKeys?: readonly string[];
@@ -168,6 +174,7 @@ export function SpecificationTree(props: {
   });
   };
   const invokeDefault=(node:SpecificationTreeNode)=>{
+    if(node.openDocument||node.onEditNode){setContextMenu(undefined);(node.openDocument??node.onEditNode)?.();return}
     const command=defaultTreeCommand(node);
     if(!command||registry&&!registry.state(command,{payload:{node}}).enabled)return;
     setContextMenu(undefined);
@@ -220,7 +227,7 @@ export function SpecificationTree(props: {
   const contextSelection = (event: MouseEvent<HTMLElement>, node: SpecificationTreeNode) => {
     event.preventDefault(); event.stopPropagation();
     const exactNodeSelected = selectedKeys.includes(node.key);
-    const menuSelectionSignature = exactNodeSelected ? selectionToken : node.selection ? selectionSetToken([node.selection]) : "";
+    const menuSelectionSignature = props.nodeSelectionToken?.(node)??(exactNodeSelected ? selectionToken : node.selection ? selectionSetToken([node.selection]) : "");
     if (!exactNodeSelected) {
       anchorKey.current = node.key;
       onSelect([node]);
@@ -298,7 +305,12 @@ export function SpecificationTree(props: {
           <Dropdown trigger={["contextMenu"]} placement="bottomLeft" classNames={{ root: "specification-tree-context-menu" }}
             open={contextMenu?.nodeKey === node.key}
             onOpenChange={(open) => { if (!open) setContextMenu(undefined); }}
-            menu={{ expandIcon:<RightOutlined aria-hidden/>,items: contextMenu?.nodeKey===node.key?structureMenu([node.kind === "INSTANCE" && node.documentId && onOpenDocumentTab ? {
+            menu={{ expandIcon:<RightOutlined aria-hidden/>,items: contextMenu?.nodeKey===node.key?structureMenu([
+            node.openDocument?{key:"open-document-tab",icon:menuIcon("tree.open-document"),label:menuLabel("tree.open-document"),onClick:()=>invokeDefault(node)}:null,
+            node.detachDocument?{key:"detach",icon:menuIcon("tree.detach"),label:"取消挂载",onClick:()=>{setContextMenu(undefined);node.detachDocument?.()}}:null,
+            node.onEditNode?{key:"edit",icon:menuIcon("tree.edit"),label:menuLabel("tree.edit"),onClick:()=>invokeDefault(node)}:null,
+            node.onUpdateNode?{key:"update",icon:menuIcon("tree.update"),label:menuLabel("tree.update"),onClick:()=>{setContextMenu(undefined);node.onUpdateNode?.()}}:null,
+            node.kind === "INSTANCE" && node.documentId && onOpenDocumentTab ? {
               key: "open-document-tab", icon: menuIcon('tree.open-document'), label: menuLabel('tree.open-document'),
               onClick: () => { setContextMenu(undefined); onOpenDocumentTab(node); } } : null,
             node.sourceDocumentId && onOpenDocumentTab ? {
@@ -348,7 +360,7 @@ export function SpecificationTree(props: {
             { key: "delete", icon: menuIcon('edit.delete'), danger: node.kind!=="CONTEXT_BINDING",
             label: node.kind==="CONTEXT_BINDING"&&deletable.length===1?"恢复零件默认":menuLabel('edit.delete',deletable.length>1?'many':'default',deletable.length), disabled: deletable.length === 0,
             onClick: () => { setContextMenu(undefined); onDelete?.(deletable); } },
-            ...(onProperties?[{type:"divider" as const},{key:"properties",icon:menuIcon("tree.properties"),label:menuLabel("tree.properties"),onClick:()=>{setContextMenu(undefined);onProperties(node)}}]:[])],titleText(node.title),selectedNodes.filter(candidate=>candidate.presentationRole!=="INPUT_REFERENCE").length>1):[] }}>{row}</Dropdown>
+            ...(onProperties&&!node.hideProperties?[{type:"divider" as const},{key:"properties",icon:menuIcon("tree.properties"),label:menuLabel("tree.properties"),onClick:()=>{setContextMenu(undefined);onProperties(node)}}]:[])],titleText(node.title),selectedNodes.filter(candidate=>candidate.presentationRole!=="INPUT_REFERENCE").length>1):[] }}>{row}</Dropdown>
         </div>;
       }}/>;
       })}

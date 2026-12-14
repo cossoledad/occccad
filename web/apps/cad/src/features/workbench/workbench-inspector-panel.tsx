@@ -25,8 +25,6 @@ export function WorkbenchInspectorPanel({ documentID, canRestore, onRestore, ...
   const ownerID=inspectorOwnerDocumentId(props.view,props.selection);
   const owner=useQuery({queryKey:queryKeys.document(ownerID),queryFn:()=>api.getDocument(ownerID),
     enabled:tab==="properties"&&Boolean(props.selection)&&ownerID!==props.view.document.id,staleTime:30_000});
-  const history = useQuery({ queryKey: queryKeys.history(documentID), queryFn: () => api.getHistory(documentID),
-    enabled: tab === "history", staleTime: 10_000 });
   const selection = props.selection && ["face", "edge", "vertex"].includes(props.selection.kind)
     ? props.selection as Extract<Exclude<Selection, null>, { kind: "face" | "edge" | "vertex" }> : undefined;
   const context = topologyPropertyContext(selection ?? null, documentID);
@@ -53,23 +51,32 @@ export function WorkbenchInspectorPanel({ documentID, canRestore, onRestore, ...
     queryFn:({signal})=>api.getTopologyProperties(bodyContext.documentId,bodyKey!,"BODY",0,bodyContext.versionId,signal),
     enabled:tab==='properties'&&!!bodyKey,staleTime:5*60_000,
   });
-  const error = tab === "query" ? undefined : tab === "history" ? history.error : topology.error ?? intrinsic.error ?? owner.error;
-  return <>
-    <Segmented block aria-label="检查器内容" value={tab==="query"?"properties":tab} onChange={(value) => setTab(value as "properties" | "history")}
-      options={[{ label: "属性", value: "properties" }, { label: "历史", value: "history" }]} />
-    <div className="inspector-overlay-content">
+  return <InspectorTabs documentID={documentID} canRestore={canRestore} onRestore={onRestore}
+ propertyError={topology.error??intrinsic.error??owner.error} retry={()=>topology.error?topology.refetch():intrinsic.error?intrinsic.refetch():owner.refetch()}>
       {recognition && (recognition.recognizedKind || recognition.tangentFaces?.length) && <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',padding:8}}>
         {recognition.recognizedKind && <strong>{{BORE:'圆柱孔段',SHAFT:'圆柱轴段',FILLET_CANDIDATE:'圆角候选'}[recognition.recognizedKind]}</strong>}
         {recognition.coaxialFaces?.length && <Button size="small" onClick={()=>selectGroup(recognition.coaxialFaces!)}>选择同轴{recognition.recognizedKind==='BORE'?'孔段':'轴段'}（{recognition.coaxialFaces.length+1}）</Button>}
         {recognition.tangentFaces?.length && <Button size="small" onClick={()=>selectGroup(recognition.tangentFaces!)}>选择相切面（{recognition.tangentFaces.length+1}）</Button>}
       </div>}
-      {error && <Alert type="error" showIcon title="无法读取信息" description={engineeringProblem(error)} action={<Button size="small" onClick={()=>void (tab==="history"?history.refetch():topology.error?topology.refetch():intrinsic.error?intrinsic.refetch():owner.refetch())}>重试</Button>}/>}
+        <Properties {...props} ownerView={owner.data}  topology={topology.data} topologyLoading={topology.isFetching} intrinsic={intrinsic.data} intrinsicLoading={intrinsic.isFetching}
+          readErrors={{owner:owner.error?.message,
+            topology:selection&&!selection.geometryKey ? "当前对象没有可查询的几何制品" : topology.error?.message}} />
+ </InspectorTabs>;
+}
+export function InspectorTabs({documentID,canRestore,onRestore,propertyError,retry,children}:Pick<InspectorPanelProps,"documentID"|"canRestore"|"onRestore">&{propertyError?:unknown;retry?:()=>void;children:React.ReactNode}){
+ const tab=useWorkbenchStore(state=>state.inspectorTab);
+ const setTab=useWorkbenchStore(state=>state.setInspectorTab);
+  const history = useQuery({ queryKey: queryKeys.history(documentID), queryFn: () => api.getHistory(documentID),
+    enabled: tab === "history", staleTime: 10_000 });
+  const error = tab === "query" ? undefined : tab === "history" ? history.error : propertyError;
+  return <>
+    <Segmented block aria-label="检查器内容" value={tab==="query"?"properties":tab} onChange={(value) => setTab(value as "properties" | "history")}
+      options={[{ label: "属性", value: "properties" }, { label: "历史", value: "history" }]} />
+    <div className="inspector-overlay-content">
+      {!!error && <Alert type="error" showIcon title="无法读取信息" description={engineeringProblem(error)} action={<Button size="small" onClick={()=>void (tab==="history"?history.refetch():retry?.())}>重试</Button>}/>}
       {tab === "history" ? history.isPending ? <Spin size="small" />
         : <History entries={history.data ?? []} onRestore={onRestore} canRestore={canRestore} />
-        : <Properties {...props} ownerView={owner.data}  topology={topology.data} topologyLoading={topology.isFetching} intrinsic={intrinsic.data} intrinsicLoading={intrinsic.isFetching}
-          readErrors={{owner:owner.error?.message,
-            topology:selection&&!selection.geometryKey ? "当前对象没有可查询的几何制品" : topology.error?.message}} />}
-
+        : children}
     </div>
   </>;
 }

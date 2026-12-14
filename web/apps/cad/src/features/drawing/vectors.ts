@@ -1,5 +1,6 @@
 import { measurement } from "./measure";
 import {
+  detachedItems,
   type Drawing,
   type Entity,
   type Dimension,
@@ -20,7 +21,7 @@ import {
 
 export type Stroke = { start: Point; end: Point; controls?: [Point, Point] };
 export type Mark = { strokes: Stroke[]; text?: { position: Point; value: string; size: number } };
-export type Graphic = { id: string; layer: Layer; mark: Mark };
+export type Graphic = { detached?: boolean; id: string; layer: Layer; mark: Mark };
 
 function curve(center: Point, r: number, start: number, sweep: number): Stroke[] {
   const count = Math.ceil(Math.abs(sweep) / (Math.PI / 4)),
@@ -117,16 +118,23 @@ export function graphics(m: Drawing, supports: Entity[] = []): Graphic[] {
   const layers = new Map(m.layers.filter((l) => !l.hidden).map((l) => [l.id, l]));
   const entities = new Map([...supports, ...m.entities].map((e) => [e.id, e]));
   const result: Graphic[] = [];
+  const lost = detachedItems(m);
   for (const e of m.entities) {
     const layer = layers.get(e.layerId);
-    if (layer) result.push({ id: e.id, layer, mark: entityMark(e, m.sheet.scale) });
+    if (layer) result.push({ detached: lost.has(e.id), id: e.id, layer, mark: entityMark(e, m.sheet.scale) });
   }
   for (const d of m.dimensions) {
-    const e = entities.get(d.entityId),
+    const e = d.frozen?.[0] ?? entities.get(d.entityId),
       layer = layers.get(d.layerId);
     if (e && layer) {
-      const mark = dimensionMark(e, d, m.sheet.scale, entities.get(d.secondId ?? ""));
-      if (mark.text) result.push({ id: d.id, layer, mark });
+      const mark = dimensionMark(e, d, m.sheet.scale, d.frozen?.[1] ?? entities.get(d.secondId ?? ""));
+      if (mark.text)
+        result.push({
+          detached: lost.has(d.id),
+          id: d.id,
+          layer,
+          mark,
+        });
     }
   }
   return result;

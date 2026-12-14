@@ -1,23 +1,11 @@
-import { useState } from "react";
+import { useOperationFailureNotification } from "../../cad/command/operation-feedback";
 import { useQuery } from "@tanstack/react-query";
-import { Modal, Button, Alert, Spin } from "antd";
+import { Modal, Button, Spin } from "antd";
 import { api } from "../../api/client";
-import { type DrawingView, type Drawing, type DrawingUpdate, type Entity, fmt, paper, distance } from "./model";
-import { useProjections, Views, supportsFor, frame } from "./view-scene";
+import { type DrawingView, type Drawing, type DrawingUpdate, paper } from "./model";
+import { useProjections, Views, supportsFor } from "./view-scene";
 import { directions } from "./projection";
-import { entityMark, path, dimensionMark } from "./vectors";
-function describe(e: Entity) {
-  if (e.kind === "LINE")
-    return "线长 " + fmt(distance(e.start, e.end)) + " · 起点 " + fmt(e.start.x) + ", " + fmt(e.start.y);
-  if (e.kind === "POINT") return "";
-  return (
-    (e.kind === "CIRCLE" ? "Ø" + fmt(2 * e.radius) : "R" + fmt(e.radius)) +
-    " · 圆心 " +
-    fmt(e.center.x) +
-    ", " +
-    fmt(e.center.y)
-  );
-}
+import { dimensionMark } from "./vectors";
 function changedMeasurements(
   root: Drawing,
   next: Drawing,
@@ -59,9 +47,8 @@ type Props = {
 };
 export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accept, close }: Props) {
   const old = useProjections(root);
-  const [repairs, setRepairs] = useState<Record<string, string>>({});
   const [width, height] = paper(root.sheet);
-  const drawingUpdate = { revisionId, repairs };
+  const drawingUpdate = { revisionId };
   const preview = useQuery({
     queryKey: ["drawing-update", id, version, drawingUpdate],
     queryFn: ({ signal }) =>
@@ -70,23 +57,15 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
     staleTime: Infinity,
     retry: false,
   });
-  const data = preview.data,
-    issue = data?.drawingIssues?.[0];
+  const data = preview.data;
   // The domain preview evaluates every direction first. Fetch its display
   // paths only after it returns, sharing the immutable projection cache.
   const current = useProjections(data?.drawing);
-  const v = root.views?.find((v) => v.id === issue?.viewId);
-  const from = v && supportsFor(old.projections.get(v.direction)).find((e) => e.id === issue?.supportId);
-  const candidates = v
-    ? supportsFor(current.projections.get(v.direction)).filter((e) => e.kind === issue?.kind)
-    : [];
-  const replace = (value: string) => {
-    if (issue && value) setRepairs({ ...repairs, [issue.viewId + "/" + issue.supportId]: value });
-  };
   const loading = old.loading || current.loading || preview.isPending;
   const failed = preview.error || old.error || current.error;
-  const changes = data?.drawing && !issue ? changedMeasurements(root, data.drawing, old, current) : [];
-  const ready = data?.drawingDigest && !issue && !failed && !loading;
+  useOperationFailureNotification(failed, "更新工程图");
+  const changes = data?.drawing ? changedMeasurements(root, data.drawing, old, current) : [];
+  const ready = data?.drawingDigest && !failed && !loading;
   return (
     <Modal
       open
@@ -105,48 +84,18 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
             <b style={{ color: "#bd6029" }}>原图</b>　/　<b style={{ color: "#006e75" }}>更新后</b>　
             {root.views?.length} 个视图
           </span>
-          {Object.keys(repairs).length > 0 && (
-            <Button disabled={busy} onClick={() => setRepairs({})}>
-              重置重选
-            </Button>
-          )}
         </div>
         {failed ? (
-          <Alert
-            action={
-              <Button onClick={() => void (old.error?.refetch() ?? current.error?.refetch() ?? preview.refetch())}>
-                重试
-              </Button>
-            }
-            type="warning"
-            title={
-              String(preview.error).includes("GAP_INVALID")
-                ? "余量使半径无效，请先调整补绘圆。"
-                : String(preview.error).includes("DIMENSION_INVALID")
-                  ? "旧标注已无法测量，请检查两条线是否仍平行、相交或重合。"
-                  : "不能更新，请检查来源实体、图层锁定及补绘约束。原图已保留。"
-            }
-          />
+          <Button onClick={() => void (old.error?.refetch() ?? current.error?.refetch() ?? preview.refetch())}>
+            重试
+          </Button>
         ) : loading ? (
           <Spin />
         ) : (
           <>
-            {issue && v && (
-              <Alert
-                type="warning"
-                title={directions[v.direction] + "图有 " + data?.drawingIssues?.length + " 处引用需要重选"}
-                description={
-                  <>
-                    <div>原边已消失、发生分割或无法唯一识别。{from && describe(from)}</div>
-                    {candidates.length ? (
-                      <span>在图上点选替代边</span>
-                    ) : (
-                      <span>没有可用的同类边，请先处理原标注或补绘关系。</span>
-                    )}
-                  </>
-                }
-              />
-            )}
+            {data?.drawingIssues?.length ? (
+              <div className="measurement-changes">{data.drawingIssues.length} 处引用断连 · 断连对象不出图</div>
+            ) : null}
             {changes.length > 0 && <div className="measurement-changes">{changes.join("　·　")}</div>}
             <svg data-testid="update-comparison" viewBox={`0 0 ${width} ${height}`}>
               <g transform={`translate(${width / 2} ${height / 2}) scale(1 -1)`} fill="none">
@@ -154,38 +103,6 @@ export function DrawingUpdateDialog({ id, root, version, revisionId, busy, accep
                   <Views root={root} projections={old.projections} ink="#cd6826" />
                 </g>
                 {data?.drawing && <Views root={data.drawing} projections={current.projections} ink="#006e75" />}
-                {v && (
-                  <g transform={frame(v)}>
-                    {from && (
-                      <path
-                        d={path(entityMark(from, v.scale).strokes, (p) => p)}
-                        stroke="#d64020"
-                        strokeWidth={1 / v.scale}
-                      />
-                    )}
-                    {candidates.map((e) => (
-                      <path
-                        key={e.id}
-                        className="repair-choice"
-                        pointerEvents="stroke"
-                        role="button"
-                        tabIndex={0}
-                        aria-label={"选择替代边 " + describe(e)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            replace(e.id);
-                          }
-                        }}
-                        d={path(entityMark(e, v.scale).strokes, (p) => p)}
-                        strokeWidth={3 / v.scale}
-                        onClick={() => replace(e.id)}
-                      >
-                        <title>{describe(e)}</title>
-                      </path>
-                    ))}
-                  </g>
-                )}
               </g>
             </svg>
           </>

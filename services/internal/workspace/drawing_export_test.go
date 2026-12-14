@@ -122,6 +122,83 @@ func TestDrawingProjectedExport(t *testing.T) {
 	}
 }
 
+func TestDrawingChangedMeasurement(t *testing.T) {
+	a := DrawingEntity{ID: "projected-a", Kind: "LINE", Start: &SketchPoint2{}, End: &SketchPoint2{X: 4}}
+	b := DrawingEntity{ID: "projected-b", Kind: "LINE", Start: &SketchPoint2{Y: 2}, End: &SketchPoint2{X: 4, Y: 2}}
+	tilted := b
+	tilted.End = &SketchPoint2{X: 4, Y: 3}
+	old := DrawingView{ID: "front", Dimensions: []DrawingDimension{{ID: "d", Kind: "DISTANCE", EntityID: a.ID, SecondID: b.ID}}}
+	next := old
+	next.Dimensions = append([]DrawingDimension{}, old.Dimensions...)
+	issues := detachInvalidMeasurements(old, &next, &PartProjection{shapes: map[string]DrawingEntity{a.ID: a, b.ID: b}}, &PartProjection{shapes: map[string]DrawingEntity{a.ID: a, b.ID: tilted}})
+	d := next.Dimensions[0]
+	if len(issues) != 1 || len(d.Frozen) != 2 || d.Frozen[1].End.Y != 2 || d.EntityID != "" || d.SecondID != "" {
+		t.Fatal(d, issues)
+	}
+	if preservesDetached(old, next) || preservesDetached(next, old) {
+		t.Fatal("ordinary edit forged or rebound snapshot")
+	}
+}
+
+func TestDrawingDetachedExport(t *testing.T) {
+	m := newDrawing()
+	m.Sheet.NoFrame = true
+	v := DrawingView{ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: 0.5, Constraints: []DrawingConstraint{}, Links: []DrawingLink{}, Dimensions: []DrawingDimension{}}
+	hole := DrawingEntity{ID: "hole", LayerID: "outline", Kind: "CIRCLE", Center: &SketchPoint2{}, Radius: 4}
+	valid := hole
+	valid.ID, valid.Radius = "valid", 7
+	v.Entities = []DrawingEntity{valid}
+	v.Dimensions = append(v.Dimensions, DrawingDimension{ID: "valid-dim", LayerID: "annotation", Kind: "DIAMETER", EntityID: valid.ID, Position: SketchPoint2{X: 25}})
+	m.Views = []DrawingView{v}
+	projections := map[string]*PartProjection{"FRONT": {}}
+	render := func(format string) []byte {
+		data, _, err := renderDrawing(t.Context(), m, format, projections)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	stream := func(data []byte) []byte {
+		_, body, ok := bytes.Cut(data, []byte("stream\n"))
+		page, _, end := bytes.Cut(body, []byte("endstream"))
+		if !ok || !end || len(page) == 0 {
+			t.Fatal("missing page stream")
+		}
+		return page
+	}
+	before := stream(render("PDF"))
+	v.Entities = append(v.Entities, hole)
+	v.Links = append(v.Links, DrawingLink{ID: "lost", EntityID: hole.ID, Detached: true})
+	v.Dimensions = append(v.Dimensions,
+		DrawingDimension{ID: "old", LayerID: "annotation", Kind: "DIAMETER", Frozen: []DrawingEntity{hole}},
+		DrawingDimension{ID: "local", LayerID: "annotation", Kind: "DIAMETER", EntityID: hole.ID})
+	m.Views[0] = v
+	if !bytes.Equal(before, stream(render("PDF"))) {
+		t.Fatal("detached items changed PDF content")
+	}
+	file, err := dxf.FromReader(bytes.NewReader(render("DXF")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Entities()) != 2 {
+		t.Fatalf("expected only the live circle and dimension, got %d entities", len(file.Entities()))
+	}
+	for _, item := range file.Entities() {
+		switch e := item.(type) {
+		case *entity.Circle:
+			if e.Radius != 3.5 {
+				t.Fatal(e)
+			}
+		case *entity.Dimension:
+			if e.Text != "Ø14" {
+				t.Fatal(e.Text)
+			}
+		default:
+			t.Fatalf("unexpected entity %T", item)
+		}
+	}
+}
+
 func TestDrawingDimensionMatrix(t *testing.T) {
 	line := func(id string, x, y float64) DrawingEntity {
 		return DrawingEntity{ID: id, LayerID: "outline", Kind: "LINE", Start: &SketchPoint2{}, End: &SketchPoint2{x, y}}

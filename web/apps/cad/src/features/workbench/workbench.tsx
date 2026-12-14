@@ -875,6 +875,10 @@ function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDoc
   }, [client, documentID, followedIDs.join("|"), message, view]);
   const createDrawing=useCreateDrawing(view?.document);
   const drawingBranch=useDrawingBranch(view?.document);
+  const [mountedDrawingKey, setMountedDrawingKey] = useState<string>();
+  useEffect(() => {
+    if (store.selections.length) setMountedDrawingKey(undefined);
+  }, [store.selections]);
   const treeNodes = useMemo(() => {
     const displayView=motionDisplay?.view??view;
     const resolver = visibilityResolverForView(displayView, !motionDisplay&&editingView ? { view: editingView, occurrencePath: activeInstancePath,
@@ -2063,7 +2067,7 @@ onToggleConstruction:(node)=>{
         sketchActive={!!store.activeSketchID} sketchReceipt={sketchReceipt} onSketchReceiptCheck={()=>void viewport.current?.retrySketchReceipt()} sketchCommand={store.activeSketchID?sketchCommandState:undefined} onSketchAction={action=>viewport.current?.sketchCommandAction(action)}
         toolName={activeToolName} prompt={motionOpen?motionStatus:solidSketchWorkflow&&store.activeSketchID?'结束草图后返回特征定义；已确认的草图修改保留在历史中。':undefined} lengthUnit={lengthUnit} continuous={store.activeToolMode === "continuous"} />}
       tree={<WorkbenchTree key={documentID}
-            repairAction={inputRepair&&canEdit&&!motionDisplay?<button type="button" className="tree-repair-action" aria-label={repairLabel} disabled={command.isPending||!!sketchReceipt||!!solidEditor||!!supportSketch||!!datumEditor||!!booleanDialog} onClick={()=>repairProfileRegion()}>{inputRepair.name} · <span>{repairLabel}</span></button>:undefined} documentSessions={documentSessions} hostDocumentId={documentID} nodes={treeNodes} selectedKeys={treeKeysForSelections(treeNodes, store.selections)}
+            repairAction={inputRepair&&canEdit&&!motionDisplay?<button type="button" className="tree-repair-action" aria-label={repairLabel} disabled={command.isPending||!!sketchReceipt||!!solidEditor||!!supportSketch||!!datumEditor||!!booleanDialog} onClick={()=>repairProfileRegion()}>{inputRepair.name} · <span>{repairLabel}</span></button>:undefined} documentSessions={documentSessions} hostDocumentId={documentID} nodes={treeNodes} selectedKeys={mountedDrawingKey && !store.selections.length ? [mountedDrawingKey] : treeKeysForSelections(treeNodes, store.selections)}
             ancestorHintKeys={ancestorHintKeysForSelections(treeNodes, store.selections)}
             selectionToken={selectionSetToken(store.selections)}
             editSession={editSession}
@@ -2078,6 +2082,7 @@ onToggleConstruction:(node)=>{
             onSelect={(nodes) => {
               const selections = [...new Map(nodes.flatMap((node) => node.selection ? [[selectionKey(node.selection), node.selection] as const] : [])).values()];
               if(featureSelection){for(const selection of selections)pickFeatureSelection(selection,featureSelection);return;}
+              setMountedDrawingKey(nodes.length === 1 && nodes[0].openDocument ? nodes[0].key : undefined);
               if (!viewport.current?.captureToolSelections(selections)) store.setSelections(selections);
             }}
             onOpenDocumentTab={node=>executeTree("onOpenDocumentTab",{node})}

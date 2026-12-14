@@ -11,7 +11,14 @@ export type Layer = {
   locked: boolean;
   noSnap?: boolean;
 };
-export type PaperNote = { id: string; text: string; position: Point; height: number };
+export type PaperNote = {
+  scaleFor?: string;
+  align?: "left" | "center" | "right";
+  id: string;
+  text: string;
+  position: Point;
+  height: number;
+};
 export type Sheet = {
   noFrame?: boolean;
   title?: string;
@@ -31,7 +38,10 @@ export type Round = Item & {
   endAngle: number;
 };
 export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point });
+// Selection only. Persisted IDs cannot contain a colon.
+export const scopedDimension = (view: string, id: string) => "dimension:" + view + ":" + id;
 export type Dimension = Item & {
+  frozen?: Entity[];
   entityId: string;
   secondId?: string;
   kind: "DISTANCE" | "ANGLE" | "X" | "Y" | "LENGTH" | "RADIUS" | "DIAMETER";
@@ -43,8 +53,8 @@ export type Constraint = {
   references: { entityId: string; subElement: string }[];
   value?: number;
 };
-export type DrawingUpdate = { revisionId: string; repairs: Record<string, string>; digest?: string };
-export type Link = { id: string; entityId: string; supportId: string; gap?: number };
+export type DrawingUpdate = { revisionId: string; digest?: string };
+export type Link = { detached?: boolean; id: string; entityId: string; supportId: string; gap?: number };
 export type DrawingView = {
   id: string;
   partId: string;
@@ -71,6 +81,14 @@ export type Drawing = {
   layers: Layer[];
   constraints: Constraint[];
 };
+export function detachedItems(scope: Pick<Drawing, "dimensions" | "links">) {
+  const circles = new Set(scope.links?.filter((l) => l.detached).map((l) => l.entityId));
+  const ids = new Set(circles);
+  for (const dim of scope.dimensions) {
+    if (dim.frozen || circles.has(dim.entityId) || circles.has(dim.secondId ?? "")) ids.add(dim.id);
+  }
+  return ids;
+}
 export const projectionInk = (m: Drawing): Layer[] =>
   m.projectionLayers ?? [
     {
@@ -217,10 +235,32 @@ export function translate(e: Entity, offset: Point): Entity {
 export function removeItems(m: Drawing, ids: Set<string>): Drawing {
   return {
     ...m,
+    sheet: { ...m.sheet, notes: m.sheet.notes?.filter((n) => !ids.has("note:" + n.id)) },
     entities: m.entities.filter((e) => !ids.has(e.id)),
     dimensions: m.dimensions.filter(
       (d) => !ids.has(d.id) && !ids.has(d.entityId) && (!d.secondId || !ids.has(d.secondId)),
     ),
     constraints: m.constraints.filter((c) => !ids.has(c.id) && !c.references.some((r) => ids.has(r.entityId))),
   };
+}
+
+// Infer only exact relationships created by this operation, never join by proximity.
+export function chainConstraints(items: Entity[]): Constraint[] {
+  const out: Constraint[] = [];
+  for (const [i, line] of items.entries()) {
+    if (line.kind !== "LINE") continue;
+    const kind = line.start.x === line.end.x ? "VERTICAL" : line.start.y === line.end.y ? "HORIZONTAL" : undefined;
+    if (kind) out.push({ id: newId(), kind, references: [{ entityId: line.id, subElement: "WHOLE" }] });
+    const prev = items[(i + items.length - 1) % items.length];
+    if (prev !== line && prev.kind === "LINE" && distance(prev.end, line.start) < 1e-9)
+      out.push({
+        id: newId(),
+        kind: "COINCIDENT",
+        references: [
+          { entityId: prev.id, subElement: "END" },
+          { entityId: line.id, subElement: "START" },
+        ],
+      });
+  }
+  return out;
 }

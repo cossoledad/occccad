@@ -3,6 +3,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"reflect"
@@ -362,19 +363,31 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	check(original, 10)
 	update = &DrawingUpdate{RevisionID: removed.Document.VersionID}
 	broken := preview(update)
-	if len(broken.DrawingIssues) != 1 || broken.DrawingDigest != "" {
-		t.Fatal("missing repair", broken.DrawingIssues)
+	if len(broken.DrawingIssues) != 1 || broken.DrawingDigest == "" {
+		t.Fatal(broken.DrawingIssues)
 	}
-	issue := broken.DrawingIssues[0]
-	update.Repairs = map[string]string{issue.ViewID + "/" + issue.SupportID: support(remaining, false)}
-	repaired := preview(update)
-	if repaired.DrawingDigest == "" {
-		t.Fatal(repaired.DrawingIssues)
-	}
-	update.Digest = repaired.DrawingDigest
+	update.Digest = broken.DrawingDigest
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", DrawingUpdate: update})
-	if math.Abs(sheet.Drawing.Views[0].Entities[0].Center.X+18) > 1e-6 {
-		t.Fatal("repair did not move linked geometry")
+	detached := sheet.Drawing.Views[0]
+	if !detached.Links[0].Detached || detached.Entities[0].Center.X < 0 || len(detached.Dimensions[0].Frozen) == 0 {
+		t.Fatal(detached)
+	}
+	for _, format := range []string{"DXF", "PDF"} {
+		data, _, e := s.DrawingExport(ctx, id, sheet.Document.VersionID, format, f.actor)
+		if format == "DXF" && bytes.Contains(data, []byte("\nDIMENSION\n")) {
+			t.Fatal("stale dimension in DXF")
+		}
+		if e != nil || len(data) == 0 {
+			t.Fatal(format, e)
+		}
+	}
+	sheet = command(CommandRequest{Type: "UNDO"})
+	if sheet.Drawing.Views[0].Links[0].Detached {
+		t.Fatal("undo lost association")
+	}
+	sheet = command(CommandRequest{Type: "REDO"})
+	if !reflect.DeepEqual(sheet.Drawing.Views[0], detached) {
+		t.Fatal("redo rebound reference")
 	}
 	unmount := DrawingMountCommand{RequestID: uuid.NewString(), DrawingID: id}
 	for i := 0; i < 2; i++ {
@@ -430,7 +443,7 @@ func TestDrawingCylinderSilhouetteDistance(t *testing.T) {
 	r = 13
 	changed := f.edit(SketchOperation{Type: "UPDATE_CONSTRAINT_VALUE", ConstraintID: driver, Value: &r})
 	next := project(changed, "TOP")
-	issues, err := f.service.retargetDrawing(f.ctx, &v, &old, &next, nil)
+	issues, err := f.service.retargetDrawing(f.ctx, &v, &old, &next)
 	if err != nil || len(issues) != 0 {
 		t.Fatal(issues, err)
 	}

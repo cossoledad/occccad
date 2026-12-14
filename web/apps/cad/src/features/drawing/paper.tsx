@@ -1,5 +1,5 @@
 import { Input, InputNumber, Button } from "antd";
-import { useMemo } from "react";
+import { useLayoutEffect, useRef, useMemo, useState, useEffect } from "react";
 import { SpecificationTree, type SpecificationTreeNode } from "../workbench/specification-tree";
 import { useDocumentSessions } from "../../cad/document/document-session-context";
 import {
@@ -9,17 +9,20 @@ import {
   EditOutlined,
   ColumnWidthOutlined,
   FontSizeOutlined,
+  SyncOutlined,
   LinkOutlined,
 } from "@ant-design/icons";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { useAppNavigation } from "../../app/navigation";
 import { usePartHead } from "./view-scene";
 import { directions } from "./projection";
-import { paper, type Drawing, type PaperNote, type Sheet } from "./model";
+import { detachedItems, paper, type Drawing, type PaperNote, type Sheet } from "./model";
 
 export function DrawingTree({
   name,
   documentID,
+  properties,
+  update,
   root,
   active,
   choose,
@@ -29,6 +32,8 @@ export function DrawingTree({
 }: {
   name: string;
   documentID: string;
+  properties: () => void;
+  update?: (rev: string) => void;
   root: Drawing;
   active?: string;
   hover: (id?: string) => void;
@@ -41,6 +46,7 @@ export function DrawingTree({
     head = usePartHead(part?.partId),
     navigate = useAppNavigation();
   const sessions = useDocumentSessions();
+  const [picked, setPicked] = useState<{ key: string; view?: string }>();
   const { nodes, actions } = useMemo(() => {
     const actions = new Map<string, () => void>();
     function node(
@@ -70,19 +76,31 @@ export function DrawingTree({
         ),
       ];
     }
+    const newer = head.data && head.data.versionId !== part?.revisionId ? head.data.versionId : undefined;
     const source = part
       ? [
-          node("source", "来源", <LinkOutlined />, () => void navigate("/documents/" + part.partId), [
-            node(
-              "part",
-              (head.data?.name ?? "来源零件") +
-                (head.data && head.data.versionId !== part.revisionId ? " · 有更新" : ""),
-              <DeploymentUnitOutlined />,
-              () => void navigate("/documents/" + part.partId),
-            ),
+          node("source", "来源", <LinkOutlined />, () => {}, [
+            {
+              ...node(
+                "part",
+                head.data?.name ?? "来源零件",
+                <span className="drawing-node-icon">
+                  <DeploymentUnitOutlined />
+                  {newer && (
+                    <i title="待更新" aria-label="待更新">
+                      <SyncOutlined />
+                    </i>
+                  )}
+                </span>,
+                properties,
+              ),
+              openDocument: () => void navigate("/documents/" + part.partId),
+              onUpdateNode: newer && update ? () => update(newer) : undefined,
+            },
           ]),
         ]
       : [];
+    const detached = new Map(views.map((v) => [v.id, detachedItems(v)]));
     const children = [
       ...source,
       node("drawing", "绘图区", <EditOutlined />, sheet, detail(root, "")),
@@ -93,32 +111,64 @@ export function DrawingTree({
             directions[v.direction] +
               "图" +
               (views.filter((a) => a.direction === v.direction).length > 1 ? " " + (i + 1) : ""),
-            <BorderOutlined />,
+            <span className="drawing-node-icon">
+              <BorderOutlined />
+              {!!detached.get(v.id)?.size && (
+                <i title="已断连" aria-label="已断连">
+                  !
+                </i>
+              )}
+            </span>,
             () => choose(v.id, []),
             [
               node(v.id + "/projection", "投影", <DeploymentUnitOutlined />, () => choose(v.id, [])),
               ...detail(v, v.id),
+              ...v.dimensions
+                .filter((d) => detached.get(v.id)?.has(d.id))
+                .map((d) =>
+                  node(v.id + "/lost/" + d.id, "断连尺寸 · 不出图", <ColumnWidthOutlined />, () =>
+                    choose(v.id, [d.id]),
+                  ),
+                ),
+              ...v.links
+                .filter((l) => l.detached)
+                .map((l) =>
+                  node(v.id + "/lost/" + l.id, "断连补绘 · 不出图", <EditOutlined />, () =>
+                    choose(v.id, [l.entityId]),
+                  ),
+                ),
             ],
           ),
         ),
-        ...(root.sheet.notes ?? []).map((n) => node("note/" + n.id, n.text, <FontSizeOutlined />, () => edit(n))),
+        ...(root.sheet.notes ?? []).map((n) => ({
+          ...node("note/" + n.id, n.text, <FontSizeOutlined />, () => choose("", ["note:" + n.id])),
+          onEditNode: () => edit(n),
+        })),
       ]),
     ];
     return { nodes: [node("document", name, <FileOutlined />, sheet, children)], actions };
-  }, [root, name, head.data, navigate, choose, edit]);
-  const key = active ? "v/" + active : "sheet";
+  }, [root, name, head.data, navigate, choose, edit, properties, update]);
+  const key =
+    picked && picked.view === active && actions.has(picked.key) ? picked.key : active ? "v/" + active : "sheet";
+  useEffect(() => setPicked(undefined), [root]);
   return (
-    <aside className="drawing-tree workbench-structure" aria-label="工程图结构树" aria-disabled={busy}>
+    <aside className="drawing-tree" aria-label="工程图结构树" aria-disabled={busy}>
       <SpecificationTree
         documentSessions={sessions}
         hostDocumentId={documentID}
         nodes={nodes}
         selectedKeys={[key]}
+        nodeSelectionToken={(node) => node.key}
+        onProperties={properties}
         selectionToken={key}
         onHover={(item) => hover(item?.key.startsWith("v/") ? item.key.slice(2) : undefined)}
         onSelect={(items) => {
           const target = items.at(-1);
-          if (!busy && target) actions.get(target.key)?.();
+          if (!busy && target) {
+            const view = views.find((v) => target.key === "v/" + v.id || target.key.startsWith(v.id + "/"));
+            setPicked({ key: target.key, view: ["part", "source"].includes(target.key) ? active : view?.id });
+            actions.get(target.key)?.();
+          }
         }}
       />
     </aside>
@@ -127,13 +177,22 @@ export function DrawingTree({
 
 export function PaperGraphics({
   sheet: s,
+  selected,
+  hideScales,
   edit,
   draft,
 }: {
   sheet: Sheet;
+  selected: Set<string>;
+  hideScales: boolean;
   edit?: (n: PaperNote) => void;
   draft?: PaperNote;
 }) {
+  const preview = useRef<SVGTextElement>(null);
+  const [bounds, setBounds] = useState<DOMRect>();
+  useLayoutEffect(() => {
+    if (preview.current) setBounds(preview.current.getBBox());
+  }, [draft]);
   const [w, h] = paper(s),
     r = w / 2 - 10,
     b = 10 - h / 2;
@@ -177,11 +236,16 @@ export function PaperGraphics({
           </g>
         </g>
       )}
-      {[...(s.notes ?? []).filter((n) => n.id !== draft?.id), ...(draft ? [draft] : [])].map((n) => (
+      {[
+        ...(s.notes ?? []).filter((n) => n.id !== draft?.id && !(hideScales && n.scaleFor)),
+        ...(draft ? [draft] : []),
+      ].map((n) => (
         <text
           key={n.id}
           data-note={n.id}
-          fill={n === draft ? "#1677ff" : "#233851"}
+          ref={draft === n ? preview : undefined}
+          textAnchor={n.align === "right" ? "end" : n.align === "center" ? "middle" : "start"}
+          fill={n === draft || selected.has("note:" + n.id) ? "#1677ff" : "#233851"}
           transform={`translate(${n.position.x} ${n.position.y}) scale(1 -1)`}
           fontSize={n.height}
           pointerEvents={edit ? "all" : "none"}
@@ -196,6 +260,25 @@ export function PaperGraphics({
           {n.text}
         </text>
       ))}
+      {draft && bounds && (
+        <g
+          pointerEvents="none"
+          transform={`translate(${draft.position.x} ${draft.position.y}) scale(1 -1)`}
+          fill="none"
+          stroke="#1677ff"
+        >
+          <rect
+            data-text-boundary=""
+            x={bounds.x}
+            y={bounds.y}
+            width={bounds.width}
+            height={bounds.height}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path d={`M${bounds.x - 2} 0h${bounds.width + 4}M0 -2V2`} vectorEffect="non-scaling-stroke" />
+        </g>
+      )}
     </g>
   );
 }
@@ -242,6 +325,18 @@ export function NoteDialog({
           value={value.text}
           onChange={(e) => change({ ...value, text: e.target.value })}
         />
+        <label>
+          对齐
+          <select
+            aria-label="文字对齐"
+            value={value.align ?? "left"}
+            onChange={(e) => change({ ...value, align: e.target.value as PaperNote["align"] })}
+          >
+            <option value="left">左对齐</option>
+            <option value="center">居中</option>
+            <option value="right">右对齐</option>
+          </select>
+        </label>
         <label>
           字高 mm
           <InputNumber

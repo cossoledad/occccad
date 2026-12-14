@@ -3,7 +3,7 @@ import { Popconfirm } from "antd";
 import { DeleteOutlined, SyncOutlined, DeploymentUnitOutlined, LinkOutlined } from "@ant-design/icons";
 import { useAppNavigation } from "../../app/navigation";
 import { directions } from "./projection";
-import { type Drawing, type DrawingView, type Entity, type Layer, fmt, newId } from "./model";
+import { detachedItems, type Drawing, type DrawingView, type Entity, type Layer, fmt, newId } from "./model";
 import { Edit } from "./drawing-inspector";
 import { usePartHead } from "./view-scene";
 
@@ -11,6 +11,7 @@ type Props = {
   root: Drawing;
   active?: DrawingView;
   selected: Set<string>;
+  select: (ids: string[]) => void;
   target?: Entity;
   layer: Layer;
   busy: boolean;
@@ -22,7 +23,7 @@ type Props = {
 export function ViewPanel({
   root,
   active,
-
+  select,
   layer,
   selected,
   target,
@@ -37,6 +38,7 @@ export function ViewPanel({
   const navigate = useAppNavigation();
   const [gap, setGap] = useState(true);
   const next = head.data && head.data.versionId !== first?.revisionId;
+  const detached = active ? [...detachedItems(active)] : [];
   const link = active?.links.find((l) => selected.has(l.entityId));
   if (!first) return null;
   const patch = (fields: Partial<DrawingView>) => change(all.map((v) => (v === active ? { ...v, ...fields } : v)));
@@ -72,10 +74,15 @@ export function ViewPanel({
                 预览更新
               </button>
             ) : (
-              <small>{head.isError ? "不可用" : head.data ? "已同步" : "检查中…"}</small>
+              <small>{head.isError ? "不可用" : head.data ? "版本已同步" : "检查中…"}</small>
             )}
           </div>
         </>
+      )}
+      {!!detached.length && (
+        <button className="detached-count" disabled={busy} onClick={() => select(detached)}>
+          {detached.length} 项断连 · 不出图
+        </button>
       )}
       {active && (
         <fieldset disabled={disabled} className="view-detail">
@@ -169,9 +176,9 @@ export function ViewPanel({
           ) : link ? (
             <div className="support-options">
               <div className="source-row">
-                <b>关联圆心</b>
+                <b>{link.detached ? "圆心已断连" : "关联圆心"}</b>
                 <button onClick={() => patch({ links: active.links.filter((l) => l.id !== link.id) })}>
-                  解除关联
+                  {link.detached ? "转为独立圆" : "解除关联"}
                 </button>
               </div>
               {link.gap !== undefined && (

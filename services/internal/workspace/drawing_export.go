@@ -118,7 +118,7 @@ func emitProjections(ctx context.Context, w drawingWriter, m DrawingModel, proje
 }
 
 type drawingWriter interface {
-	text(SketchPoint2, string, float64) error
+	text(SketchPoint2, string, float64, string) error
 	layer(DrawingLayer) error
 	entity(DrawingEntity) error
 	dimension(DrawingDimension, DrawingEntity, dimensionGraphic) error
@@ -158,12 +158,22 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 	views := append([]DrawingView{}, m.Views...)
 	views = append(views, DrawingView{Entities: m.Entities, Dimensions: m.Dimensions, Scale: m.Sheet.Scale, Origin: m.Sheet.Center})
 	sources := map[string]map[string]DrawingEntity{}
+	omitted := map[string]map[string]bool{}
 	for _, v := range views {
 		byID := map[string]DrawingEntity{}
 		for _, e := range v.Entities {
 			byID[e.ID] = e
 		}
 		sources[v.ID] = byID
+		// Disconnected geometry and its annotations remain editor-only.
+		for _, link := range v.Links {
+			if link.Detached {
+				if omitted[v.ID] == nil {
+					omitted[v.ID] = map[string]bool{}
+				}
+				omitted[v.ID][link.EntityID] = true
+			}
+		}
 	}
 	for _, l := range m.Layers {
 		if l.Hidden {
@@ -175,7 +185,7 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 		for _, v := range views {
 			t := sheetTransform{m.Sheet, v}
 			for _, e := range v.Entities {
-				if l.ID != e.LayerID {
+				if l.ID != e.LayerID || omitted[v.ID][e.ID] {
 					continue
 				}
 				if err := ctx.Err(); err != nil {
@@ -186,7 +196,7 @@ func renderDrawing(ctx context.Context, m DrawingModel, format string, projectio
 				}
 			}
 			for _, d := range v.Dimensions {
-				if l.ID != d.LayerID {
+				if len(d.Frozen) > 0 || l.ID != d.LayerID || omitted[v.ID][d.EntityID] || omitted[v.ID][d.SecondID] {
 					continue
 				}
 				if err := ctx.Err(); err != nil {

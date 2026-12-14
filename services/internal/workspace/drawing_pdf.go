@@ -94,7 +94,7 @@ func (w *sheetPDF) finish() ([]byte, error) {
 	return b.Bytes(), err
 }
 
-func (w *sheetPDF) text(p SketchPoint2, value string, h float64) error {
+func (w *sheetPDF) text(p SketchPoint2, value string, h float64, align string) error {
 	font := "Helvetica"
 	if strings.IndexFunc(value, func(r rune) bool { return r > 126 }) >= 0 {
 		font = "SheetUnicode"
@@ -124,6 +124,12 @@ func (w *sheetPDF) text(p SketchPoint2, value string, h float64) error {
 		return fmt.Errorf("PDF: unsupported text")
 	}
 	x, y := w.paper(p)
+	switch align {
+	case "center":
+		x -= w.pdf.GetStringWidth(value) / 2
+	case "right":
+		x -= w.pdf.GetStringWidth(value)
+	}
 	w.pdf.Text(x, y, value)
 	return w.pdf.Error()
 }

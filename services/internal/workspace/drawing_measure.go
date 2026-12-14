@@ -106,21 +106,28 @@ func drawingMeasure(d DrawingDimension, a, b DrawingEntity) (DrawingEntity, erro
 	return DrawingEntity{Kind: "LINE", Start: &x, End: &y, Point: &original}, nil
 }
 
-func checkDrawingDimensions(dims []DrawingDimension, entities []DrawingEntity, supports map[string]DrawingEntity) error {
-	if len(dims) == 0 {
-		return nil
-	}
+func drawingInputs(entities []DrawingEntity, supports map[string]DrawingEntity) func(string) DrawingEntity {
 	local := map[string]DrawingEntity{}
 	for _, e := range entities {
 		local[e.ID] = e
 	}
-	find := func(id string) DrawingEntity {
+	return func(id string) DrawingEntity {
 		if e, ok := local[id]; ok {
 			return e
 		}
 		return supports[id]
 	}
+}
+
+func checkDrawingDimensions(dims []DrawingDimension, entities []DrawingEntity, supports map[string]DrawingEntity) error {
+	if len(dims) == 0 {
+		return nil
+	}
+	find := drawingInputs(entities, supports)
 	for _, d := range dims {
+		if len(d.Frozen) > 0 {
+			continue
+		}
 		if _, err := drawingMeasure(d, find(d.EntityID), find(d.SecondID)); err != nil {
 			return err
 		}

@@ -92,7 +92,6 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
     <div className="workbench-command-tabs">
       <span className={`workbench-mode mode-${workbench.toLowerCase()}`}><i />{activeTab?.modeLabel??workbench}</span>
       <Tabs className="workbench-section-tabs" aria-label="命令分类" type="line" size="small" activeKey={tabID} onChange={id=>{const tab=tabs.find(t=>t.id===id);if(tab)onTabChange?.(tab);setTab(id)}} items={tabs.map(tab=>({label:tab.name,key:tab.id}))} />
-      {toolbarAccessory}
       <div className="workbench-quick-actions">{toolbars.flatMap((toolbar) => toolbar.items
         .filter((item) => item.commandId === "edit.undo" || item.commandId === "edit.redo")
         .map((item) => <ToolButton key={`${toolbar.id}:${toolbar.tabIds?.join(",")}:${item.commandId}`} command={item.commandId} icon={<CadIcon name={item.iconKey as CadIconName} />}
@@ -105,6 +104,7 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
       </Tooltip>
     </div>
     <div className="workbench-ribbon">
+      {toolbarAccessory}
      <div ref={ribbon} className="workbench-toolbar-scroll" role="toolbar" aria-label="工作台命令"><div className="workbench-command-groups" style={{gap:toolbarMetrics.groupGap}}>
       {layout.groups.map(toolbar=><section key={toolbar.id} className="workbench-command-group" aria-label={toolbar.label} style={{width:toolbar.width}}>
         <div className="workbench-command-items" style={{gridTemplateRows:`repeat(2, ${toolbarMetrics.rowHeight}px)`,gridTemplateColumns:toolbar.columns.map(width=>`${width}px`).join(" ")}}>

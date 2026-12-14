@@ -4,10 +4,7 @@
   --accent: #105fac;
   height: 100%;
   min-height: 0;
-  display: grid;
-  grid-template-columns: clamp(180px, 16vw, 248px) minmax(0, 1fr) 252px;
-  grid-template-rows: auto minmax(0, 1fr) 44px;
-  grid-template-areas: "tools tools tools" "tree area panel" "command command command";
+  display: block;
   overflow: hidden;
   background: white;
   color: var(--ink);
@@ -70,7 +67,6 @@
   grid-area: area;
   position: relative;
   overflow: hidden;
-  background: radial-gradient(ellipse at top, #edf2f8, #dbe3ed);
 }
 .drawing-plane {
   position: absolute;
@@ -91,26 +87,6 @@
 }
 .drawing-plane .drawing-badge:hover rect {
   fill: #87cdbf;
-}
-.drawing-warning {
-  position: absolute;
-  background: #fdfefef2;
-  border-radius: 5px;
-  pointer-events: none;
-  padding: 5px 10px;
-  left: 12px;
-  top: 10px;
-  color: #506581;
-  font-size: 12px;
-}
-.drawing-warning {
-  background: #fff4db;
-  color: #854007;
-  top: auto;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  border: 1px solid #d6b069;
 }
 .drawing-inspector {
   grid-area: panel;
@@ -408,19 +384,6 @@
   max-height: 55vh;
   box-shadow: 0 0 0 1px #c4d3de;
 }
-.repair-choice {
-  stroke: #1473dc;
-  opacity: 0.14;
-  cursor: pointer;
-}
-.repair-choice:is(:hover, :focus-visible) {
-  stroke: #1469ed;
-  opacity: 0.6;
-}
-.drawing-area .drawing-warning:has(button) {
-  pointer-events: auto;
-}
-
 .drawing-review .previous-view text {
   display: none;
 }
@@ -546,29 +509,85 @@
 .drawing-settings .drawing-inspector {
   border: 0;
 }
-.drawing-workbench .drawing-tree.workbench-structure {
-  --tree-foreground: #233851;
-  --tree-guide: #b5c6d9;
-  pointer-events: auto;
-  grid-area: tree;
-  overflow: auto;
-  border-right: 1px solid var(--rule);
-  padding: 10px 5px;
+.drawing-tree {
+  height: 100%;
 }
-.drawing-workbench .drawing-tree .specification-tree {
-  pointer-events: auto;
-}
-.drawing-workbench .drawing-tree .specification-tree-row.selected {
-  color: #105fac;
-  background: #e8f2ff;
-  box-shadow: inset 2px 0 #1677ff;
-  border-color: #cee2f5;
-}
-.drawing-tree[aria-disabled="true"] .specification-tree-row {
+.drawing-tree[aria-disabled="true"] {
   pointer-events: none;
 }
-.drawing-tree .specification-tree-browser {
-  height: 100%;
+.drawing-node-icon {
+  position: relative;
+  display: inline-flex;
+}
+.drawing-node-icon i {
+  position: absolute;
+  right: -4px;
+  bottom: -5px;
+  text-align: center;
+  background: #b24b23;
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  font-style: normal;
+  border-radius: 50%;
+  width: 13px;
+  height: 13px;
+  line-height: 13px;
+}
+.drawing-workbench .workbench-ribbon {
+  display: flex;
+  align-items: stretch;
+}
+.drawing-workbench .workbench-toolbar-scroll {
+  flex: 1;
+  min-width: 0;
+}
+.drawing-workbench .drawing-layer-tools {
+  flex-direction: column;
+  justify-content: center;
+  border-right: 1px solid var(--rule);
+  padding-right: 12px;
+  position: relative;
+}
+.drawing-layer-tools label {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.drawing-workbench .drawing-layer-tools i {
+  position: absolute;
+  pointer-events: none;
+  left: 6px;
+}
+.drawing-workbench .drawing-layer-tools select {
+  padding-left: 20px;
+  width: 110px;
+}
+.drawing-workbench .drawing-command {
+  min-height: 40px;
+}
+.drawing-workbench .drawing-area {
+  position: absolute;
+  inset: 0;
+}
+.drawing-workbench .workbench-content,
+.drawing-workbench .viewport-frame {
+  background: var(--drawing-background);
+}
+.drawing-workbench .drawing-inspector {
+  border: 0;
+}
+.drawing-workbench .workbench-content .workbench-stage {
+  grid-column: 2;
+}
+.drawing-workbench .workbench-content.with-inspector {
+  padding-right: min(326px, 30%);
+}
+.drawing-workbench .workbench-content.with-inspector .workbench-inspector {
+  width: min(304px, 28%);
+}
+.drawing-workbench .workbench-structure .specification-tree {
+  pointer-events: auto;
 }
 .drawing-layer-tools {
   display: flex;
@@ -607,10 +626,24 @@
 .drawing-note-fields .ant-input-number {
   width: 125px;
 }
-@media (max-width: 760px) {
-  .drawing-workbench.cad-workbench {
-    grid-template-columns: 128px minmax(0, 1fr);
-    grid-template-rows: auto 1fr 1fr 44px;
-    grid-template-areas: "tools tools" "tree area" "panel area" "command command";
-  }
+
+.drawing-ink-curves,
+.drawing-plane[data-strokes="gpu"] .drawing-ink-all {
+  display: none;
+}
+.drawing-plane[data-strokes="gpu"] .drawing-ink-curves {
+  display: block;
+}
+.drawing-plane [data-frame] :is(path, rect) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.6px;
+}
+.drawing-plane [data-detached] text {
+  text-decoration: underline;
+  text-decoration-style: wavy;
+}
+
+.drawing-workbench .view-panel button.detached-count {
+  color: #a34421;
+  background: #fff4eb;
 }

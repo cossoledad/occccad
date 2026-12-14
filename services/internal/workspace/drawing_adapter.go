@@ -84,12 +84,9 @@ func drawingAdapter() DocumentAdapter {
 			if err != nil {
 				return documentEvaluationResult{}, err
 			}
-			issues, digest, err := s.evaluateDrawingViews(ctx, in.prepared, &doc.Drawing, in.request.DrawingUpdate)
+			_, digest, err := s.evaluateDrawingViews(ctx, in.prepared, &doc.Drawing, in.request.DrawingUpdate)
 			if err != nil {
 				return documentEvaluationResult{}, err
-			}
-			if len(issues) > 0 {
-				return documentEvaluationResult{}, fmt.Errorf("%w: DRAWING_REPAIR_REQUIRED", ErrValidation)
 			}
 			if update := in.request.DrawingUpdate; update != nil && (digest == "" || digest != update.Digest) {
 				return documentEvaluationResult{}, fmt.Errorf("%w: DRAWING_PREVIEW_CHANGED", ErrValidation)
