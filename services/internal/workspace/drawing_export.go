@@ -167,7 +167,7 @@ func emitProjections(ctx context.Context, w drawingWriter, m DrawingModel, proje
 			}
 			t := sheetTransform{m.Sheet, v}
 			for _, c := range projections[v.Direction].Curves {
-				if c.Hidden != layer.Dashed {
+				if c.Hidden != layer.Dashed || c.Tangent && !v.ShowTangent {
 					continue
 				}
 				if err := ctx.Err(); err != nil {
@@ -236,6 +236,11 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 	}
 	find := drawingInputs(m.Entities, m.supports(projections))
 	omitted := map[string]bool{}
+	for _, e := range m.Entities {
+		if e.Construction != nil && e.Construction.Detached {
+			omitted[e.ID] = true
+		}
+	}
 	for _, l := range m.Links {
 		if l.Detached {
 			omitted[l.EntityID] = true
@@ -258,7 +263,7 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 			return err
 		}
 		for _, e := range m.Entities {
-			if e.LayerID != l.ID || omitted[e.ID] {
+			if e.LayerID != l.ID || omitted[e.ID] || e.Construction != nil {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
@@ -281,7 +286,7 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 				return err
 			}
 			factor, paper := measurementScale(a, b, m.Sheet.Scale)
-			e.Isometric = a.Isometric
+			e.Isometric = a.Isometric || a.Construction != nil && a.Construction.ISO
 			g := scaledDimensionLayout(d, e, m.Sheet.Scale, factor, paper)
 			if d.Kind == "ANGLE" {
 				d.Position = g.label
@@ -289,6 +294,35 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 			g.scaled = factor != 1 || paper
 			if err := w.dimension(d, e, g); err != nil {
 				return err
+			}
+		}
+	}
+	for _, l := range m.Layers {
+		if l.Hidden {
+			continue
+		}
+		started := false
+		for _, e := range m.Entities {
+			if e.LayerID != l.ID || omitted[e.ID] || e.Construction == nil {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !started {
+				l.Name += " - Center"
+				l.Width = min(l.Width, .25)
+				l.CenterLine = true
+				l.Dashed = false
+				if err := w.layer(l); err != nil {
+					return err
+				}
+				started = true
+			}
+			for _, stroke := range constructionInk(e, m.Sheet.Scale) {
+				if err := w.entity(stroke); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -314,13 +348,23 @@ type dimensionGraphic struct {
 // Keep the paper-space line breaks, leaders and text placement in sync with
 // dimensionMark in vectors.ts. Geometry and numeric values are in model mm.
 func measurementScale(a, b DrawingEntity, scale float64) (float64, bool) {
-	if !projected(a.ID) && !projected(b.ID) {
+	basis := func(e DrawingEntity) (string, float64) {
+		if e.Construction != nil {
+			return e.Construction.ViewID, e.Construction.Scale
+		}
+		if projected(e.ID) {
+			id, _ := supportParts(e.ID)
+			return id, e.SourceScale
+		}
+		return "", 0
+	}
+	va, sa := basis(a)
+	vb, sb := basis(b)
+	if sa == 0 && sb == 0 {
 		return 1, false
 	}
-	va, _ := supportParts(a.ID)
-	vb, _ := supportParts(b.ID)
-	if a.SourceScale > 0 && (b.ID == "" || b.SourceScale > 0 && va == vb) {
-		return scale / a.SourceScale, false
+	if sa > 0 && (b.ID == "" || sb > 0 && va == vb) {
+		return scale / sa, false
 	}
 	return scale, true
 }

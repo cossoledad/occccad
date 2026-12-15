@@ -74,13 +74,14 @@ func (s *Service) projectPart(ctx context.Context, requestID, direction string, 
 // PartProjection is transient display data. Never publish the HLR map index
 // or treat an interval's array position as an association.
 type PartProjection struct {
-	sources    map[string]modelcore.PersistentSelection
-	branches   map[string]string
-	shapes     map[string]DrawingEntity
-	digest     string
-	RevisionID string            `json:"revisionId"`
-	Direction  string            `json:"direction"`
-	Curves     []ProjectionCurve `json:"curves"`
+	Suggestions []DrawingSuggestion `json:"suggestions,omitempty"`
+	sources     map[string]modelcore.PersistentSelection
+	branches    map[string]string
+	shapes      map[string]DrawingEntity
+	digest      string
+	RevisionID  string            `json:"revisionId"`
+	Direction   string            `json:"direction"`
+	Curves      []ProjectionCurve `json:"curves"`
 }
 
 // A trimmed ellipse accompanies its sampled display path. It supplies
@@ -93,6 +94,7 @@ type ProjectionEllipse struct {
 	End    float64      `json:"end"`
 }
 type ProjectionCurve struct {
+	Tangent    bool               `json:"tangent,omitempty"`
 	Ellipse    *ProjectionEllipse `json:"ellipse,omitempty"`
 	SupportID  string             `json:"supportId,omitempty"`
 	Kind       string             `json:"kind"`
@@ -105,7 +107,7 @@ type ProjectionCurve struct {
 }
 
 func projectionCurve(c *workerv1.DrawingCurve) ProjectionCurve {
-	line := ProjectionCurve{Kind: c.Kind, Hidden: c.Hidden, Radius: c.RadiusMm, StartAngle: c.StartRad, EndAngle: c.EndRad}
+	line := ProjectionCurve{Tangent: c.Tangent, Kind: c.Kind, Hidden: c.Hidden, Radius: c.RadiusMm, StartAngle: c.StartRad, EndAngle: c.EndRad}
 	if e := c.Ellipse; e != nil {
 		pt := func(v *workerv1.Vec2) SketchPoint2 { return SketchPoint2{X: v.X, Y: v.Y} }
 		line.Ellipse = &ProjectionEllipse{pt(e.Center), pt(e.Major), pt(e.Minor), e.StartRad, e.EndRad}
@@ -136,7 +138,7 @@ func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direc
 	return *projection, nil
 }
 
-const drawingProjectionPolicy = "drawing-hlr-v6"
+const drawingProjectionPolicy = "drawing-hlr-v7"
 
 // The cache belongs to the running evaluator. It only holds immutable
 // revision-scoped geometry. Callers check source access on every request.
@@ -187,7 +189,16 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 		}
 		// Discard completely covered duplicates before exposing pickable supports.
 		// Visibility never participates in identity or repairs split intervals.
-		out.Curves = visibleDrawingCurves(joinProjectedRims(out.Curves))
+		// Optional smooth joins must not occlude real edges when switched off.
+		var edges, joins []ProjectionCurve
+		for _, c := range out.Curves {
+			if c.Tangent {
+				joins = append(joins, c)
+			} else {
+				edges = append(edges, c)
+			}
+		}
+		out.Curves = append(visibleDrawingCurves(joinProjectedRims(edges)), visibleDrawingCurves(joins)...)
 		for i := range out.Curves {
 			c := &out.Curves[i]
 			if counts[c.SupportID] != 1 {
@@ -202,6 +213,11 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 				delete(out.branches, id)
 			}
 		}
+		var part PartModel
+		if err := json.Unmarshal(snap.Model, &part); err != nil {
+			return nil, 0, err
+		}
+		out.Suggestions = dimensionSuggestions(part, out)
 		data, err := json.Marshal(out)
 		if err != nil {
 			return nil, 0, err

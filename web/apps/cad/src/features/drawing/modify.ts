@@ -93,6 +93,16 @@ export function transformDrawing(
       next = owner && mapping.get(viewKey(owner));
     if (next) mapping.set(id, supportKey(next, id.slice(id.indexOf(":") + 1)));
   }
+  for (const e of m.entities)
+    for (const r of e.construction?.inputs ?? []) if (r.entityId) mapSupport(r.entityId);
+  for (const e of m.entities) {
+    if (
+      e.construction?.inputs.every((r) => r.entityId && mapping.has(r.entityId)) &&
+      !mapping.has(e.id) &&
+      !copy
+    )
+      mapping.set(e.id, e.id);
+  }
   for (const d of m.dimensions) {
     mapSupport(d.entityId);
     if (d.secondId) mapSupport(d.secondId);
@@ -121,7 +131,17 @@ export function transformDrawing(
   });
   const entities = m.entities
     .filter((e) => mapping.has(e.id))
-    .map((e) => ({ ...transformEntity(tool, points, to, e, rotation), id: mapping.get(e.id)! }));
+    .map((e) => {
+      const result = { ...transformEntity(tool, points, to, e, rotation), id: mapping.get(e.id)! };
+      if (e.construction)
+        result.construction = {
+          ...e.construction,
+          inputs: e.construction.inputs.map((r) =>
+            r.point ? { point: change(r.point) } : { ...r, entityId: mapping.get(r.entityId!) ?? r.entityId },
+          ),
+        };
+      return result;
+    });
   const dimensions = m.dimensions
     .filter((d) => ids.has(d.id) || (mapping.has(d.entityId) && (!d.secondId || mapping.has(d.secondId))))
     .map((d) => {
@@ -138,6 +158,7 @@ export function transformDrawing(
       return {
         ...d,
         id: copy ? newId() : d.id,
+        source: copy ? undefined : d.source,
         anchor: mirrored(d.anchor),
         secondAnchor: mirrored(d.secondAnchor),
         entityId: mapping.get(first) ?? first,
@@ -163,7 +184,7 @@ export function transformDrawing(
     views,
     links,
     sheet: { ...m.sheet, notes },
-    entities: [...m.entities.filter((e) => copy || !ids.has(e.id)), ...entities],
+    entities: [...m.entities.filter((e) => copy || !mapping.has(e.id)), ...entities],
     dimensions: [...m.dimensions.filter((d) => copy || !changedIds.has(d.id)), ...dimensions],
     constraints: [...m.constraints, ...constraints],
   };

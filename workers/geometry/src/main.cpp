@@ -724,6 +724,7 @@ public:
                 out->set_edge_local_id(c.local_edge);
                 out->set_cylinder_face_local_id(c.cylinder_face);
                 out->set_silhouette_side(c.silhouette_side);
+                out->set_tangent(c.tangent);
                 out->set_hidden(c.hidden);
                 out->set_kind(c.kind);
                 for (const auto& point : c.points) {

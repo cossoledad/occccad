@@ -17,15 +17,16 @@ import (
 // Position is a paper-mm offset from sheet centre. The instance owns
 // placement and source only. Editable objects always belong to the page.
 type DrawingView struct {
-	ID         string       `json:"id"`
-	PartID     string       `json:"partId"`
-	RevisionID string       `json:"revisionId"`
-	Direction  string       `json:"direction"`
-	Position   SketchPoint2 `json:"position"`
-	Origin     SketchPoint2 `json:"origin"`
-	Rotation   float64      `json:"rotation,omitempty"`
-	Scale      float64      `json:"scale"`
-	ShowHidden bool         `json:"showHidden"`
+	ID          string       `json:"id"`
+	PartID      string       `json:"partId"`
+	RevisionID  string       `json:"revisionId"`
+	Direction   string       `json:"direction"`
+	Position    SketchPoint2 `json:"position"`
+	Origin      SketchPoint2 `json:"origin"`
+	Rotation    float64      `json:"rotation,omitempty"`
+	Scale       float64      `json:"scale"`
+	ShowTangent bool         `json:"showTangent,omitempty"`
+	ShowHidden  bool         `json:"showHidden"`
 }
 type DrawingLink struct {
 	End       string   `json:"end,omitempty"`
@@ -129,6 +130,7 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 	if update == nil && reflect.DeepEqual(before, *next) {
 		return nil, "", nil
 	}
+	changed := map[string]bool{}
 	oldByID := map[string]DrawingView{}
 	for _, v := range before.Views {
 		oldByID[v.ID] = v
@@ -149,8 +151,18 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 			}
 		}
 		for _, v := range next.Views {
-			if old, ok := oldByID[v.ID]; ok && (old.Origin != v.Origin || old.Direction != v.Direction) {
-				return nil, "", fmt.Errorf("%w: drawing view frame changed", ErrValidation)
+			if old, ok := oldByID[v.ID]; ok {
+				if old.Direction != v.Direction && update == nil {
+					changed[v.ID] = true
+					if previous[old.Direction] == nil {
+						previous[old.Direction], err = s.drawingProjection(ctx, snap, old.Direction)
+						if err != nil {
+							return nil, "", err
+						}
+					}
+				} else if old.Origin != v.Origin || old.Direction != v.Direction {
+					return nil, "", fmt.Errorf("%w: drawing view frame changed", ErrValidation)
+				}
 			}
 			if current[v.Direction] != nil {
 				continue
@@ -169,9 +181,61 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 			}
 		}
 	}
+	if update == nil {
+		if err := validateSuggestionSources(before, *next, current); err != nil {
+			return nil, "", err
+		}
+	}
 	shapes := next.supports(current)
 	var issues []DrawingIssue
 	var original map[string]DrawingEntity
+	if len(changed) > 0 {
+		// A different direction has a different 2D basis, even for surviving
+		// topology. Never silently reinterpret a saved measurement or datum.
+		for dir, projection := range current {
+			previous[dir] = projection
+		}
+		original = before.supports(previous)
+		affects := func(key string) bool {
+			if !projected(key) {
+				return false
+			}
+			id, _ := supportParts(key)
+			return changed[id]
+		}
+		for _, e := range next.Entities {
+			if c := e.Construction; c != nil {
+				for _, r := range c.Inputs {
+					if affects(r.EntityID) {
+						c.Detached = true
+					}
+				}
+			}
+		}
+		find := drawingInputs(before.Entities, original)
+		for i, d := range next.Dimensions {
+			if affects(d.EntityID) || affects(d.SecondID) {
+				if find(d.EntityID).ID == "" || d.SecondID != "" && find(d.SecondID).ID == "" {
+					return nil, "", fmt.Errorf("%w: invalid previous dimension", ErrValidation)
+				}
+				next.Dimensions[i] = freezeMeasurement(d, find)
+			}
+		}
+		for i, l := range next.Links {
+			if affects(l.SupportID) {
+				next.Links[i].Detached = true
+				next.Links[i].Gap = nil
+				next.Links[i].SupportID = ""
+			}
+		}
+		for i, c := range next.Constraints {
+			for _, r := range c.References {
+				if affects(r.EntityID) {
+					next.Constraints[i].Detached = true
+				}
+			}
+		}
+	}
 	if update != nil {
 		var err error
 		original = before.supports(previous)
@@ -183,7 +247,13 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 	if err := s.solvePage(ctx, prepared.requestID, before, next, shapes); err != nil {
 		return nil, "", err
 	}
-	if update != nil {
+	allowDetach := update != nil || len(changed) > 0
+	extra, err := next.rebuildConstructions(before, shapes, allowDetach)
+	if err != nil {
+		return nil, "", err
+	}
+	issues = append(issues, extra...)
+	if allowDetach {
 		issues = append(issues, detachInvalidMeasurements(before, next, original, shapes)...)
 	}
 	if _, err := next.compile(shapes); err != nil {
@@ -243,6 +313,26 @@ func (s *Service) retargetDrawing(ctx context.Context, before DrawingModel, page
 		}
 		resolved[key] = target
 		return target, nil
+	}
+	for _, e := range page.Entities {
+		c := e.Construction
+		if c == nil || c.Detached {
+			continue
+		}
+		for i, r := range c.Inputs {
+			if !projected(r.EntityID) {
+				continue
+			}
+			key, err := bind(r.EntityID)
+			if err != nil {
+				return nil, err
+			}
+			if key == "" {
+				c.Detached = true
+				break
+			}
+			c.Inputs[i].EntityID = key
+		}
 	}
 	find := drawingInputs(before.Entities, original)
 	for i, d := range page.Dimensions {
@@ -566,6 +656,9 @@ func checkFiniteDrawingSupports(m DrawingModel, shapes map[string]DrawingEntity)
 // Ordinary edits may reposition or remove a detached annotation, but cannot
 // manufacture a snapshot or silently convert it back into a live reference.
 func preservesDetached(old, next DrawingModel) bool {
+	if !preserveConstructions(old, next) {
+		return false
+	}
 	priorConstraints := map[string]DrawingConstraint{}
 	for _, c := range old.Constraints {
 		priorConstraints[c.ID] = c

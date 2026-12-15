@@ -52,16 +52,18 @@ type DrawingSheet struct {
 	Center        SketchPoint2  `json:"center"`
 }
 type DrawingLayer struct {
-	ID     string  `json:"id"`
-	Name   string  `json:"name"`
-	Color  string  `json:"color"`
-	Width  float64 `json:"width"`
-	Dashed bool    `json:"dashed"`
-	Hidden bool    `json:"hidden"`
-	Locked bool    `json:"locked"`
-	NoSnap bool    `json:"noSnap"`
+	CenterLine bool    `json:"-"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Color      string  `json:"color"`
+	Width      float64 `json:"width"`
+	Dashed     bool    `json:"dashed"`
+	Hidden     bool    `json:"hidden"`
+	Locked     bool    `json:"locked"`
+	NoSnap     bool    `json:"noSnap"`
 }
 type DrawingEntity struct {
+	Construction *DrawingConstruction `json:"construction,omitempty"`
 	// Only reconstructed supports and frozen operands carry their original basis.
 	Basis       float64       `json:"basis,omitempty"`
 	Isometric   bool          `json:"isometric,omitempty"`
@@ -78,6 +80,7 @@ type DrawingEntity struct {
 	EndAngle    float64       `json:"endAngle"`
 }
 type DrawingDimension struct {
+	Source *DrawingDimensionSource `json:"source,omitempty"`
 	// Detached inputs are editor-only snapshots, never live geometry or printable dimensions.
 	Frozen       []DrawingEntity `json:"frozen,omitempty"`
 	SecondID     string          `json:"secondId,omitempty"`
@@ -204,6 +207,7 @@ func (m DrawingModel) compile(supports map[string]DrawingEntity) (SketchFeature,
 	}
 	sketch := SketchFeature{SchemaVersion: SketchSchemaVersion}
 	kinds := map[string]string{}
+	derived := map[string]bool{}
 
 	for _, e := range m.Entities {
 		if projected(e.ID) || e.Isometric || e.Basis != 0 || e.SourceScale != 0 || !claim(e.ID) || !layers[e.LayerID] {
@@ -227,6 +231,12 @@ func (m DrawingModel) compile(supports map[string]DrawingEntity) (SketchFeature,
 			return invalid("curve parameters")
 		}
 		kinds[e.ID] = e.Kind
+		if e.Construction != nil {
+			derived[e.ID] = true
+			if !e.Construction.valid() {
+				return invalid("construction definition")
+			}
+		}
 		sketch.Entities = append(sketch.Entities, SketchEntity{ID: e.ID, Kind: e.Kind, Role: "PROFILE", Point: e.Point, Start: e.Start, End: e.End, Center: e.Center, Radius: e.Radius, StartAngle: e.StartAngle, EndAngle: e.EndAngle})
 	}
 	for _, d := range m.Dimensions {
@@ -242,7 +252,7 @@ func (m DrawingModel) compile(supports map[string]DrawingEntity) (SketchFeature,
 		key := l.EntityID + ":" + l.End
 		circle := kinds[l.EntityID] == "CIRCLE" && l.End == "" && l.Anchor == ""
 		line := kinds[l.EntityID] == "LINE" && (l.End == "START" || l.End == "END") && validAnchor(l.Anchor) && l.Gap == nil
-		if !claim(l.ID) || linked[key] || (!circle && !line) || l.Detached && (l.SupportID != "" || l.Gap != nil) || !l.Detached && !projected(l.SupportID) || l.Gap != nil && !(math.Abs(*l.Gap) <= 1e7) {
+		if derived[l.EntityID] || !claim(l.ID) || linked[key] || (!circle && !line) || l.Detached && (l.SupportID != "" || l.Gap != nil) || !l.Detached && !projected(l.SupportID) || l.Gap != nil && !(math.Abs(*l.Gap) <= 1e7) {
 			return invalid("projection link")
 		}
 		linked[key] = true
@@ -272,6 +282,9 @@ func (m DrawingModel) compile(supports map[string]DrawingEntity) (SketchFeature,
 		}
 		external := 0
 		for index, r := range c.References {
+			if derived[r.EntityID] {
+				return invalid("construction is a derived reference")
+			}
 			role := r.SubElement
 			if projected(r.EntityID) {
 				external++

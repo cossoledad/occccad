@@ -18,6 +18,7 @@ import (
 type sheetDXF struct {
 	drawing    *drawing.Drawing
 	dashed     *table.LineType
+	center     *table.LineType
 	scale      float64
 	names      map[string]bool
 	wideStroke float64
@@ -50,6 +51,16 @@ func (w *sheetDXF) layer(l DrawingLayer) error {
 	}
 	w.names[strings.ToLower(name)] = true
 	lineType := dxf.DefaultLineType
+	if l.CenterLine {
+		if w.center == nil {
+			var err error
+			w.center, err = w.drawing.AddLineType("CENTER", "Center", 8/w.scale, -1.5/w.scale, 1/w.scale, -1.5/w.scale)
+			if err != nil {
+				return err
+			}
+		}
+		lineType = w.center
+	}
 	if l.Dashed {
 		lineType = w.dashed
 	}

@@ -247,7 +247,63 @@ export function ObjectEditor({ children, model: m, selected, select, save, disab
                 />
               </label>
             )}
+            {target?.construction &&
+              !target.construction.detached &&
+              (target.kind === "LINE" || target.kind === "POINT") && (
+                <>
+                  {target.kind === "POINT" && (
+                    <Edit
+                      label="方向 (°)"
+                      value={fmt(((target.construction.rotation ?? 0) * 180) / Math.PI)}
+                      apply={(v) =>
+                        save({
+                          ...m,
+                          entities: m.entities.map((e) =>
+                            e === target
+                              ? {
+                                  ...e,
+                                  construction: {
+                                    ...e.construction!,
+                                    rotation: ((Number(v) % 360) * Math.PI) / 180,
+                                  },
+                                }
+                              : e,
+                          ),
+                        })
+                      }
+                    />
+                  )}
+                  {target.construction.arms.slice(0, target.kind === "LINE" ? 2 : 4).map((x, i) => (
+                    <Edit
+                      key={i}
+                      label={
+                        (target.kind === "LINE" ? ["起端", "末端"] : ["左", "右", "下", "上"])[i] +
+                        "延长 (mm)"
+                      }
+                      value={x}
+                      apply={(v) => {
+                        if (Number(v) >= 0 && Number(v) <= 1000)
+                          save({
+                            ...m,
+                            entities: m.entities.map((e) =>
+                              e === target
+                                ? {
+                                    ...e,
+                                    construction: {
+                                      ...e.construction!,
+                                      arms: e.construction!.arms.map((n, j) => (i === j ? Number(v) : n)),
+                                    },
+                                  }
+                                : e,
+                            ),
+                          });
+                      }}
+                    />
+                  ))}
+                </>
+              )}
             {target &&
+              !target.construction &&
               target.kind !== "POINT" &&
               !m.links?.some((l) => l.entityId === target.id && l.gap !== undefined) && (
                 <div className="drive-row">

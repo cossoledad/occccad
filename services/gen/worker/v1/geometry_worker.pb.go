@@ -16788,6 +16788,7 @@ type DrawingCurve struct {
 	EndRad              float64                `protobuf:"fixed64,9,opt,name=end_rad,json=endRad,proto3" json:"end_rad,omitempty"`
 	CylinderFaceLocalId uint64                 `protobuf:"varint,10,opt,name=cylinder_face_local_id,json=cylinderFaceLocalId,proto3" json:"cylinder_face_local_id,omitempty"` // immutable input B-Rep only
 	SilhouetteSide      string                 `protobuf:"bytes,11,opt,name=silhouette_side,json=silhouetteSide,proto3" json:"silhouette_side,omitempty"`                     // LEFT or RIGHT relative to the canonical projected axis
+	Tangent             bool                   `protobuf:"varint,13,opt,name=tangent,proto3" json:"tangent,omitempty"`                                                        // smooth interior join, never an outline
 	Ellipse             *DrawingEllipse        `protobuf:"bytes,12,opt,name=ellipse,proto3" json:"ellipse,omitempty"`                                                         // optional analytic support of a sampled POLYLINE
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
@@ -16898,6 +16899,13 @@ func (x *DrawingCurve) GetSilhouetteSide() string {
 		return x.SilhouetteSide
 	}
 	return ""
+}
+
+func (x *DrawingCurve) GetTangent() bool {
+	if x != nil {
+		return x.Tangent
+	}
+	return false
 }
 
 func (x *DrawingCurve) GetEllipse() *DrawingEllipse {
@@ -19131,7 +19139,7 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\x05major\x18\x02 \x01(\v2\x17.occccad.worker.v1.Vec2R\x05major\x12-\n" +
 	"\x05minor\x18\x03 \x01(\v2\x17.occccad.worker.v1.Vec2R\x05minor\x12\x1b\n" +
 	"\tstart_rad\x18\x04 \x01(\x01R\bstartRad\x12\x17\n" +
-	"\aend_rad\x18\x05 \x01(\x01R\x06endRad\"\xc7\x03\n" +
+	"\aend_rad\x18\x05 \x01(\x01R\x06endRad\"\xe1\x03\n" +
 	"\fDrawingCurve\x12\x17\n" +
 	"\abody_id\x18\x01 \x01(\tR\x06bodyId\x12\"\n" +
 	"\redge_local_id\x18\x02 \x01(\x04R\vedgeLocalId\x12\x16\n" +
@@ -19144,7 +19152,8 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\aend_rad\x18\t \x01(\x01R\x06endRad\x123\n" +
 	"\x16cylinder_face_local_id\x18\n" +
 	" \x01(\x04R\x13cylinderFaceLocalId\x12'\n" +
-	"\x0fsilhouette_side\x18\v \x01(\tR\x0esilhouetteSide\x12;\n" +
+	"\x0fsilhouette_side\x18\v \x01(\tR\x0esilhouetteSide\x12\x18\n" +
+	"\atangent\x18\r \x01(\bR\atangent\x12;\n" +
 	"\aellipse\x18\f \x01(\v2!.occccad.worker.v1.DrawingEllipseR\aellipse\"t\n" +
 	"\x16ProjectDrawingResponse\x127\n" +
 	"\x06curves\x18\x01 \x03(\v2\x1f.occccad.worker.v1.DrawingCurveR\x06curves\x12!\n" +

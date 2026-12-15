@@ -346,3 +346,32 @@ TEST(DrawingProjection, EdgeOnRimExtremaAndOccludedSilhouette) {
     EXPECT_EQ(seen, 2);
     EXPECT_EQ(hidden, 1);
 }
+
+TEST(DrawingProjection, ObroundJoinsKeepTheOutline) {
+    using occccad::kernel::detail::orthographic_projection;
+    const double pi = std::acos(-1.);
+    const gp_Ax2 end(gp_Pnt(20, 0, 0), gp::DZ());
+    BRepBuilderAPI_MakeWire wire;
+    wire.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, -5, 0), gp_Pnt(20, -5, 0)).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(gp_Circ(end, 5), -pi / 2, pi / 2).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(20, 5, 0), gp_Pnt(0, 5, 0)).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(gp_Circ(gp::XOY(), 5), pi / 2, 3 * pi / 2).Edge());
+    BRepBuilderAPI_MakeFace face(wire.Wire());
+    BRepPrimAPI_MakePrism boss(face.Face(), gp_Vec(0, 0, 10));
+    int joins = 0, silhouettes = 0;
+    for (const auto& c : orthographic_projection({{"boss", boss.Shape()}}, "TOP", {})) {
+        if (c.tangent) {
+            ++joins;
+            EXPECT_TRUE(c.local_edge);
+            EXPECT_NEAR(c.points.front().x, c.points.back().x, 1.e-7);
+        }
+        if (c.cylinder_face) {
+            ++silhouettes;
+            EXPECT_FALSE(c.tangent);
+        }
+    }
+    EXPECT_EQ(joins, 4);
+    EXPECT_EQ(silhouettes, 2);
+    for (const auto& c : orthographic_projection({{"boss", boss.Shape()}}, "FRONT", {}))
+        EXPECT_FALSE(c.tangent);
+}

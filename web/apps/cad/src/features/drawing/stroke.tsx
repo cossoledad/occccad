@@ -13,6 +13,7 @@ export function lineBatch(root: Drawing, projections: Map<Direction, Projection>
       if (ink.dashed && !v.showHidden) continue;
       const point = (p: Point) => add(v.position, mul(rotated(sub(p, v.origin), v.rotation ?? 0), v.scale));
       for (const curve of projections.get(v.direction)?.curves ?? []) {
+        if (curve.tangent && !v.showTangent) continue;
         if (!("points" in curve) || !!curve.hidden !== !!ink.dashed) continue;
         for (let i = 1; i < curve.points.length; i++) {
           const a = point(curve.points[i - 1]),

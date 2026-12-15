@@ -31,7 +31,39 @@ export type Sheet = {
   scale: number;
   center: Point;
 };
-type Item = { isometric?: boolean; basis?: number; sourceScale?: number; id: string; layerId: string };
+export const constructionNames = {
+  axis: "两点中心线",
+  bisector: "边到边中心线",
+  pitch3: "三点圆中心线",
+  pitch2: "两点圆中心线",
+  mark: "中心符号线",
+  sharp: "虚拟交点",
+};
+export type ConstructionKind = keyof typeof constructionNames;
+export type ConstructionInput = { entityId?: string; role?: AnchorRole; point?: Point };
+export type Construction = {
+  kind: ConstructionKind;
+  inputs: ConstructionInput[];
+  rotation?: number;
+  alternate?: boolean;
+  arms: number[];
+  radius?: number;
+  viewId?: string;
+  scale?: number;
+  iso?: boolean;
+  detached?: boolean;
+};
+export const constructionTool = (tool: string): tool is ConstructionKind =>
+  Object.hasOwn(constructionNames, tool);
+export const pointConstruction = (tool: string) => tool === "axis" || tool === "pitch2" || tool === "pitch3";
+type Item = {
+  construction?: Construction;
+  isometric?: boolean;
+  basis?: number;
+  sourceScale?: number;
+  id: string;
+  layerId: string;
+};
 export type Line = Item & { sampled?: boolean; kind: "LINE"; start: Point; end: Point };
 export type Round = Item & {
   kind: "CIRCLE" | "ARC";
@@ -68,6 +100,7 @@ export type AnchorRole =
   | "QUAD_W"
   | "QUAD_S";
 export type Dimension = Item & {
+  source?: { sketchId: string; constraintId: string; parameterId?: string };
   anchor?: AnchorRole;
   secondAnchor?: AnchorRole;
   frozen?: Entity[];
@@ -103,6 +136,7 @@ export type DrawingView = {
   scale: number;
   rotation?: number;
   showHidden: boolean;
+  showTangent?: boolean;
 };
 export type Frame = { lines: Line[]; text: PaperNote[] };
 export type DrawingBook = { sheets: Drawing[] };
@@ -119,8 +153,11 @@ export type Drawing = {
   layers: Layer[];
   constraints: Constraint[];
 };
-export function detachedItems(scope: Pick<Drawing, "dimensions" | "links" | "constraints">) {
+export function detachedItems(
+  scope: Pick<Drawing, "dimensions" | "links" | "constraints"> & Partial<Pick<Drawing, "entities">>,
+) {
   const circles = new Set(scope.links?.filter((l) => l.detached).map((l) => l.entityId));
+  for (const e of scope.entities ?? []) if (e.construction?.detached) circles.add(e.id);
   const ids = new Set(circles);
   for (const c of scope.constraints ?? [])
     if (c.detached) {
@@ -189,6 +226,7 @@ export const dimKind = (e: Entity): Dimension["kind"] =>
   e.kind === "LINE" ? "LENGTH" : e.kind === "CIRCLE" ? "DIAMETER" : "RADIUS";
 export const newId = randomUUID;
 export const toolNames = {
+  ...constructionNames,
   select: "选择",
   line: "直线",
   rectangle: "矩形",
@@ -280,7 +318,17 @@ export function translate(e: Entity, offset: Point): Entity {
   return { ...e, center: add(e.center, offset) };
 }
 export function removeItems(m: Drawing, ids: Set<string>): Drawing {
+  ids = new Set(ids);
   const removed = (id: string) => ids.has(objectKey(id));
+  const dependents = new Map<string, string[]>();
+  for (const e of m.entities)
+    for (const r of e.construction?.inputs ?? []) {
+      if (!r.entityId) continue;
+      const key = objectKey(r.entityId);
+      if (!dependents.has(key)) dependents.set(key, []);
+      dependents.get(key)!.push(e.id);
+    }
+  for (const id of ids) for (const dependent of dependents.get(id) ?? []) ids.add(dependent);
   return {
     ...m,
     views: m.views?.filter((v) => !ids.has(viewKey(v.id))),

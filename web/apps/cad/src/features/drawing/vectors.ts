@@ -1,3 +1,4 @@
+import { centerStrokes } from "./construction";
 import { measurement } from "./measure";
 import {
   projectionOwner,
@@ -46,6 +47,8 @@ function curve(center: Point, r: number, start: number, sweep: number): Stroke[]
   });
 }
 export function entityMark(e: Entity, scale: number): Mark {
+  if (e.construction && (e.kind === "LINE" || e.kind === "POINT"))
+    return { strokes: centerStrokes(e, scale) };
   if (e.kind === "LINE") return { strokes: [{ start: e.start, end: e.end }] };
   if (e.kind === "POINT") return { strokes: curve(e.point, 0.4 / scale, 0, tau) };
   return {
@@ -55,10 +58,12 @@ export function entityMark(e: Entity, scale: number): Mark {
 export function dimensionMark(source: Entity, d: Dimension, scale: number, second?: Entity): Mark {
   const e = measurement(source, d, second);
   if (!e) return { strokes: [] };
-  const local = source.sourceScale && (!second || projectionOwner(source.id) === projectionOwner(second.id));
-  const paper = !local && (source.sourceScale || second?.sourceScale);
-  const suffix = paper ? " (P)" : source.isometric ? " (ISO)" : "";
-  const length = (n: number) => fmt(n * (local ? scale / source.sourceScale! : paper ? scale : 1)) + suffix;
+  const view = (x: Entity) => x.construction?.viewId ?? projectionOwner(x.id);
+  const factor = source.construction?.scale ?? source.sourceScale;
+  const local = factor && factor > 0 && (!second || view(source) === view(second));
+  const paper = !local && (factor || second?.sourceScale || second?.construction?.scale);
+  const suffix = paper ? " (P)" : source.isometric || source.construction?.iso ? " (ISO)" : "";
+  const length = (n: number) => fmt(n * (local ? scale / factor! : paper ? scale : 1)) + suffix;
   const strokes: Stroke[] = [];
   let alignment: Stroke[] | undefined;
   const u = 1 / scale,

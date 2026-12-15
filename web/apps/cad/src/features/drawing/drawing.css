@@ -721,3 +721,48 @@
   justify-content: flex-end;
   margin-top: 18px;
 }
+
+.drawing-pick-list {
+  background: white;
+  border: 1px solid #bacadd;
+  border-radius: 6px;
+  padding: 3px;
+  max-height: 146px;
+  overflow: auto;
+  pointer-events: auto;
+}
+.drawing-pick-list button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: #173552;
+  text-align: left;
+  padding: 6px;
+  cursor: pointer;
+}
+.drawing-pick-list button:hover,
+.drawing-pick-list button:focus-visible {
+  background: #e8f3ff;
+}
+
+.drawing-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #23415d;
+  font-size: 13px;
+}
+.drawing-options > label:not(.ant-checkbox-wrapper) {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+.drawing-options .ant-input-number {
+  width: 100%;
+}
+.drawing-options small {
+  color: #57728b;
+  font-size: 12px;
+}

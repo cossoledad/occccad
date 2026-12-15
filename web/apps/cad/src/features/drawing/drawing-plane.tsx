@@ -1,3 +1,4 @@
+import { dimensionFor } from "./measure";
 import { relationNames, type Relation } from "./constraints";
 import { StrokeLayer, pixels } from "./stroke";
 import {
@@ -29,7 +30,7 @@ import {
 } from "./model";
 import { useUIPreferences } from "../../state/ui-preferences";
 import type { Placement } from "./sheet-geometry";
-import { objectKey, projectionOwner } from "./model";
+import { objectKey, projectionOwner, pointConstruction, constructionTool } from "./model";
 import { dimensionMark, entityMark, graphics, path, type Mark } from "./vectors";
 import { groupTools, transformEntity, offsetEntity } from "./modify";
 import {
@@ -44,6 +45,9 @@ import {
 type DimensionPlacement = Pick<Dimension, "id" | "position">;
 
 type Props = {
+  editView?: (id: string) => void;
+  constructionPreview?: Entity;
+  firstOperand?: { entity: Entity; role?: SnapHit["role"] };
   precisePoints: boolean;
   pickedPoints: Point[];
   placingDimension: boolean;
@@ -174,7 +178,9 @@ const DrawingObjects = memo(function DrawingObjects({
             color={chosen ? "#1269ef" : detached ? "#bc4924" : layer.color}
             stroke="currentColor"
             strokeWidth={Math.max(chosen ? 2 : 1, pixels(layer.width))}
-            strokeDasharray={layer.dashed ? [8, 4].join(" ") : undefined}
+            strokeDasharray={
+              entities.get(id)?.construction ? "14 3 2 3" : layer.dashed ? [8, 4].join(" ") : undefined
+            }
           >
             {detached && <title>已断连 · 不参与出图</title>}
             <MarkView mark={mark} hit={11} />
@@ -269,6 +275,9 @@ const SupportTargets = memo(function SupportTargets({
   );
 });
 export function DrawingPlane({
+  editView,
+  constructionPreview,
+  firstOperand,
   extra,
   collecting,
   preview,
@@ -412,9 +421,25 @@ export function DrawingPlane({
     const rect = ref.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
+  const [choices, setChoices] = useState<SnapHit[]>([]);
+  const [over, setOver] = useState<string>();
+  useEffect(() => {
+    setChoices([]);
+    setOver(undefined);
+  }, [tool, selected]);
   const capture = useRef<SnapHit | undefined>(undefined);
   function closestSnap(p: Point, draft: Point[] = [], preferred?: string) {
     const r = 10 / zoom;
+    if (pointConstruction(tool) || tool === "mark") {
+      const found = dimensionSnap(
+        targets.filter((e) => !e.id.startsWith("ink:") && (tool !== "mark" || "center" in e)),
+        p,
+        r,
+        tool !== "mark",
+        preferred,
+      );
+      if (found || tool === "mark") return found;
+    }
     if (tool === "dimension" && !placingDimension) {
       const hit = dimensionSnap(
         targets.filter((e) => !e.id.startsWith("ink:")),
@@ -423,7 +448,10 @@ export function DrawingPlane({
         precisePoints,
         preferred,
       );
-      if (hit || !draftDim) return hit;
+      if (hit) return hit;
+      if (preferred && !precisePoints && targets.some((e) => e.id === preferred && !e.id.startsWith("ink:")))
+        return { point: p, entityId: preferred, label: "" } as SnapHit;
+      if (!draftDim) return;
     }
     return snapPoint(candidates, p, r, draft);
   }
@@ -451,7 +479,19 @@ export function DrawingPlane({
         ? closestSnap(p, points, preferred)
         : undefined;
     capture.current = found;
-    setHint(found?.label ?? "");
+    const other = firstOperand && found?.entityId && targets.find((e) => e.id === found.entityId);
+    const circleToLine =
+      firstOperand &&
+      other &&
+      (("center" in firstOperand.entity &&
+        (!firstOperand.role || firstOperand.role === "CENTER") &&
+        other.kind === "LINE" &&
+        !found?.role) ||
+        (firstOperand.entity.kind === "LINE" &&
+          !firstOperand.role &&
+          "center" in other &&
+          (!found?.role || found.role === "CENTER")));
+    setHint(circleToLine ? "圆心到直线" : (found?.label ?? ""));
     if (found) {
       setGuides([]);
       if (tracking && found.direction) acquiredLine.current = found.direction;
@@ -540,10 +580,16 @@ export function DrawingPlane({
       }
     }
     const border = (e.target as Element).closest("[data-border]")?.getAttribute("data-border");
+    const owner = (e.target as Element)
+      .closest("[data-view-boundary]")
+      ?.closest("[data-owner]")
+      ?.getAttribute("data-owner");
     const id =
-      border && (tool === "select" || tool === "erase")
-        ? "frame:" + border
-        : ((e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined);
+      owner && tool === "select"
+        ? "view:" + owner
+        : border && (tool === "select" || tool === "erase")
+          ? "frame:" + border
+          : ((e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined);
     const dim =
       moveDimension &&
       tool === "select" &&
@@ -600,10 +646,12 @@ export function DrawingPlane({
       placingViews.current?.hover(p);
     }
     if (previewNote) previewNote(notePoint(at, e.altKey));
-    if (!placingViews && !editingNote)
-      onCursor(
-        locate(at, (e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined),
-      );
+    if (!placingViews && !editingNote && !choices.length) {
+      const id = (e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined;
+      onCursor(locate(at, id));
+      if ((tool === "dimension" && !placingDimension) || constructionTool(tool))
+        setOver(capture.current?.role ? undefined : (capture.current?.entityId ?? id));
+    }
   }
   function up(e: PointerEvent<SVGSVGElement>) {
     const d = drag.current;
@@ -623,6 +671,9 @@ export function DrawingPlane({
       );
     } else {
       const p = locate(at, d.id);
+      setOver(undefined);
+      setChoices(capture.current?.choices ?? []);
+      if (capture.current?.choices) return;
       const item =
         d.id && model.dimensions.some((dim) => dim.id === d.id)
           ? (closestEdge([...pickable, ...visible], p, 2 / zoom) ?? d.id)
@@ -636,7 +687,17 @@ export function DrawingPlane({
       );
     }
   }
+  const highlighted = over && targets.find((e) => e.id === over);
+  if (
+    firstOperand &&
+    highlighted &&
+    highlighted.id !== firstOperand.entity.id &&
+    !precisePoints &&
+    !choices.length
+  )
+    draftDim = dimensionFor([firstOperand.entity, highlighted], cursor, "A", [firstOperand.role, undefined]);
   const drafts: Entity[] = geometry(tool, [...points, cursor], "preview");
+  if (constructionPreview) drafts.push(constructionPreview);
   const drafting = tool === "line" || tool === "arc" || tool === "circle" || tool === "rectangle";
   if (tool === "stretch" && points.length === 3)
     for (const e of visible) if (selected.has(e.id)) drafts.push(transformEntity(tool, points, cursor, e));
@@ -668,12 +729,21 @@ export function DrawingPlane({
       }}
       onContextMenu={(e) => {
         e.preventDefault();
+        const node = e.target as Element;
+        const item = node.closest("[data-item]")?.getAttribute("data-item");
+        const key =
+          node.closest("[data-owner]")?.getAttribute("data-owner") ?? (item && projectionOwner(item));
+        if (tool === "select" && key && editView) {
+          editView(key);
+          return;
+        }
         if (!placingViews && !editingNote) finish();
       }}
       onPointerDown={down}
       onPointerMove={move}
       onPointerLeave={() => {
         setHover(false);
+        setOver(undefined);
         setHint("");
         setGuides([]);
       }}
@@ -719,6 +789,11 @@ export function DrawingPlane({
               zoom={zoom}
               placement={placement ?? pendingDimension}
             />
+            {highlighted && (
+              <g pointerEvents="none" color="#008873" stroke="currentColor" strokeWidth={2.5}>
+                <MarkView mark={entityMark(highlighted, s.scale)} />
+              </g>
+            )}
             {pickedPoints.map((p, i) => (
               <circle
                 key={i}
@@ -819,10 +894,10 @@ export function DrawingPlane({
             </text>
           </g>
         )}
-        {hint && (
+        {hint && !choices.length && (
           <g data-snap={hint} transform={`translate(${at.x} ${at.y})`}>
             <g stroke="#008873" strokeWidth="2" fill="none">
-              {hint.includes("圆心") ? (
+              {hint === "直线" || hint === "圆心到直线" ? null : hint.includes("圆心") ? (
                 <>
                   <circle r={6} />
                   <path d="M-3 0H3M0 -3V3" />
@@ -840,6 +915,51 @@ export function DrawingPlane({
               {hint}
             </text>
           </g>
+        )}
+        {!!choices.length && (
+          <foreignObject
+            x={Math.max(0, Math.min(size.x - 170, at.x + 12))}
+            y={Math.max(0, Math.min(size.y - 152, at.y + 10))}
+            width={162}
+            height={150}
+            pointerEvents="auto"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onPointerMove={(e) => e.stopPropagation()}
+          >
+            <div className="drawing-pick-list">
+              {choices.map((hit) => {
+                const e = targets.find((t) => t.id === hit.entityId);
+                if (!e) return null;
+                const r =
+                  e.kind === "ARC" || e.kind === "CIRCLE"
+                    ? (e.radius * s.scale) / (e.sourceScale ?? s.scale)
+                    : 0;
+                return (
+                  <button
+                    key={e.id}
+                    onPointerEnter={() => setOver(e.id)}
+                    onPointerLeave={() => setOver(undefined)}
+                    onClick={() => {
+                      setChoices([]);
+                      setOver(undefined);
+                      setHint("");
+                      pick(hit.point, e.id, false, undefined, hit);
+                    }}
+                  >
+                    {e.kind === "CIRCLE"
+                      ? "圆 Ø" + fmt(2 * r)
+                      : e.kind === "ARC"
+                        ? "圆弧 R" + fmt(r)
+                        : e.kind === "LINE"
+                          ? "直线"
+                          : "点"}{" "}
+                    · {hit.label}
+                  </button>
+                );
+              })}
+            </div>
+          </foreignObject>
         )}
         {windowBox && (
           <rect

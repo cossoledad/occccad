@@ -241,6 +241,111 @@
       "implementation": "handler"
     },
     {
+      "id": "drawing.axis",
+      "name": "两点中心线",
+      "helpText": "选择两点创建关联中心线。",
+      "iconKey": "drawing-axis",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.bisector",
+      "name": "边到边中心线",
+      "helpText": "选择两条边生成中线或角平分线。",
+      "iconKey": "drawing-bisector",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.pitch3",
+      "name": "三点圆中心线",
+      "helpText": "选择三个点生成分布圆。",
+      "iconKey": "drawing-pitch3",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.pitch2",
+      "name": "两点圆中心线",
+      "helpText": "指定分布圆圆心与圆周点。",
+      "iconKey": "drawing-pitch2",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.mark",
+      "name": "中心符号线",
+      "helpText": "在圆或圆弧中心放置十字。",
+      "iconKey": "drawing-mark",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.sharp",
+      "name": "虚拟交点",
+      "helpText": "选择两条直线构造理论交点。",
+      "iconKey": "drawing-sharp",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.extract",
+      "name": "从模型提取尺寸",
+      "helpText": "从来源零件草图提取可关联的尺寸。",
+      "iconKey": "drawing-extract",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
       "id": "drawing.constraint.horizontal",
       "name": "水平",
       "helpText": "使所选直线水平。",
@@ -8090,11 +8195,47 @@
       "styleKey": "standard",
       "position": "top-left",
       "orientation": "horizontal",
+      "variants": {"variants:centers":"中心线"},
       "commands": [
         {
           "commandId": "drawing.text",
           "groupKey": "primary",
           "order": 1
+        },
+        {
+          "commandId": "drawing.axis",
+          "groupKey": "variants:centers",
+          "order": 2
+        },
+        {
+          "commandId": "drawing.bisector",
+          "groupKey": "variants:centers",
+          "order": 3
+        },
+        {
+          "commandId": "drawing.pitch3",
+          "groupKey": "variants:centers",
+          "order": 4
+        },
+        {
+          "commandId": "drawing.pitch2",
+          "groupKey": "variants:centers",
+          "order": 5
+        },
+        {
+          "commandId": "drawing.mark",
+          "groupKey": "primary",
+          "order": 6
+        },
+        {
+          "commandId": "drawing.sharp",
+          "groupKey": "primary",
+          "order": 7
+        },
+        {
+          "commandId": "drawing.extract",
+          "groupKey": "primary",
+          "order": 8
         },
         {
           "commandId": "drawing.dimension",

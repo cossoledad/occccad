@@ -1,5 +1,6 @@
 #include "internal/drawing_projection.hpp"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
 #include <HLRAlgo_EdgeIterator.hxx>
@@ -7,6 +8,7 @@
 #include <HLRBRep_Data.hxx>
 #include <HLRBRep_FaceIterator.hxx>
 #include <HLRTopoBRep_OutLiner.hxx>
+#include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -17,6 +19,7 @@
 #include <gp_Pln.hxx>
 
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 namespace occccad::kernel::detail {
@@ -42,6 +45,64 @@ gp_Ax2 frame(const std::string& view) {
 Vec2 point(const gp_Pnt2d& p) {
     return {p.X(), p.Y()};
 }
+// A straight generator on a cylinder has a constant radial normal along the
+// entire edge. Check the oriented normals on both sides, never a 2D coincidence.
+bool smooth_generator(const TopoDS_Edge& edge, const TopTools_ListOfShape& faces,
+                      const gp_Dir& sight) {
+    if (faces.Extent() != 2 || faces.First().IsSame(faces.Last()) || BRep_Tool::Degenerated(edge))
+        return false;
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() != GeomAbs_Line)
+        return false;
+    constexpr double angular = 1.e-7;
+    std::optional<gp_Dir> first;
+    std::optional<gp_Pln> plane;
+    std::optional<gp_Cylinder> wall;
+    bool aligned = true;
+    for (const auto& shape : faces) {
+        const auto& face = TopoDS::Face(shape);
+        if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED)
+            return false;
+        BRepAdaptor_Surface s(face);
+        gp_Dir n;
+        bool direct;
+        if (s.GetType() == GeomAbs_Plane) {
+            plane = s.Plane();
+            n = plane->Position().Direction();
+            direct = plane->Position().Direct();
+        } else if (s.GetType() == GeomAbs_Cylinder) {
+            wall = s.Cylinder();
+            const auto cylinder = wall->Position();
+            if (!curve.Line().Direction().IsParallel(cylinder.Direction(), angular))
+                return false;
+            const gp_Vec r(cylinder.Location(), curve.Value(curve.FirstParameter()));
+            const gp_Vec axis(cylinder.Direction());
+            const auto radial = r - axis * r.Dot(axis);
+            if (radial.SquareMagnitude() < 1.e-20)
+                return false;
+            n = gp_Dir(radial);
+            direct = cylinder.Direct();
+        } else {
+            return false;
+        }
+        if (direct != (face.Orientation() == TopAbs_FORWARD))
+            n.Reverse();
+        if (std::abs(n.Dot(sight)) < angular || (first && !first->IsEqual(n, 1.e-5)))
+            return false;  // grazing outline or actual crease
+        if (first)
+            aligned = first->IsEqual(n, angular);
+        first = n;
+    }
+    // At double contact, a small radial residual can cause a much larger
+    // angular residual at the trimmed endpoint. Verify analytic tangency
+    // of the complete supporting plane and cylinder in model units.
+    if (plane && wall)
+        return std::abs(plane->Axis().Direction().Dot(wall->Axis().Direction())) <= 1.e-10 &&
+               std::abs(plane->Distance(wall->Location()) - wall->Radius()) <=
+                   Precision::Confusion();
+    return aligned;
+}
+
 // HLR can leave a visible interval at a tangential contact of projected rims.
 // On a solid, a ray entering both incident faces immediately enters material.
 // Check the whole circular interval, leaving mixed and grazing cases to HLR.
@@ -212,7 +273,7 @@ std::vector<DrawingCurve> orthographic_projection(
     Handle(HLRBRep_Algo) algo = new HLRBRep_Algo;
     std::vector<TopTools_IndexedMapOfShape> edges(bodies.size());
     std::vector<TopTools_IndexedMapOfShape> originals(bodies.size());
-    std::optional<TopTools_IndexedDataMapOfShapeListOfShape> solid_faces;
+    TopTools_IndexedDataMapOfShapeListOfShape solid_faces;
     const auto view = frame(direction);
     size_t total = 0;
     for (size_t i = 0; i < bodies.size(); ++i) {
@@ -221,6 +282,8 @@ std::vector<DrawingCurve> orthographic_projection(
         total += edges[i].Extent();
         if (total > 8000)
             throw std::length_error("Orthographic projection edge budget exceeded");
+        for (TopExp_Explorer solids(bodies[i].second, TopAbs_SOLID); solids.More(); solids.Next())
+            TopExp::MapShapesAndAncestors(solids.Current(), TopAbs_EDGE, TopAbs_FACE, solid_faces);
         algo->Add(bodies[i].second);
     }
     if (total == 0)
@@ -235,6 +298,7 @@ std::vector<DrawingCurve> orthographic_projection(
     // projection actually uses it as a silhouette or another face boundary.
     std::vector<bool> seam(ds->EdgeMap().Extent() + 1), boundary(seam.size());
     std::vector<DrawingCurve> silhouettes(seam.size());
+    std::vector<bool> outline(seam.size());
     std::vector<bool> ambiguous(seam.size());
     HLRBRep_FaceIterator faces;
     for (int i = 1; i <= ds->NbFaces(); ++i) {
@@ -260,6 +324,8 @@ std::vector<DrawingCurve> orthographic_projection(
         }
         for (faces.InitEdge(ds->FDataArray().ChangeValue(i)); faces.MoreEdge(); faces.NextEdge()) {
             const int j = faces.Edge();
+            if (faces.OutLine() || faces.Internal())
+                outline[j] = true;
             if (owner.cylinder_face && (faces.OutLine() || faces.Internal())) {
                 const auto cylinder = surface.Cylinder();
                 const auto axis = cylinder.Axis().Direction();
@@ -318,6 +384,10 @@ std::vector<DrawingCurve> orthographic_projection(
         }
         if (silhouettes[j].cylinder_face)
             source = ambiguous[j] ? DrawingCurve{} : silhouettes[j];
+        if (!outline[j] && source.local_edge && solid_faces.Contains(original_edge))
+            source.tangent =
+                smooth_generator(TopoDS::Edge(original_edge),
+                                 solid_faces.FindFromKey(original_edge), view.Direction());
         auto emit = [&](bool hidden, double a, double b) {
             if (curves.size() >= 30000)
                 throw std::length_error("Projection interval budget exceeded");
@@ -327,18 +397,8 @@ std::vector<DrawingCurve> orthographic_projection(
                 return;
             const auto& curve = data.Geometry().GetCurve();
             if (!hidden && out.ellipse && source.local_edge && curve.GetType() == GeomAbs_Circle) {
-                if (!solid_faces) {
-                    solid_faces.emplace();
-                    for (const auto& body : bodies) {
-                        check();
-                        for (TopExp_Explorer solids(body.second, TopAbs_SOLID); solids.More();
-                             solids.Next())
-                            TopExp::MapShapesAndAncestors(solids.Current(), TopAbs_EDGE,
-                                                          TopAbs_FACE, *solid_faces);
-                    }
-                }
-                if (solid_faces->Contains(original_edge))
-                    out.hidden = back_facing_rim(solid_faces->FindFromKey(original_edge),
+                if (solid_faces.Contains(original_edge))
+                    out.hidden = back_facing_rim(solid_faces.FindFromKey(original_edge),
                                                  view.Direction(), curve.Circle(), a, b);
             }
             curves.push_back(std::move(out));

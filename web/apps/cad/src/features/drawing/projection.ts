@@ -36,11 +36,28 @@ export function ellipseAnchors(e: ProjectionEllipse) {
   }
   return points;
 }
-export type ProjectionCurve = { hidden: boolean; supportId?: string } & (
+export type ProjectionCurve = { tangent?: boolean; hidden: boolean; supportId?: string } & (
   | { kind: "LINE" | "POLYLINE"; points: Point[]; ellipse?: ProjectionEllipse }
   | { kind: "CIRCLE" | "ARC"; center: Point; radius: number; startAngle: number; endAngle: number }
 );
-export type Projection = { revisionId: string; direction: Direction; curves: ProjectionCurve[] };
+export type Suggestion = Pick<
+  import("./model").Dimension,
+  "kind" | "entityId" | "secondId" | "anchor" | "secondAnchor"
+> & {
+  source: NonNullable<import("./model").Dimension["source"]>;
+  value: number;
+  name: string;
+  sketchName?: string;
+  datum?: boolean;
+  reason?: string;
+  equivalent?: string[];
+};
+export type Projection = {
+  suggestions?: Suggestion[];
+  revisionId: string;
+  direction: Direction;
+  curves: ProjectionCurve[];
+};
 type Path = { visible: string; hidden: string };
 const xy = ({ x, y }: Point) => x + " " + y;
 function commands(c: ProjectionCurve) {
@@ -55,10 +72,10 @@ function commands(c: ProjectionCurve) {
 }
 
 // Batch presentation paths by visibility. No path ordinal is a source reference.
-export function projectionPaths(view: Projection): Path {
+export function projectionPaths(view: Projection, showTangent = false): Path {
   const visible: string[] = [],
     hidden: string[] = [];
-  for (const c of view.curves) (c.hidden ? hidden : visible).push(commands(c));
+  for (const c of view.curves) if (!c.tangent || showTangent) (c.hidden ? hidden : visible).push(commands(c));
   return { visible: visible.join(""), hidden: hidden.join("") };
 }
 export function projectionBounds(view: Projection) {

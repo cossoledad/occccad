@@ -793,6 +793,19 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(root.locator(".sheet-summary")).toBeVisible();
   await tree.getByText("主视图", { exact: true }).click();
   await expect(plane.locator('[data-projection="FRONT"] [data-view-boundary]')).toHaveCount(1);
+  const boundary = plane.locator('[data-projection="FRONT"] [data-view-boundary]');
+  const vb = (await boundary.boundingBox())!;
+  await page.mouse.click(vb.x + 2, vb.y + vb.height * 0.5, { button: "right" });
+  const properties = page.getByRole("dialog", { name: "视图属性" });
+  await expect(properties).toBeVisible();
+  await properties.getByText("显示相切边").click();
+  await page.keyboard.press("Escape");
+  await expect(properties).toBeHidden();
+  await tree.getByText("主视图", { exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /属性/ }).click();
+  await expect(properties.getByRole("checkbox", { name: "显示相切边" })).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(root).toHaveAttribute("data-version", initialVersion!);
   const midProjection = async (dir: string) =>
     plane
       .locator('[data-direction="' + dir + '"][data-support="LINE"] path')

@@ -67,9 +67,13 @@ export function dimensionFor(
     if (modPi(angle(sub(position, vertex)) - from) > modPi(angle(dir(b)) - from)) [a, b] = [b, a];
     kind = "ANGLE";
   } else kind = a.kind !== "LINE" && b.kind !== "LINE" && (mode === "X" || mode === "Y") ? mode : "DISTANCE";
+  // A second operand turns a selected circle or arc into a centre, even
+  // when it was picked on the rim. Preserve explicit quadrant picks.
+  const first = roles[0] ?? (b && "center" in a ? "CENTER" : undefined);
+  const second = roles[1] ?? (b && "center" in b ? "CENTER" : undefined);
   return {
-    ...(roles[0] ? { anchor: roles[0] } : {}),
-    ...(roles[1] ? { secondAnchor: roles[1] } : {}),
+    ...(first ? { anchor: first } : {}),
+    ...(second ? { secondAnchor: second } : {}),
     id: "",
     layerId: "",
     entityId: a.id,

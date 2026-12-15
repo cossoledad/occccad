@@ -133,6 +133,14 @@ export function dimensionSnap(
   precise = false,
   preferred?: string,
 ): SnapHit | undefined {
+  // The picked path owns its interior. A neighbouring long edge's endpoint
+  // must not turn a short line into a point at sheet-fit zoom.
+  const own = preferred && entities.find((e) => e.id === preferred);
+  if (!precise && own && own.kind === "LINE") {
+    const q = foot(own, p);
+    if (q && Math.min(distance(q, own.start), distance(q, own.end)) > distance(own.start, own.end) * 0.25)
+      return { point: p, entityId: own.id, label: "直线" };
+  }
   let best: SnapHit | undefined;
   for (const e of entities) {
     const offer = (point: Point, label: string, role?: AnchorRole, limit = radius) => {
@@ -140,9 +148,14 @@ export function dimensionSnap(
       if (dist > Math.min(radius, limit)) return;
       if (best && distance(point, best.point) < 1e-8 && best.entityId !== e.id) {
         if (preferred === e.id) best = { point, entityId: e.id, role, label };
-        else if (!preferred || preferred !== best.entityId) best = { point, label: "重叠点 · 请选择轮廓" };
+        else if (!preferred || preferred !== best.entityId) {
+          const choices = best.choices ?? [best];
+          choices.push({ point, entityId: e.id, role, label });
+          best = { point, label: "重叠点 · 选择轮廓", choices };
+        }
       } else if (!best || dist < distance(best.point, p)) best = { point, entityId: e.id, role, label };
     };
+    if (e.construction?.kind === "mark" && e.id !== preferred) continue;
     if (e.kind === "POINT") offer(e.point, "点");
     else if (e.kind === "LINE") {
       const limit = precise ? radius : distance(e.start, e.end) * 0.25;
@@ -167,6 +180,7 @@ export function dimensionSnap(
   return best;
 }
 export type SnapHit = {
+  choices?: SnapHit[];
   role?: AnchorRole;
   entityId?: string;
   point: Point;

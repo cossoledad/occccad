@@ -11,6 +11,11 @@ import { CommandRegistry } from "../../cad/command/command-registry";
 import { useOperationFeedback } from "../../cad/command/operation-feedback";
 import { useDocumentSessions } from "../../cad/document/document-session-context";
 import { registerDocumentTab, updateOpenDocumentSummary } from "../workbench/open-document-tab";
+import { makeConstruction, numberOfInputs, constructionPrompt, resolveConstructions } from "./construction";
+import { type ConstructionInput, constructionTool, pointConstruction, cross, unit, sub } from "./model";
+import { ExtractDialog } from "./extract-dialog";
+import { dimensionCandidates } from "./suggestions";
+import { ViewProperties } from "./view-properties";
 import { ViewPanel } from "./view-panel";
 import { DrawingUpdateDialog } from "./drawing-update";
 import { useProjections, Views } from "./view-scene";
@@ -156,6 +161,12 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const [relation, arm] = useState<Relation>();
   const pickedEnds = useRef(new Map<string, string>());
   const [objectOpen, showObject] = useState(false);
+  const [viewProperties, setViewProperties] = useState<string>();
+  const editingView = root.views?.find((v) => v.id === viewProperties);
+  const [extract, setExtract] = useState<string>();
+  const [checked, choose] = useState<Set<string>>();
+  const [sketchScope, setSketchScope] = useState("");
+  const [focusRow, focus] = useState<string>();
   const [sheetProperties, setSheetProperties] = useState(false);
   const [sourceProperties, showSourceProperties] = useState(false);
   const [layersOpen, showLayers] = useState(false);
@@ -189,15 +200,46 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const objects = useMemo(() => objectSelection(selected), [selected]);
   const active = root.views?.find((v) => objects.has(viewKey(v.id)));
   const layer = m.layers.find((l) => l.id === layerID) ?? m.layers[0];
+  const annotation = m.layers.find((l) => l.id === "annotation") ?? layer;
+  const sketches = useMemo(() => {
+    const options = new Map<string, string>();
+    if (extract !== undefined)
+      for (const v of m.views ?? [])
+        if (!extract || extract === v.id)
+          for (const s of scene.projections.get(v.direction)?.suggestions ?? [])
+            options.set(s.source.sketchId, s.sketchName ?? s.name);
+    return [...options].map(([value, label]) => ({ value, label }));
+  }, [m, scene.projections, extract]);
+  const candidates = useMemo(
+    () =>
+      extract === undefined
+        ? []
+        : dimensionCandidates(m, scene.projections, annotation.id, extract, sketchScope),
+    [m, scene.projections, extract, annotation.id, sketchScope],
+  );
+  const picked = checked ?? new Set(candidates.filter((r) => r.status === "推荐").map((r) => r.key));
+  const proposed = candidates.flatMap((r) => (r.dim && picked.has(r.key) ? [r.dim] : []));
+  const focused = candidates.find((r) => r.key === focusRow)?.dim;
+  const previewItems = focused && !picked.has(focusRow!) ? [...proposed, focused] : proposed;
+  const closeExtract = () => {
+    setSketchScope("");
+    setExtract(undefined);
+    choose(undefined);
+    focus(undefined);
+  };
+  const [refs, setRefs] = useState<ConstructionInput[]>([]);
   const [points, setPoints] = useState<Point[]>([]),
     [cursor, setCursor] = useState(origin),
     [tool, setTool] = useState<Tool>("select");
   const preview = useMemo(
     () =>
       points.length === 1 && groupTools.includes(tool)
-        ? transformDrawing(m, objects, tool, points, cursor)
+        ? (() => {
+            const next = transformDrawing(m, objects, tool, points, cursor);
+            return resolveConstructions(next, sheetGeometry(next, scene.projections).supports);
+          })()
         : undefined,
-    [m, objects, tool, points, cursor],
+    [m, objects, tool, points, cursor, scene.projections],
   );
   const display = preview ?? m;
   const batch = useMemo(() => lineBatch(display, scene.projections), [display, scene.projections]);
@@ -220,6 +262,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
     base = useRef(doc.versionId);
   const disabled = busy || opening || doc.permission === "VIEWER";
   const dialogOpen = !!(
+    extract !== undefined ||
+    editingView ||
     objectOpen ||
     note ||
     project ||
@@ -305,6 +349,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
     setNote(undefined);
     showLayers(false);
     showObject(false);
+    closeExtract();
+    setViewProperties(undefined);
     setSheetProperties(false);
     showSourceProperties(false);
     setRevision("");
@@ -326,6 +372,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
     centerRef.current = undefined;
     setLineHits([]);
     setInline(false);
+    setRefs([]);
     setDimPicks([]);
     setPrecisePoints(false);
     setDimMode("A");
@@ -403,6 +450,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
       else if (message.includes("DRAWING_OUTSIDE_SUPPORT")) setWarning("落点超出线段或圆弧");
       else if (message.includes("DRAWING_TRANSFORM_CONFLICT") || message.includes("DRAWING_LINK_CONFLICT"))
         setWarning("移动或旋转与约束冲突");
+      else if (message.includes("DRAWING_CONSTRUCTION_INVALID")) setWarning("辅助标注的引用失效或几何退化");
       else if (message.includes("DRAWING_SUPPORT_INVALID")) setWarning("投影引用失效，请重新选择");
       else if (message.includes("layer locked")) setWarning("图层已锁定，请先解锁相关图层");
       else if (message.includes("CONFLICTING")) setWarning("约束冲突，请检查已有关系与驱动尺寸");
@@ -466,6 +514,16 @@ function SheetEditor({ view }: { view: DocumentView }) {
     setSelected(next);
   }
   function validGroup(next: Tool) {
+    if (
+      m.entities.some(
+        (e) =>
+          objects.has(e.id) &&
+          e.construction?.inputs.some((r) => r.entityId && !objects.has(objectKey(r.entityId))),
+      )
+    ) {
+      setWarning("请同时选择辅助标注的来源，或直接移动来源");
+      return false;
+    }
     if (next === "mirror" && [...objects].some((id) => id.startsWith("view:"))) {
       setWarning("投影不支持镜像");
       return false;
@@ -548,10 +606,19 @@ function SheetEditor({ view }: { view: DocumentView }) {
     m.dimensions.some((d) => selected.has(d.id))
   );
   const commands = {
+    canExtract:
+      !!m.views?.length && !scene.loading && !scene.error && !annotation.locked && !annotation.hidden,
+    openExtract: () => {
+      reset();
+      setExtract(active?.id ?? "");
+      select([]);
+    },
     canEditObject,
     editObject: () => {
       reset();
       if (selectedNote) setNote(selectedNote);
+      else if (active && selected.has(viewKey(active.id)) && selected.size === 1)
+        setViewProperties(active.id);
       else showObject(true);
     },
     relation,
@@ -585,6 +652,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
           isEnabled: () =>
             latest.current.canEditObject && !latest.current.disabled && !latest.current.hasPoints,
           execute: () => latest.current.editObject(),
+        },
+        {
+          id: "drawing.extract",
+          isEnabled: () => latest.current.canExtract && !latest.current.disabled && !latest.current.hasPoints,
+          execute: () => latest.current.openExtract(),
         },
         {
           id: "drawing.sheet",
@@ -655,6 +727,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
     busy,
     selected.size,
     canEditObject,
+    commands.canExtract,
     relation,
   ]);
   const facts: ContextFacts = {
@@ -740,16 +813,78 @@ function SheetEditor({ view }: { view: DocumentView }) {
       return;
     }
     if (item?.startsWith("ink:")) {
-      if (relation || tool === "dimension") {
+      if (relation || tool === "dimension" || constructionTool(tool)) {
         setWarning("此轮廓仅支持定位");
         return;
       }
       item = objectKey(item);
     }
 
+    if (constructionTool(tool)) {
+      const e = entity(hit?.entityId ?? item);
+      let input: ConstructionInput;
+      if (pointConstruction(tool)) {
+        if (e?.construction?.kind === "mark")
+          input = { entityId: e.construction.inputs[0].entityId, role: "CENTER" };
+        else if (e && (hit?.role || e.kind === "POINT")) input = { entityId: e.id, role: hit?.role };
+        else input = { point: p };
+      } else {
+        const picked = tool === "mark" ? e : entity(item);
+        if (
+          !picked ||
+          (tool === "mark" && !("center" in picked)) ||
+          (tool === "sharp" && picked.kind !== "LINE")
+        ) {
+          if (refs.length !== 2) {
+            setWarning(constructionPrompt(tool, refs.length));
+            return;
+          }
+        }
+        input = { entityId: picked?.id };
+      }
+      const next = refs.length === numberOfInputs(tool) ? refs : [...refs, input];
+      const [a, b] = next.map((r) => entity(r.entityId));
+      const choose =
+        tool === "bisector" &&
+        refs.length === 1 &&
+        a?.kind === "LINE" &&
+        b?.kind === "LINE" &&
+        Math.abs(cross(unit(sub(a.end, a.start)), unit(sub(b.end, b.start)))) >= 1e-8;
+      if (next.length < numberOfInputs(tool) || choose) {
+        setRefs(next);
+        setPoints([...points, p]);
+        select(next.flatMap((r) => (r.entityId ? [r.entityId] : [])));
+        return;
+      }
+      const result = makeConstruction(tool, next, entity, p);
+      if (!result) {
+        setWarning(
+          tool === "pitch3"
+            ? "请选择三个不共线的点"
+            : tool === "sharp"
+              ? "两直线没有稳定交点"
+              : "无法构造，请重新选择",
+        );
+        return;
+      }
+      if (
+        tool === "mark" &&
+        m.entities.some(
+          (e) =>
+            e.construction?.kind === "mark" &&
+            !e.construction.detached &&
+            e.construction.inputs[0].entityId === input.entityId,
+        )
+      ) {
+        setWarning("该轮廓已有中心符号线");
+        return;
+      }
+      submit([{ ...result, layerId: layer.id }]);
+      return;
+    }
     if (tool === "circle" && !points.length)
       centerRef.current =
-        hit?.anchor === "CENTER" && supports.some((e) => e.id === hit.supportId && e.kind === "CIRCLE")
+        hit?.anchor === "CENTER" && supports.some((e) => e.id === hit?.supportId && e.kind === "CIRCLE")
           ? hit.supportId
           : undefined;
     if (tool === "select") {
@@ -776,6 +911,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
     }
     if (tool === "trim" || tool === "extend") {
       const line = m.entities.find((e) => e.id === item);
+      if (line?.construction) {
+        setWarning("请在编辑对象中调整中心线");
+        return;
+      }
       if (line?.kind !== "LINE") {
         setWarning("请选择一条直线");
         return;
@@ -794,7 +933,12 @@ function SheetEditor({ view }: { view: DocumentView }) {
         setWarning(hit.label);
         return;
       }
-      const e = entity(hit?.entityId ?? item);
+      let e = entity(hit?.entityId ?? item);
+      if (e?.construction?.kind === "mark") {
+        e = entity(e.construction.inputs[0].entityId);
+        if (!e) return;
+        hit = { point: p, label: "圆心", entityId: e.id, role: "CENTER" };
+      }
       if (e && inputs.length < 2) {
         if (precisePoints && !hit) {
           setWarning("请选择捕捉点");
@@ -851,7 +995,14 @@ function SheetEditor({ view }: { view: DocumentView }) {
         return;
       }
       submit([
-        { ...offset, basis: undefined, sourceScale: undefined, isometric: undefined, layerId: layer.id },
+        {
+          ...offset,
+          construction: undefined,
+          basis: undefined,
+          sourceScale: undefined,
+          isometric: undefined,
+          layerId: layer.id,
+        },
       ]);
       return;
     }
@@ -861,6 +1012,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
         const within = (q: Point) => inside(points[0], p, q);
         const affected = m.entities.filter(
           (e) =>
+            !e.construction &&
             layers.has(e.layerId) &&
             (e.kind === "LINE"
               ? within(e.start) || within(e.end)
@@ -913,6 +1065,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
   }
   const canBack = points.length > 0 || (tool === "dimension" && inputs.length > 0);
   function back() {
+    if (constructionTool(tool)) {
+      const remaining = refs.slice(0, -1);
+      setRefs(remaining);
+      select(remaining.flatMap((r) => (r.entityId ? [r.entityId] : [])));
+    }
     if (tool === "dimension") {
       const remaining = inputs.slice(0, -1).map((e, i) => ({ id: e.id, role: roles[i] }));
       setDimPicks(remaining);
@@ -1045,8 +1202,9 @@ function SheetEditor({ view }: { view: DocumentView }) {
       field.current?.blur();
     }
   }
-  const help =
-    relation === "MIDPOINT" || relation === "POINT_ON_OBJECT"
+  const help = constructionTool(tool)
+    ? constructionPrompt(tool, refs.length)
+    : relation === "MIDPOINT" || relation === "POINT_ON_OBJECT"
       ? !selected.size
         ? "选择点"
         : relation === "MIDPOINT"
@@ -1095,7 +1253,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
             return;
           }
           if (key.startsWith("v/")) {
+            reset();
             select([viewKey(key.slice(2))]);
+            setViewProperties(key.slice(2));
+            return;
           }
           showInspector(true);
           useWorkbenchStore.getState().setInspectorTab("properties");
@@ -1333,6 +1494,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
               save={(next) => save(next, () => showObject(false))}
             >
               <ViewPanel
+                editView={(id) => {
+                  showObject(false);
+                  setViewProperties(id);
+                }}
                 select={chooseAndClose}
                 root={root}
                 active={active}
@@ -1348,6 +1513,45 @@ function SheetEditor({ view }: { view: DocumentView }) {
         )}
         {sourceProperties && (
           <SourceProperties sheets={book.sheets} close={() => showSourceProperties(false)} />
+        )}
+        {extract !== undefined && (
+          <ExtractDialog
+            model={m}
+            rows={candidates}
+            sketches={sketches}
+            sketch={sketchScope}
+            onSketch={(id) => {
+              setSketchScope(id);
+              choose(undefined);
+              focus(undefined);
+            }}
+            scope={extract}
+            changeScope={(id) => {
+              setExtract(id);
+              setSketchScope("");
+              choose(undefined);
+              focus(undefined);
+            }}
+            picked={picked}
+            choose={choose}
+            focus={focus}
+            busy={busy}
+            close={closeExtract}
+            apply={() => {
+              if (proposed.length) save({ ...m, dimensions: [...m.dimensions, ...proposed] }, closeExtract);
+            }}
+          />
+        )}
+        {editingView && (
+          <ViewProperties
+            key={editingView.id}
+            view={editingView}
+            model={root}
+            busy={busy}
+            readOnly={doc.permission === "VIEWER"}
+            close={() => setViewProperties(undefined)}
+            save={(next) => save(next, () => setViewProperties(undefined))}
+          />
         )}
         {sheetProperties && (
           <SheetProperties
@@ -1416,9 +1620,19 @@ function SheetEditor({ view }: { view: DocumentView }) {
         )}
         <div className="drawing-area">
           <DrawingPlane
+            editView={
+              !dialogOpen && !busy && !relation
+                ? (id) => {
+                    select([viewKey(id)]);
+                    setViewProperties(id);
+                  }
+                : undefined
+            }
             extra={extra}
             collecting={collecting}
-            preview={preview}
+            preview={
+              extract !== undefined ? { ...m, dimensions: [...m.dimensions, ...previewItems] } : preview
+            }
             previewSupports={previewSupports}
             batch={batch}
             placingViews={project ? placement : undefined}
@@ -1435,6 +1649,19 @@ function SheetEditor({ view }: { view: DocumentView }) {
                     setNote({ ...note, position });
                   }
                 : undefined
+            }
+            constructionPreview={
+              constructionTool(tool) && refs.length
+                ? makeConstruction(
+                    tool,
+                    pointConstruction(tool) ? [...refs, { point: cursor }] : refs,
+                    entity,
+                    cursor,
+                  )
+                : undefined
+            }
+            firstOperand={
+              tool === "dimension" && inputs.length === 1 ? { entity: inputs[0], role: roles[0] } : undefined
             }
             draftDim={previewDim}
             supports={supports}
@@ -1500,7 +1727,14 @@ function SheetEditor({ view }: { view: DocumentView }) {
             model={m}
             tool={tool}
             points={points}
-            selected={selected}
+            selected={
+              extract === undefined
+                ? selected
+                : new Set([
+                    ...previewItems.map((d) => d.id),
+                    ...(focused ? [focused.entityId, focused.secondId ?? ""] : []),
+                  ])
+            }
             snap={snap}
             ortho={ortho}
             tracking={tracking}

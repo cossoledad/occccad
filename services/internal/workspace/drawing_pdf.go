@@ -45,6 +45,9 @@ func (w *sheetPDF) layer(l DrawingLayer) error {
 	if l.Dashed {
 		dash = []float64{4, 2}
 	}
+	if l.CenterLine {
+		dash = []float64{8, 1.5, 1, 1.5}
+	}
 	p.SetDashPattern(dash, 0)
 	return p.Error()
 }

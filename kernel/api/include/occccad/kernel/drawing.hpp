@@ -18,5 +18,6 @@ struct DrawingCurve {
     Vec2 center;
     double radius{}, start{}, end{};
     std::optional<DrawingEllipse> ellipse;
+    bool tangent{};
 };
 }  // namespace occccad::kernel

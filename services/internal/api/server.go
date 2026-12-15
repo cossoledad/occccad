@@ -148,10 +148,10 @@ func (server *Server) writeDocumentResult(writer http.ResponseWriter, request *h
 }
 
 func (server *Server) enqueueDocumentPreviews(ctx context.Context, changed workspace.DocumentView, requestedBy string) error {
-	rows, err := server.database.Query(ctx, `WITH RECURSIVE affected(document_id,version_id) AS (
-		SELECT $1::uuid,$2::uuid
+	rows, err := server.database.Query(ctx, `WITH RECURSIVE affected(document_id,version_id,document_type) AS (
+		SELECT id,$2::uuid,document_type FROM occccad.documents WHERE id=$1::uuid
 		UNION
-		SELECT parent.id,parent.head_version_id
+		SELECT parent.id,parent.head_version_id,parent.document_type
 		FROM affected child
 		JOIN occccad.documents parent ON parent.document_type='PRODUCT' AND parent.deleted_at IS NULL
 		JOIN occccad.document_versions version ON version.id=parent.head_version_id
@@ -160,18 +160,18 @@ func (server *Server) enqueueDocumentPreviews(ctx context.Context, changed works
 		WHERE instance->>'documentId'=child.document_id::text
 		  AND COALESCE(instance->>'referenceMode','FOLLOW_HEAD') IN ('FOLLOW_WORKSPACE_WITH_ACCEPT','FOLLOW_HEAD')
 	)
-	SELECT document_id::text,version_id::text FROM affected`, changed.Document.ID, changed.Document.VersionID)
+	SELECT document_id::text,version_id::text,document_type FROM affected`, changed.Document.ID, changed.Document.VersionID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var affected [][2]string
+	var affected [][3]string
 	for rows.Next() {
-		var documentID, versionID string
-		if err := rows.Scan(&documentID, &versionID); err != nil {
+		var documentID, versionID, kind string
+		if err := rows.Scan(&documentID, &versionID, &kind); err != nil {
 			return err
 		}
-		affected = append(affected, [2]string{documentID, versionID})
+		affected = append(affected, [3]string{documentID, versionID, kind})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -180,7 +180,7 @@ func (server *Server) enqueueDocumentPreviews(ctx context.Context, changed works
 	for _, item := range affected {
 		documentID, versionID := item[0], item[1]
 		if documentID == changed.Document.ID {
-			if _, err := server.ensurePreview(ctx, documentID, versionID, requestedBy, changed.Document.Type); err != nil {
+			if _, err := server.ensurePreview(ctx, documentID, versionID, requestedBy, item[2]); err != nil {
 				return err
 			}
 			continue

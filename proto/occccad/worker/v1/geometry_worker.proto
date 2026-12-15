@@ -1879,6 +1879,7 @@ message DrawingCurve {
     double end_rad = 9;
     uint64 cylinder_face_local_id = 10; // immutable input B-Rep only
     string silhouette_side = 11; // LEFT or RIGHT relative to the canonical projected axis
+    bool tangent = 13; // smooth interior join, never an outline
     DrawingEllipse ellipse = 12; // optional analytic support of a sampled POLYLINE
 }
 message ProjectDrawingResponse {

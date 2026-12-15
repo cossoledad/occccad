@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/occccad/occccad/internal/modelcore"
 	"golang.org/x/image/draw"
@@ -76,7 +77,7 @@ func (w *coverWriter) finish() ([]byte, error) {
 func (w *coverWriter) layer(l DrawingLayer) error {
 	r, g, b := layerRGB(l)
 	w.ink = color.RGBA{uint8(r), uint8(g), uint8(b), 255}
-	w.dashed = l.Dashed
+	w.dashed = l.Dashed || l.CenterLine
 	w.width = math.Max(1.5, l.Width*w.scale)
 	return w.ctx.Err()
 }
@@ -153,25 +154,42 @@ func (w *coverWriter) dimension(d DrawingDimension, _ DrawingEntity, g dimension
 }
 
 var coverLatin = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(goregular.TTF) })
-var drawingFontBytes = sync.OnceValues(func() ([]byte, error) { return os.ReadFile(drawingFontPath()) })
 
-// The revision fixes the page order, the part revision and the layer policy.
-// Jobs and API must agree on the remaining renderer inputs.
-var drawingCoverVersion = sync.OnceValue(func() string {
-	data, _ := drawingFontBytes()
-	policy := evaluatorVersion + "/" + drawingProjectionPolicy + "/" + modelcore.TopologyNamingPolicyDigest
-	return fmt.Sprintf("png-drawing-v3-first-sheet-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%x/%x", policy, sha256.Sum256(data), sha256.Sum256(goregular.TTF)))))
-})
+// API and Jobs independently identify the same renderer. A transient font
+// read failure must not pin either process to a different digest for life.
+type drawingCoverAssets struct {
+	mu      sync.Mutex
+	version string
+	font    func() (*opentype.Font, error)
+	retry   time.Time
+}
 
-func DrawingCoverVersion() string { return drawingCoverVersion() }
-
-var coverUnicode = sync.OnceValues(func() (*opentype.Font, error) {
-	data, err := drawingFontBytes()
-	if err != nil {
-		return nil, err
+func (a *drawingCoverAssets) load(now time.Time, path func() string) (string, func() (*opentype.Font, error)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.version != "" && (a.retry.IsZero() || now.Before(a.retry)) {
+		return a.version, a.font
 	}
-	return opentype.Parse(data)
-})
+	data, err := os.ReadFile(path())
+	if err != nil || len(data) == 0 {
+		data = nil
+		a.retry = now.Add(2 * time.Second)
+		a.font = coverLatin
+	} else {
+		a.retry = time.Time{}
+		a.font = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(data) })
+	}
+	policy := evaluatorVersion + "/" + drawingProjectionPolicy + "/" + modelcore.TopologyNamingPolicyDigest
+	a.version = fmt.Sprintf("png-drawing-v3-first-sheet-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%x/%x", policy, sha256.Sum256(data), sha256.Sum256(goregular.TTF)))))
+	return a.version, a.font
+}
+
+var drawingAssets drawingCoverAssets
+
+func DrawingCoverVersion() string {
+	version, _ := drawingAssets.load(time.Now(), drawingFontPath)
+	return version
+}
 
 func (w *coverWriter) text(p SketchPoint2, value string, height float64, align string, rotation float64) error {
 	if err := w.ctx.Err(); err != nil {
@@ -182,7 +200,8 @@ func (w *coverWriter) text(p SketchPoint2, value string, height float64, align s
 		return err
 	}
 	if strings.IndexFunc(value, func(r rune) bool { return r > 255 }) >= 0 {
-		if unicodeFont, err := coverUnicode(); err == nil {
+		_, loadFont := drawingAssets.load(time.Now(), drawingFontPath)
+		if unicodeFont, err := loadFont(); err == nil {
 			f = unicodeFont
 		}
 	}

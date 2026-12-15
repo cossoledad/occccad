@@ -63,7 +63,7 @@ export function sheetGeometry(m: Drawing, projections: Map<Direction, Projection
       };
       function include(e: Entity) {
         if (stable) supports.push(e);
-        if (l.hidden || (l.dashed && !v.showHidden)) return;
+        if ((c.tangent && !v.showTangent) || l.hidden || (l.dashed && !v.showHidden)) return;
         pickable.push(e);
         if (!l.noSnap) snappable.push(e);
       }

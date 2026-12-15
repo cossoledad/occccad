@@ -78,6 +78,7 @@ export function planRelation(
     return { error: "约束需要可编辑图元" };
   const refs: Constraint["references"] = [];
   for (const e of objects) {
+    if (e?.construction) return { error: "辅助标注跟随来源，无法添加驱动约束" };
     if (!e || !accepts(kind, e, objects[0] === e ? undefined : objects[0]))
       return { error: "所选对象不适用此约束" };
     if (model.layers.some((l) => l.id === e.layerId && (l.hidden || l.locked)))

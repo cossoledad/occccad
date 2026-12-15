@@ -72,6 +72,12 @@ func TestMissingThumbnailRepairsWithoutOpeningDocument(t *testing.T) {
 					t.Fatal("pending image", err)
 				}
 			}
+			// A realtime receipt has document and revision IDs only. It must
+			// reuse the repair job with the actual document's renderer.
+			receipt := workspace.DocumentView{Document: workspace.DocumentSummary{ID: view.Document.ID, VersionID: view.Document.VersionID}}
+			if err := server.enqueueDocumentPreviews(t.Context(), receipt, access.DefaultUserID); err != nil {
+				t.Fatal(err)
+			}
 			var count int
 			if err = db.QueryRow(t.Context(), `SELECT count(*) FROM occccad.jobs WHERE document_id=$1 AND job_type='THUMBNAIL_RENDER'`, view.Document.ID).Scan(&count); err != nil || count != 1 {
 				t.Fatalf("non-idempotent repair: %d %v", count, err)

@@ -17,6 +17,7 @@ import {
 import { Edit } from "./drawing-inspector";
 
 type Props = {
+  editView: (id: string) => void;
   root: Drawing;
   active?: DrawingView;
   selected: Set<string>;
@@ -27,25 +28,22 @@ type Props = {
   busy: boolean;
   change: (model: Drawing) => void;
 };
-export function ViewPanel({ root, active, select, layer, selected, target, change, disabled, busy }: Props) {
-  const all = root.views ?? [];
+export function ViewPanel({
+  editView,
+  root,
+  active,
+  select,
+  layer,
+  selected,
+  target,
+  change,
+  disabled,
+  busy,
+}: Props) {
   const [gap, setGap] = useState(true);
   const detached = [...detachedItems(root)];
   const links = root.links?.filter((l) => selected.has(l.entityId)) ?? [];
   if (!active && !links.length && !detached.length) return null;
-  const patch = (fields: Partial<DrawingView>) =>
-    change({
-      ...root,
-      views: all.map((v) => (v === active ? { ...v, ...fields } : v)),
-      sheet: {
-        ...root.sheet,
-        notes: root.sheet.notes?.map((n) =>
-          fields.scale && n.scaleFor === active?.id
-            ? { ...n, text: fields.scale >= 1 ? fmt(fields.scale) + ":1" : "1:" + fmt(1 / fields.scale) }
-            : n,
-        ),
-      },
-    });
   return (
     <fieldset className="view-panel">
       <h3>
@@ -60,19 +58,7 @@ export function ViewPanel({ root, active, select, layer, selected, target, chang
         <fieldset disabled={disabled} className="view-detail">
           {active && (
             <div className="pen-row">
-              <Edit
-                label="视图比例"
-                value={active.scale}
-                apply={(x) => {
-                  if (Number(x) > 0) patch({ scale: Number(x) });
-                }}
-              />
-              <button
-                aria-pressed={active.showHidden}
-                onClick={() => patch({ showHidden: !active.showHidden })}
-              >
-                隐藏线
-              </button>
+              <button onClick={() => editView(active.id)}>视图属性…</button>
               <Popconfirm
                 title="删除投影及引用它的标注和约束？"
                 onConfirm={() => change(removeItems(root, new Set([viewKey(active.id)])))}

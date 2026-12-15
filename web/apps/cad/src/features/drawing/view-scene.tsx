@@ -104,7 +104,7 @@ const Source = memo(function Source({
   p: Projection;
   ink?: string;
 }) {
-  const paths = useMemo(() => projectionPaths(p), [p]);
+  const paths = useMemo(() => projectionPaths(p, v.showTangent), [p, v.showTangent]);
   const arcs = useMemo(
     () => projectionPaths({ ...p, curves: p.curves.filter((c) => !("points" in c)) }),
     [p],
@@ -141,17 +141,24 @@ const ViewBoundary = memo(function ViewBoundary({ p, scale }: { p: Projection; s
   const b = projectionBounds(p);
   if (!Number.isFinite(b.width + b.height)) return null;
   const pad = 3 / scale;
+  const rect = {
+    x: b.center.x - b.width / 2 - pad,
+    y: b.center.y - b.height / 2 - pad,
+    width: b.width + 2 * pad,
+    height: b.height + 2 * pad,
+  };
   return (
-    <rect
-      data-view-boundary=""
-      x={b.center.x - b.width / 2 - pad}
-      y={b.center.y - b.height / 2 - pad}
-      width={b.width + pad * 2}
-      height={b.height + pad * 2}
-      stroke="#6696c7"
-      strokeDasharray="5 4"
-      vectorEffect="non-scaling-stroke"
-    />
+    <>
+      <rect {...rect} stroke="#6696c7" strokeDasharray="5 4" vectorEffect="non-scaling-stroke" />
+      <rect
+        {...rect}
+        pointerEvents="stroke"
+        data-view-boundary=""
+        stroke="transparent"
+        strokeWidth={10}
+        vectorEffect="non-scaling-stroke"
+      />
+    </>
   );
 });
 export function Views({

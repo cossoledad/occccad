@@ -418,6 +418,21 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	second.Entities = []DrawingEntity{{ID: "leader", Kind: "LINE", LayerID: "detail", Start: &SketchPoint2{}, End: &SketchPoint2{X: 26, Y: 2}}}
 	second.Constraints = []DrawingConstraint{{ID: "h", Kind: "HORIZONTAL", References: []DrawingReference{{"leader", "WHOLE"}}}}
 	second.Links = []DrawingLink{{ID: "pin", EntityID: "leader", SupportID: ref, Anchor: "CENTER", End: "START"}}
+	// Import a real sketch dimension and attach a centre mark on the other
+	// page. Both must update from the same pinned edge, including after undo.
+	for _, candidate := range projection.Suggestions {
+		if candidate.Source.ConstraintID != driver {
+			continue
+		}
+		if candidate.Reason != "" || candidate.Kind != "RADIUS" || supportKey("front", candidate.EntityID) != ref {
+			t.Fatalf("wrong driver mapping: %+v", candidate)
+		}
+		second.Dimensions = []DrawingDimension{{ID: "radius", LayerID: "annotation", EntityID: ref, Kind: candidate.Kind, Position: SketchPoint2{30, 15}, Source: &candidate.Source}}
+	}
+	if len(second.Dimensions) != 1 {
+		t.Fatal("missing sketch radius")
+	}
+	second.Entities = append(second.Entities, DrawingEntity{ID: "mark", LayerID: "annotation", Kind: "POINT", Point: &SketchPoint2{}, Construction: &DrawingConstruction{Kind: "mark", Inputs: []DrawingInput{{EntityID: ref}}, Arms: [4]float64{2, 2, 2, 2}}})
 	sheet.Drawing.Sheets = append(sheet.Drawing.Sheets, second)
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", Drawing: sheet.Drawing})
 	leader := sheet.Drawing.Sheets[1].Entities[0]
@@ -507,6 +522,11 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	}
 	detail := out.Drawing.Sheets[0]
 	checkPitch(detail, current, "42")
+	page := out.Drawing.Sheets[1]
+	if len(page.Dimensions) != 1 || page.Dimensions[0].Source == nil || page.Dimensions[0].Source.ConstraintID != driver || len(page.Dimensions[0].Frozen) > 0 || math.Abs(page.Entities[1].Construction.Radius-12) > 1e-6 {
+		t.Fatal("lost sketch provenance or stale mark", page)
+	}
+
 	if math.Abs(detail.Entities[0].Radius-14) > 1e-6 || math.Abs(detail.Entities[1].Radius-15) > 1e-6 {
 		t.Fatal("wrong allowance or diameter", detail)
 	}
@@ -556,7 +576,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	check(original, 10)
 	update = &DrawingUpdate{RevisionID: removed.Document.VersionID}
 	broken := preview(update)
-	if len(broken.DrawingIssues) != 2 || broken.DrawingIssues[0].SheetID == broken.DrawingIssues[1].SheetID || broken.DrawingDigest == "" {
+	if len(broken.DrawingIssues) != 3 || broken.DrawingIssues[0].SheetID == broken.DrawingIssues[1].SheetID || broken.DrawingDigest == "" {
 		t.Fatal(broken.DrawingIssues)
 	}
 	update.Digest = broken.DrawingDigest
@@ -569,6 +589,9 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		if len(d.Frozen) != 2 || d.EntityID != "" || d.SecondID != "" || d.SecondAnchor != "CENTER" || math.Abs(d.Frozen[0].Radius-12) > 1e-6 {
 			t.Fatal("bore measurement not detached", d)
 		}
+	}
+	if v := sheet.Drawing.Sheets[1]; !v.Entities[1].Construction.Detached || len(v.Dimensions[0].Frozen) == 0 {
+		t.Fatal("removed bore left a live mark or sketch dimension")
 	}
 	if v := sheet.Drawing.Sheets[1]; !v.Links[0].Detached || v.Views[0].RevisionID != removed.Document.VersionID || math.Abs(v.Entities[0].Start.X-12) > 1e-6 {
 		t.Fatal("second sheet lost line", v)

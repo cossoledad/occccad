@@ -57,6 +57,75 @@ try {
     dimensions: [d],
     constraints: [{ id: "h", kind: "HORIZONTAL", references: [{ entityId: "line", subElement: "WHOLE" }] }],
   };
+  {
+    const { makeConstruction, resolveConstructions } = await load("construction");
+    const { dimensionCandidates } = await load("suggestions");
+    const { projectionPaths } = await load("projection");
+    const lookup = (id) => m.entities.find((e) => e.id === id);
+    const base = {
+      kind: "LINE",
+      supportId: "base",
+      points: [
+        { x: 6, y: 0 },
+        { x: 29, y: 0 },
+      ],
+    };
+    const rim = {
+      kind: "CIRCLE",
+      supportId: "rim",
+      center: { x: 0, y: 22 },
+      radius: 5,
+      startAngle: 0,
+      endAngle: 0,
+    };
+    const join = { ...base, supportId: "join", tangent: true };
+    assert.equal(projectionPaths({ curves: [join] }).visible, "");
+    assert.match(projectionPaths({ curves: [join] }, true).visible, /^M/);
+    const view = { direction: "FRONT", scale: 0.5, position: origin, origin, id: "v" };
+    const source = { sketchId: "sk", constraintId: "dist" };
+    const suggestion = {
+      source,
+      name: "Hole",
+      kind: "DISTANCE",
+      datum: true,
+      entityId: "rim",
+      anchor: "CENTER",
+      secondId: "base",
+      value: 22,
+    };
+    const projections = new Map([
+      ["FRONT", { direction: "FRONT", curves: [base, rim, join], suggestions: [suggestion] }],
+    ]);
+    const model = { ...m, dimensions: [], views: [view] };
+    const rows = dimensionCandidates(model, projections, "l");
+    assert.equal(rows[0].status, "需确认");
+    const saved = rows[0].dim;
+    assert.equal(saved.entityId, "projected-v:rim");
+    assert.equal(saved.secondId, "projected-v:base");
+    assert.equal(dimensionCandidates({ ...model, dimensions: [saved] }, projections, "l")[0].status, "已有");
+    const concentric = makeConstruction("mark", [{ entityId: "circle" }], lookup);
+    assert.equal(concentric.construction.radius, 5);
+    const linked = { ...concentric, id: "mark" };
+    const derived = { ...makeConstruction("axis", [{ point: origin }, { point: a }], lookup), id: "axis" };
+    derived.construction.inputs[0] = { entityId: linked.id };
+    const sheet = { ...m, entities: [derived, linked, { ...circle, center: b }] };
+    assert.deepEqual(resolveConstructions(sheet, []).entities[0].start, b);
+    assert.equal(removeItems(sheet, new Set(["circle"])).entities.length, 0);
+    const points = [{ point: origin }, { point: { x: 6, y: 0 } }, { point: { x: 0, y: 8 } }];
+    const pitch = makeConstruction("pitch3", points, lookup);
+    assert.deepEqual(pitch.center, { x: 3, y: 4 });
+    assert.equal(pitch.radius, 5);
+    assert.equal(makeConstruction("pitch2", points.slice(0, 2), lookup).radius, 6);
+    assert.equal(makeConstruction("pitch3", [...points.slice(0, 2), { point: b }], lookup), undefined);
+    const y = { ...line, id: "y", start: { x: 8, y: 1 }, end: { x: 8, y: 3 } };
+    const choose = (id) => (id === "line" ? line : y);
+    const refs = [{ entityId: "line" }, { entityId: "y" }];
+    assert.deepEqual(makeConstruction("sharp", refs, choose).point, { x: 8, y: 0 });
+    assert.notEqual(
+      makeConstruction("bisector", refs, choose, { x: 10, y: 2 }).construction.alternate,
+      makeConstruction("bisector", refs, choose, { x: 10, y: -2 }).construction.alternate,
+    );
+  }
   const { alignPoint, track, dynamicReadout } = await load("precision");
   const { planRelation, relationPoint, relationKinds } = await load("constraints");
   const { builtinCatalog } = await server.ssrLoadModule("/src/cad/command/workbench-catalog.ts");
@@ -173,7 +242,17 @@ try {
   assert.equal(dimensionSnap([bore], { x: 7, y: 3 }, 10), undefined);
   assert.equal(dimensionSnap([bore], { x: 7, y: 3 }, 10, true).role, "QUAD_E");
   assert.equal(dimensionSnap([bore, { ...bore, id: "other" }], bore.center, 1).entityId, undefined);
+  const rim = { ...bore, kind: "ARC", radius: 9, startAngle: 1, endAngle: 4, id: "rim" };
+  assert.deepEqual(
+    dimensionSnap([bore, rim], bore.center, 2).choices.map((x) => x.entityId),
+    [bore.id, rim.id],
+  );
+  const stub = { ...line, id: "stub", start: { x: 20, y: 0 }, end: { x: 25, y: 0 } };
+  assert.equal(dimensionSnap([line, stub], { x: 22, y: 0 }, 4, false, "stub").entityId, "stub");
   assert.equal(dimensionFor([bore], origin, "A", ["CENTER"]), undefined);
+  assert.equal(dimensionFor([bore, stub], origin).anchor, "CENTER");
+  assert.equal(dimensionFor([stub, bore], origin).secondAnchor, "CENTER");
+  assert.equal(dimensionMark(bore, dimensionFor([bore, stub], origin), 1, stub).text.value, "3");
   for (const [first, second, roles, mode, want] of [
     [bore, otherBore, ["CENTER", "CENTER"], "A", "5"],
     [bore, otherBore, ["CENTER", "CENTER"], "X", "3"],

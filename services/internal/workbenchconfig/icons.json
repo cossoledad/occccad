@@ -591,6 +591,61 @@
         }
       ]
     },
+    "drawing-axis": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "path", "attributes": {"d": "M1.5 16 7 12m2-1 2-2m2-1 5.5-4"}},
+        {"tag": "circle", "attributes": {"cx": "5", "cy": "13.5", "r": "1.4", "className": "icon-node"}},
+        {"tag": "circle", "attributes": {"cx": "15", "cy": "6.5", "r": "1.4", "className": "icon-node"}}
+      ]
+    },
+    "drawing-bisector": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "path", "attributes": {"d": "M3 5h14M3 15h14"}},
+        {"tag": "path", "attributes": {"d": "M1 10h6m2 0h2m2 0h6", "className": "icon-operation"}}
+      ]
+    },
+    "drawing-pitch3": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "circle", "attributes": {"cx": "10", "cy": "10", "r": "7", "className": "icon-guide"}},
+        {"tag": "circle", "attributes": {"cx": "10", "cy": "3", "r": "1.4", "className": "icon-node"}},
+        {"tag": "circle", "attributes": {"cx": "4", "cy": "13.5", "r": "1.4", "className": "icon-node"}},
+        {"tag": "circle", "attributes": {"cx": "16", "cy": "13.5", "r": "1.4", "className": "icon-node"}}
+      ]
+    },
+    "drawing-pitch2": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "circle", "attributes": {"cx": "10", "cy": "10", "r": "7", "className": "icon-guide"}},
+        {"tag": "path", "attributes": {"d": "M10 10l5-5"}},
+        {"tag": "circle", "attributes": {"cx": "10", "cy": "10", "r": "1.4", "className": "icon-node"}},
+        {"tag": "circle", "attributes": {"cx": "15", "cy": "5", "r": "1.4", "className": "icon-node"}}
+      ]
+    },
+    "drawing-mark": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "circle", "attributes": {"cx": "10", "cy": "10", "r": "6", "className": "icon-guide"}},
+        {"tag": "path", "attributes": {"d": "M1 10h18M10 1v18"}}
+      ]
+    },
+    "drawing-sharp": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "path", "attributes": {"d": "M4 18v-6a8 8 0 0 1 8-8h6"}},
+        {"tag": "path", "attributes": {"d": "M4 12V4h8", "className": "icon-guide"}},
+        {"tag": "circle", "attributes": {"cx": "4", "cy": "4", "r": "1.4", "className": "icon-node"}}
+      ]
+    },
+    "drawing-extract": {
+      "family": "sketch",
+      "elements": [
+        {"tag": "path", "attributes": {"d": "M4 7v8h12V7M2 4h16M4 2v4m12-4v4"}},
+        {"tag": "path", "attributes": {"d": "M10 8v5m-2-2 2 2 2-2", "className": "icon-operation"}}
+      ]
+    },
     "line": {
       "family": "sketch",
       "elements": [
