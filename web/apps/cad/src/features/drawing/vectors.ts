@@ -57,8 +57,8 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
   if (!e) return { strokes: [] };
   const local = source.sourceScale && (!second || projectionOwner(source.id) === projectionOwner(second.id));
   const paper = !local && (source.sourceScale || second?.sourceScale);
-  const length = (n: number) =>
-    fmt(n * (local ? scale / source.sourceScale! : paper ? scale : 1)) + (paper ? " (P)" : "");
+  const suffix = paper ? " (P)" : source.isometric ? " (ISO)" : "";
+  const length = (n: number) => fmt(n * (local ? scale / source.sourceScale! : paper ? scale : 1)) + suffix;
   const strokes: Stroke[] = [];
   let alignment: Stroke[] | undefined;
   const u = 1 / scale,
@@ -73,7 +73,7 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
   let value = "",
     position = d.position;
   if (e.kind === "ANGLE") {
-    value = fmt((e.sweep * 180) / Math.PI) + "°" + (paper ? " (P)" : "");
+    value = fmt((e.sweep * 180) / Math.PI) + "°" + suffix;
     const r = Math.max(6 * u, distance(position, e.center));
     const at = (t: number, radius = r) => add(e.center, polar(radius, t));
     const mid = e.start + e.sweep / 2;

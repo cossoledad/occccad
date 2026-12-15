@@ -395,7 +395,7 @@
 }
 .drawing-projection-layout .projection-directions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 5px;
 }
 .projection-directions .ant-radio-button-wrapper {
@@ -406,9 +406,6 @@
 }
 .projection-directions .ant-radio-button-wrapper:before {
   display: none;
-}
-.projection-directions .ant-radio-button-wrapper:last-child {
-  grid-column: 1/-1;
 }
 .projection-directions .ant-radio-button-wrapper-checked {
   background: #eaf3ff;
@@ -468,6 +465,7 @@
   font-size: 13px;
 }
 .drawing-settings .drawing-inspector {
+  overflow: visible;
   border: 0;
   background: var(--color-surface);
 }
@@ -525,8 +523,9 @@
 .drawing-workbench .drawing-inspector {
   border: 0;
 }
- .drawing-workbench .workbench-inspector {
-  background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+.drawing-plane input[data-note-editor]::selection {
+  background: rgb(22 119 255 / 18%);
+  color: transparent;
 }
 .drawing-plane:has([data-crosshair]), .drawing-plane:has([data-crosshair]) [data-item] {
   cursor: none;
@@ -680,10 +679,19 @@
 }
 .drawing-settings .drawing-inspector fieldset.drawing-sheet-form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 10px 12px;
   padding: 0;
   border-bottom: 0;
+}
+.drawing-sheet-form label {
+  grid-column: span 6;
+}
+.drawing-sheet-form :is([data-title-field="number"], [data-title-field="owner"]) {
+  grid-column: span 5;
+}
+.drawing-sheet-form [data-title-field="revision"] {
+  grid-column: span 2;
 }
 .drawing-sheet-form h3,
 .drawing-sheet-form .full {

@@ -82,9 +82,7 @@ func (m DrawingModel) validateViews() error {
 		if !drawingID.MatchString(v.ID) || ids[v.ID] || uuid.Validate(v.PartID) != nil || uuid.Validate(v.RevisionID) != nil || v.PartID != m.Views[0].PartID || v.RevisionID != m.Views[0].RevisionID || !(math.Abs(v.Rotation) <= 2*math.Pi) || !(v.Scale >= .001 && v.Scale <= 1000) || !validDrawingPoint(v.Position) || !validDrawingPoint(v.Origin) {
 			return invalid()
 		}
-		switch v.Direction {
-		case "FRONT", "BACK", "TOP", "BOTTOM", "LEFT", "RIGHT":
-		default:
+		if !drawingDirection(v.Direction) {
 			return invalid()
 		}
 		ids[v.ID] = true
@@ -104,6 +102,7 @@ func (m DrawingModel) supports(projections map[string]*PartProjection) map[strin
 			e = t.entity(e)
 			e.ID = supportKey(v.ID, raw)
 			e.Basis, e.SourceScale = v.Rotation, v.Scale
+			e.Isometric = v.Direction == "ISO"
 			shapes[e.ID] = e
 		}
 	}

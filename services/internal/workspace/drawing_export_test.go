@@ -7,12 +7,30 @@ import (
 	"errors"
 	"image/png"
 	"math"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/yofu/dxf"
 	"github.com/yofu/dxf/entity"
 	"github.com/yofu/dxf/insunit"
 )
+
+func TestDrawingTitleWithoutUnicodeFont(t *testing.T) {
+	t.Setenv("OCCCCAD_DRAWING_FONT", t.TempDir()+"/missing.ttf")
+	m := newDrawing()
+	setDrawingTitle(&m.Sheet, "Plate", "Test", time.Unix(0, 0))
+	if _, _, err := renderDrawing(t.Context(), m, "PDF", nil); err == nil || !strings.Contains(err.Error(), "OCCCCAD_DRAWING_FONT") {
+		t.Fatalf("missing font should give an actionable error: %v", err)
+	}
+	if data, _, err := renderDrawing(t.Context(), m, "DXF", nil); err != nil || !bytes.Contains(data, []byte("草稿")) {
+		t.Fatalf("DXF title text missing without local fonts: %v", err)
+	}
+	m.Sheet.NoFrame = true
+	if _, _, err := renderDrawing(t.Context(), m, "PDF", nil); err != nil {
+		t.Fatal("hidden title block requested a font", err)
+	}
+}
 
 func TestDrawingExport(t *testing.T) {
 	m := drawingFixture()
@@ -574,5 +592,24 @@ func TestDrawingInstanceIdentityAndPaperDimensions(t *testing.T) {
 	m.Entities[0].Point.Y = 48
 	if err = checkFiniteDrawingSupports(m, shapes); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDrawingIsometricPrint(t *testing.T) {
+	m := newDrawing()
+	m.Views = []DrawingView{{ID: "iso", Direction: "ISO", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Scale: 2}}
+	c := ProjectionCurve{SupportID: "projected-edge", Kind: "LINE", Points: []SketchPoint2{{0, 0}, {12, 0}}}
+	hidden := ProjectionCurve{Kind: "LINE", Hidden: true, Points: []SketchPoint2{{1, 1}, {9, 4}}}
+	p := map[string]*PartProjection{"ISO": {Curves: []ProjectionCurve{c, hidden}, shapes: map[string]DrawingEntity{c.SupportID: c.entity()}}}
+	m.Dimensions = []DrawingDimension{{ID: "dim", Kind: "LENGTH", EntityID: supportKey("iso", c.SupportID), LayerID: "annotation", Position: SketchPoint2{Y: 7}}}
+	m.Sheet.NoFrame = true
+	data, _, err := renderDrawing(t.Context(), m, "DXF", p)
+	if err != nil || !bytes.Contains(data, []byte("12 (ISO)")) {
+		t.Fatal("projected length", err)
+	}
+	m.Views[0].ShowHidden = true
+	visible, _, err := renderDrawing(t.Context(), m, "DXF", p)
+	if err != nil || bytes.Count(visible, []byte("\nLINE\n")) != 1+bytes.Count(data, []byte("\nLINE\n")) {
+		t.Fatal("hidden line switch", err)
 	}
 }

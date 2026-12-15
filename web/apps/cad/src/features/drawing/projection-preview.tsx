@@ -1,6 +1,6 @@
-import { alignPoint, type Guide } from "./precision";
-import { type PaperNote, fmt } from "./model";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { fromPaper, toPaper, moveViewTo, sheetGeometry, type Placement } from "./sheet-geometry";
+import { type PaperNote, type Entity, fmt, parsePoint } from "./model";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { Button, Checkbox, InputNumber, Radio, Spin } from "antd";
 import { useOperationFailureNotification } from "../../cad/command/operation-feedback";
@@ -19,18 +19,22 @@ import { paper, newId, rotated, add, sub, mul, type DrawingView, type Drawing, t
 type Props = {
   model: Drawing;
   sourceRevision?: string;
-  snap: boolean;
+  placement: RefObject<Placement | null>;
+  base?: Point;
+  setBase: (base?: Point) => void;
   close: () => void;
   place: (views: DrawingView[], id: string, notes: PaperNote[]) => void;
   busy: boolean;
   partID?: string;
 };
 type Draft = Pick<DrawingView, "position" | "scale" | "showHidden" | "rotation">;
-type Drag = { pointer: number; start: Point; view: DrawingView };
+const draftFields = ({ position, scale, rotation, showHidden }: DrawingView): Draft => ({
+  position,
+  scale,
+  rotation,
+  showHidden,
+});
 const degrees = (v: DrawingView) => ((v.rotation ?? 0) * 180) / Math.PI;
-const scales = [
-  0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 4, 5, 10, 20, 50, 100, 200, 500, 1000,
-];
 const ratio = (x: number) => (x >= 1 ? x + " ∶ 1" : "1 ∶ " + Math.round(1 / x));
 function bounds(v: DrawingView, p: Projection) {
   const b = projectionBounds(p);
@@ -40,14 +44,35 @@ function bounds(v: DrawingView, p: Projection) {
   return { center, w: (c * b.width + s * b.height) * v.scale, h: (s * b.width + c * b.height) * v.scale };
 }
 
-export function ProjectionPreview({ model, sourceRevision, snap, close, place, busy, partID }: Props) {
+export function ProjectionPreview({
+  model,
+  sourceRevision,
+  placement,
+  base,
+  setBase,
+  close,
+  place,
+  busy,
+  partID,
+}: Props) {
   const [mode, setMode] = useState<Direction | "THREE">("FRONT");
   const [selected, select] = useState<string>();
   const [patches, update] = useState<Record<string, Draft>>({});
   const [ids] = useState(() => [newId(), newId(), newId()]);
   const [noteIDs] = useState(() => [newId(), newId(), newId()]);
-  const [guides, setGuides] = useState<Guide[]>([]);
-  const drag = useRef<Drag | undefined>(undefined);
+  const [target, aim] = useState<Point>();
+  const [group, setGroup] = useState(true);
+  const resetPick = () => {
+    aim(undefined);
+    setBase(undefined);
+  };
+  useEffect(() => {
+    const blur = () => {
+      if (base) resetPick();
+    };
+    window.addEventListener("blur", blur);
+    return () => window.removeEventListener("blur", blur);
+  }, [base, setBase]);
   const [width, height] = paper(model.sheet);
   const first = model.views?.[0];
   const head = usePartHead(first?.partId ?? partID);
@@ -62,6 +87,17 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
   const failure =
     previous.error ?? queries.find((q) => q.isError) ?? (!first && head.isError ? head : undefined);
   const ready = !failure && !previous.loading && requested.every((dir) => projections.has(dir));
+  const canvas = useRef<SVGGElement>(null);
+  useEffect(() => {
+    if (!ready) return;
+    // The non-modal command panel initially focuses a direction radio. Hand
+    // Enter and coordinate shortcuts back to the sheet unless editing a field.
+    const id = requestAnimationFrame(() => {
+      if (document.activeElement?.closest(".projection-directions"))
+        canvas.current?.ownerSVGElement?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [ready, mode]);
   const extra = ready ? requested.map((dir) => projections.get(dir)!) : [];
   const initial = projectionLayout(extra, model.sheet, model.sheet.scale);
   const drafts: DrawingView[] = initial.map(({ x, y, center }, i) => ({
@@ -72,67 +108,89 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
     position: { x: x - width / 2, y: height / 2 - y },
     origin: center,
     scale: model.sheet.scale,
-    showHidden: true,
+    showHidden: false,
   }));
   const views = drafts.map((v) => ({ ...v, ...patches[v.id] }));
-  const all = [...(model.views ?? []), ...views];
   const active = views.find((v) => v.id === selected) ?? views[0];
-  const boxes = views.flatMap((v) => {
-    const p = projections.get(v.direction);
-    return p ? [{ v, ...bounds(v, p) }] : [];
-  });
-  useOperationFailureNotification(failure?.error, "生成投影", { retry: () => void failure?.refetch() });
-  const labels = boxes.flatMap(({ v, center, h }, i) => {
-    return [
-      {
-        id: noteIDs[i],
-        scaleFor: v.id,
-        text: v.scale >= 1 ? fmt(v.scale) + ":1" : "1:" + fmt(1 / v.scale),
-        align: "center" as const,
-        height: 3.5,
-        position: { x: center.x, y: center.y - h / 2 - 8 },
-      },
-    ];
-  });
-  const notes = [...(model.sheet.notes ?? []), ...labels];
-  function locate(e: PointerEvent<SVGRectElement>, v: DrawingView, raw: Point) {
-    const matrix = e.currentTarget.getScreenCTM()!;
-    const tolerance = 7 / Math.hypot(matrix.a, matrix.b);
-    const others = all.filter((a) => a.id !== v.id);
-    const anchors = others.map((a) => a.position).concat({ x: 0, y: 0 });
-    const aligned = alignPoint(raw, anchors, snap && !e.altKey ? tolerance : 0);
-    setGuides(aligned.guides);
-    patch(v, { position: aligned.point });
+  const moving = (v: DrawingView) => group || v === active;
+  const positioned = (to?: Point) =>
+    base && to
+      ? views.map((v) =>
+          moving(v) ? moveViewTo(v, toPaper(model.sheet, base), toPaper(model.sheet, to)) : v,
+        )
+      : views;
+  function layout(to?: Point) {
+    const placed = positioned(to);
+    const boxes = placed.map((v) => ({ v, ...bounds(v, projections.get(v.direction)!) }));
+    const labels = boxes.map(({ v, center, h }, i) => ({
+      id: noteIDs[i],
+      scaleFor: v.id,
+      text: v.scale >= 1 ? fmt(v.scale) + ":1" : "1:" + fmt(1 / v.scale),
+      align: "center" as const,
+      height: 3.5,
+      position: { x: center.x, y: center.y - h / 2 - 8 },
+    }));
+    return { boxes, labels, all: [...(model.views ?? []), ...placed] };
+  }
+  const { boxes, labels, all } = layout(target);
+  const position = boxes.find(({ v }) => v.id === active?.id)?.v.position;
+  const canPlace = ready && !!active && all.length <= 12 && !busy;
+  function commit(to?: Point) {
+    if (!canPlace) return;
+    const result = layout(to);
+    place(result.all, active.id, [...(model.sheet.notes ?? []), ...result.labels]);
   }
   function patch(v: DrawingView, fields: Partial<Draft>) {
-    if (busy) return;
-    select(v.id);
-    const { position, scale, rotation, showHidden } = v;
-    update((old) => ({
-      ...old,
-      [v.id]: { ...(old[v.id] ?? { position, scale, rotation, showHidden }), ...fields },
-    }));
+    const at = base && toPaper(model.sheet, base);
+    const next =
+      at && (fields.rotation !== undefined || fields.scale !== undefined)
+        ? moveViewTo(v, at, at, fields)
+        : { ...v, ...fields };
+    update((old) => ({ ...old, [v.id]: draftFields(next) }));
   }
   function rotate(angle: number) {
     patch(active, { rotation: ((angle % 360) * Math.PI) / 180 });
   }
-  function point(e: PointerEvent<SVGRectElement>) {
-    const m = e.currentTarget.getScreenCTM()!.inverse();
-    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(m);
-    return { x, y };
+  function accept(p: Point, viewID?: string) {
+    if (!canPlace) return;
+    if (!base) {
+      if (viewID) select(viewID);
+      setBase(p);
+      aim(p);
+    } else if (views.length === 1) commit(p);
+    else {
+      update(Object.fromEntries(positioned(p).map((v) => [v.id, draftFields(v)])));
+      resetPick();
+    }
   }
-  function cancel() {
-    setGuides([]);
-    const d = drag.current;
-    if (!d) return;
-    drag.current = undefined;
-    const { position } = d.view;
-    update((old) => ({ ...old, [d.view.id]: { ...(old[d.view.id] ?? d.view), position } }));
-  }
-  useEffect(() => {
-    window.addEventListener("blur", cancel);
-    return () => window.removeEventListener("blur", cancel);
-  }, []);
+  // Cache by stationary layout, never by the pointer-driven preview.
+  const [p0, p1, p2] = extra;
+  const stationary = useMemo(() => {
+    const fixed = views.filter((v) => !base || !moving(v));
+    const centers = [...(model.views ?? []), ...fixed].map((v) => fromPaper(model.sheet, v.position));
+    const points: Entity[] = centers.map((point) => ({ kind: "POINT", id: "", layerId: "", point }));
+    const geometry = sheetGeometry({ ...model, views: fixed }, projections);
+    return { candidates: [...geometry.snappable, ...points], centers: [...centers, model.sheet.center] };
+  }, [model, patches, selected, base, group, mode, p0, p1, p2]);
+  useImperativeHandle(placement, () => ({
+    ...stationary,
+    base,
+    accept,
+    hover: (point) => {
+      if (base) aim(point);
+    },
+    enter(text, cursor) {
+      if (!canPlace) return false;
+      const p = text
+        ? parsePoint(text, base, cursor)
+        : base
+          ? target
+          : fromPaper(model.sheet, active.position);
+      if (!p) return false;
+      accept(p);
+      return true;
+    },
+  }));
   return (
     <>
       <CommandDialog
@@ -141,15 +199,18 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
         width={300}
         placement="left"
         title={"放置投影"}
+        onCancelPick={() => {
+          if (!base) return false;
+          resetPick();
+          return true;
+        }}
         onClose={() => {
           if (!busy) close();
         }}
         confirmText={"放置视图"}
         confirmLoading={busy}
-        confirmDisabled={!ready || !active || all.length > 12 || busy}
-        onConfirm={() => {
-          if (ready && active && !busy) place(all, active.id, notes);
-        }}
+        confirmDisabled={!canPlace}
+        onConfirm={() => commit(target)}
       >
         <div className="drawing-projection-layout">
           <section>
@@ -161,6 +222,7 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
               optionType="button"
               value={mode}
               onChange={(e) => {
+                resetPick();
                 setMode(e.target.value);
                 update({});
                 select(undefined);
@@ -171,21 +233,35 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
               ]}
             />
             {views.length > 1 && (
-              <div className="view-tabs">
-                {views.map((v, i) => (
-                  <Button
-                    key={v.id}
-                    size="small"
-                    type={v === active ? "primary" : "default"}
-                    onClick={() => select(v.id)}
-                  >
-                    {directions[v.direction]}
-                    {views.filter((a) => a.direction === v.direction).length > 1 ? " " + (i + 1) : ""}
-                  </Button>
-                ))}
-              </div>
+              <>
+                <Checkbox
+                  checked={group}
+                  onChange={(e) => {
+                    resetPick();
+                    setGroup(e.target.checked);
+                  }}
+                >
+                  整体放置
+                </Checkbox>
+                <div className="view-tabs">
+                  {views.map((v, i) => (
+                    <Button
+                      key={v.id}
+                      size="small"
+                      type={v.id === active.id ? "primary" : "default"}
+                      onClick={() => {
+                        resetPick();
+                        select(v.id);
+                      }}
+                    >
+                      {directions[v.direction]}
+                      {views.filter((a) => a.direction === v.direction).length > 1 ? " " + (i + 1) : ""}
+                    </Button>
+                  ))}
+                </div>
+              </>
             )}
-            {active && (
+            {active && position && (
               <>
                 <div className="layout-controls">
                   <label>比例</label>
@@ -211,10 +287,13 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
                       <label>{k.toUpperCase()} mm</label>
                       <InputNumber
                         aria-label={"视图位置 " + k.toUpperCase()}
-                        value={Number(active.position[k].toFixed(3))}
-                        onChange={(x) =>
-                          x !== null && patch(active, { position: { ...active.position, [k]: x } })
-                        }
+                        value={Number(position[k].toFixed(3))}
+                        onChange={(x) => {
+                          if (x === null) return;
+                          if (base && target) {
+                            aim({ ...target, [k]: target[k] + (x - position[k]) / model.sheet.scale });
+                          } else patch(active, { position: { ...position, [k]: x } });
+                        }}
                       />
                     </div>
                   ))}
@@ -251,20 +330,7 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
         </div>
       </CommandDialog>
       {ready && (
-        <g data-testid="part-projection">
-          <rect
-            x={-width / 2}
-            y={-height / 2}
-            width={width}
-            height={height}
-            fill="transparent"
-            onPointerDown={(e) => {
-              if (active && !e.button) {
-                e.stopPropagation();
-                locate(e, active, point(e));
-              }
-            }}
-          />
+        <g ref={canvas} data-testid="part-projection">
           <Views root={{ ...model, views: all }} showPaper projections={projections} />
 
           {labels.map((n) => (
@@ -281,16 +347,16 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
               {n.text}
             </text>
           ))}
-          {guides.map(({ from, to }, i) => (
-            <path
-              key={i}
-              stroke="#078579"
-              strokeDasharray="6 3"
-              vectorEffect="non-scaling-stroke"
+          {base && (
+            <circle
+              data-view-base=""
+              cx={toPaper(model.sheet, base).x}
+              cy={toPaper(model.sheet, base).y}
+              r={1}
+              fill="#1677ff"
               pointerEvents="none"
-              d={`M${from.x} ${from.y}L${to.x} ${to.y}`}
             />
-          ))}
+          )}
           {boxes.map(({ v, center, w, h }) => (
             <rect
               key={v.id}
@@ -300,41 +366,11 @@ export function ProjectionPreview({ model, sourceRevision, snap, close, place, b
               width={w + 6}
               height={h + 6}
               fill="#1677ff"
-              fillOpacity={v === active ? 0.08 : 0.015}
-              stroke={v === active ? "#1677ff" : "#8596a8"}
+              fillOpacity={v.id === active.id ? 0.08 : 0.015}
+              stroke={v.id === active.id ? "#1677ff" : "#8596a8"}
               strokeDasharray="4 3"
               vectorEffect="non-scaling-stroke"
-              style={{ cursor: "move" }}
-              onPointerDown={(e) => {
-                if (e.button || drag.current || busy) return;
-                e.preventDefault();
-                e.stopPropagation();
-                select(v.id);
-                drag.current = { pointer: e.pointerId, start: point(e), view: v };
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                const d = drag.current;
-                if (d?.pointer === e.pointerId)
-                  locate(e, d.view, add(d.view.position, sub(point(e), d.start)));
-              }}
-              onPointerUp={(e) => {
-                if (drag.current?.pointer === e.pointerId) {
-                  drag.current = undefined;
-                  setGuides([]);
-                }
-              }}
-              onPointerCancel={cancel}
-              onLostPointerCapture={cancel}
-              onWheel={(e) => {
-                e.stopPropagation();
-                if (!e.deltaY || drag.current) return;
-                const scale =
-                  e.deltaY < 0
-                    ? scales.find((x) => x > v.scale)
-                    : [...scales].reverse().find((x) => x < v.scale);
-                if (scale) patch(v, { scale });
-              }}
+              data-draft-id={v.id}
             />
           ))}
         </g>

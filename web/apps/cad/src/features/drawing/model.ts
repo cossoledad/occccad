@@ -31,8 +31,8 @@ export type Sheet = {
   scale: number;
   center: Point;
 };
-type Item = { basis?: number; sourceScale?: number; id: string; layerId: string };
-export type Line = Item & { kind: "LINE"; start: Point; end: Point };
+type Item = { isometric?: boolean; basis?: number; sourceScale?: number; id: string; layerId: string };
+export type Line = Item & { sampled?: boolean; kind: "LINE"; start: Point; end: Point };
 export type Round = Item & {
   kind: "CIRCLE" | "ARC";
   center: Point;
@@ -40,7 +40,7 @@ export type Round = Item & {
   startAngle: number;
   endAngle: number;
 };
-export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point });
+export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point; snapLabel?: string });
 // Only stable source references cross the command boundary. ink: is for unbound display strokes.
 export const viewKey = (id: string) => "view:" + id;
 export const supportKey = (view: string, raw: string) => "projected-" + view + ":" + raw;

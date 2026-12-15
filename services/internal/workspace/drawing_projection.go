@@ -56,10 +56,16 @@ func (s *Service) drawingBodies(ctx context.Context, snap ModelSnapshot) ([]geom
 	return inputs, nil
 }
 
-func (s *Service) projectPart(ctx context.Context, requestID, direction string, inputs []geometry.AnalysisGeometry) (*workerv1.ProjectDrawingResponse, error) {
+func drawingDirection(direction string) bool {
 	switch direction {
-	case "FRONT", "TOP", "RIGHT", "BACK", "BOTTOM", "LEFT":
-	default:
+	case "FRONT", "TOP", "RIGHT", "BACK", "BOTTOM", "LEFT", "ISO":
+		return true
+	}
+	return false
+}
+
+func (s *Service) projectPart(ctx context.Context, requestID, direction string, inputs []geometry.AnalysisGeometry) (*workerv1.ProjectDrawingResponse, error) {
+	if !drawingDirection(direction) {
 		return nil, fmt.Errorf("%w: drawing view direction", ErrValidation)
 	}
 	return s.worker.ProjectDrawing(ctx, requestID, direction, inputs)
@@ -76,19 +82,34 @@ type PartProjection struct {
 	Direction  string            `json:"direction"`
 	Curves     []ProjectionCurve `json:"curves"`
 }
+
+// A trimmed ellipse accompanies its sampled display path. It supplies
+// snap coordinates, never a circle constraint or a persistent edge ID.
+type ProjectionEllipse struct {
+	Center SketchPoint2 `json:"center"`
+	Major  SketchPoint2 `json:"major"`
+	Minor  SketchPoint2 `json:"minor"`
+	Start  float64      `json:"start"`
+	End    float64      `json:"end"`
+}
 type ProjectionCurve struct {
-	SupportID  string         `json:"supportId,omitempty"`
-	Kind       string         `json:"kind"`
-	Hidden     bool           `json:"hidden"`
-	Points     []SketchPoint2 `json:"points,omitempty"`
-	Center     *SketchPoint2  `json:"center,omitempty"`
-	Radius     float64        `json:"radius,omitempty"`
-	StartAngle float64        `json:"startAngle"`
-	EndAngle   float64        `json:"endAngle"`
+	Ellipse    *ProjectionEllipse `json:"ellipse,omitempty"`
+	SupportID  string             `json:"supportId,omitempty"`
+	Kind       string             `json:"kind"`
+	Hidden     bool               `json:"hidden"`
+	Points     []SketchPoint2     `json:"points,omitempty"`
+	Center     *SketchPoint2      `json:"center,omitempty"`
+	Radius     float64            `json:"radius,omitempty"`
+	StartAngle float64            `json:"startAngle"`
+	EndAngle   float64            `json:"endAngle"`
 }
 
 func projectionCurve(c *workerv1.DrawingCurve) ProjectionCurve {
 	line := ProjectionCurve{Kind: c.Kind, Hidden: c.Hidden, Radius: c.RadiusMm, StartAngle: c.StartRad, EndAngle: c.EndRad}
+	if e := c.Ellipse; e != nil {
+		pt := func(v *workerv1.Vec2) SketchPoint2 { return SketchPoint2{X: v.X, Y: v.Y} }
+		line.Ellipse = &ProjectionEllipse{pt(e.Center), pt(e.Major), pt(e.Minor), e.StartRad, e.EndRad}
+	}
 	if c.Center != nil {
 		line.Center = &SketchPoint2{X: c.Center.X, Y: c.Center.Y}
 	}
@@ -115,7 +136,7 @@ func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direc
 	return *projection, nil
 }
 
-const drawingProjectionPolicy = "drawing-hlr-v5"
+const drawingProjectionPolicy = "drawing-hlr-v6"
 
 // The cache belongs to the running evaluator. It only holds immutable
 // revision-scoped geometry. Callers check source access on every request.

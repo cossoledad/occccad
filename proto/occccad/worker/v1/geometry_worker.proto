@@ -1858,6 +1858,15 @@ message DrawingBody {
     string geometry_id = 2;
     ArtifactReference brep = 3;
 }
+// Exact 2D support for snapping to an oblique rim. Major and minor are
+// perpendicular semiaxis vectors. Parameters increase from major to minor.
+message DrawingEllipse {
+    Vec2 center = 1;
+    Vec2 major = 2;
+    Vec2 minor = 3;
+    double start_rad = 4;
+    double end_rad = 5;
+}
 message DrawingCurve {
     string body_id = 1;
     uint64 edge_local_id = 2; // zero for silhouettes and ambiguous origins
@@ -1870,6 +1879,7 @@ message DrawingCurve {
     double end_rad = 9;
     uint64 cylinder_face_local_id = 10; // immutable input B-Rep only
     string silhouette_side = 11; // LEFT or RIGHT relative to the canonical projected axis
+    DrawingEllipse ellipse = 12; // optional analytic support of a sampled POLYLINE
 }
 message ProjectDrawingResponse {
     repeated DrawingCurve curves = 1;

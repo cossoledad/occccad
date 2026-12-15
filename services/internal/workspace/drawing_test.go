@@ -5,7 +5,9 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/occccad/occccad/internal/modelcore"
 )
@@ -146,5 +148,41 @@ func TestDrawingHistoryClearsOmittedFields(t *testing.T) {
 		if err != nil || json.Unmarshal(restored, &got) != nil || !reflect.DeepEqual(got.Drawing, drawingBook(first)) {
 			t.Fatal(string(restored), err)
 		}
+	}
+}
+
+func TestDrawingTitleSnapshot(t *testing.T) {
+	s := newDrawing().Sheet
+	s.Fields = map[string]string{"number": "123", "approver": "A", "date": "2020-01-01", "revision": "A"}
+	at := time.Date(2026, 12, 31, 23, 30, 0, 0, time.FixedZone("west", -8*3600))
+	setDrawingTitle(&s, "端盖", "张工", at)
+	if s.Title != "端盖" || s.Fields["owner"] != "张工" || s.Fields["creator"] != "张工" || s.Fields["drawnDate"] != "2027-01-01" || len(s.Fields) != 5 {
+		t.Fatalf("snapshot %+v", s)
+	}
+	frame := drawingFrame(s, 1, 1)
+	var date, mark bool
+	for _, n := range frame.Text {
+		if n.ID == "drawnDate" && n.Text == "2027-01-01" {
+			date = true
+		}
+		if n.ID == "date" {
+			t.Error("draft has an issue date")
+		}
+	}
+	for _, l := range frame.Lines {
+		if l.ID == "axisYneg" && l.End.Y == -95 && l.Start.Y < l.End.Y {
+			mark = true
+		}
+	}
+	if !date || !mark {
+		t.Fatal("A4 date or centering mark outside its cell")
+	}
+	setDrawingTitle(&s, strings.Repeat("板", 50), strings.Repeat("姓", 21), at)
+	if len([]rune(s.Title)) != 40 || s.Fields["creator"] != "" || s.Fields["owner"] != "" {
+		t.Fatal("clipped name", s)
+	}
+	setDrawingTitle(&s, "part", "A\nB", at)
+	if s.Fields["owner"] != "" {
+		t.Fatal("control character in name")
 	}
 }

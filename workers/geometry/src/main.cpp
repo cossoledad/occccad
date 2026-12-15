@@ -731,6 +731,19 @@ public:
                     p->set_x(point.x);
                     p->set_y(point.y);
                 }
+                if (c.ellipse) {
+                    const auto& ellipse = *c.ellipse;
+                    auto* support = out->mutable_ellipse();
+                    const auto set = [](worker_api::Vec2* dst, const auto& v) {
+                        dst->set_x(v.x);
+                        dst->set_y(v.y);
+                    };
+                    set(support->mutable_center(), ellipse.center);
+                    set(support->mutable_major(), ellipse.major);
+                    set(support->mutable_minor(), ellipse.minor);
+                    support->set_start_rad(ellipse.start);
+                    support->set_end_rad(ellipse.end);
+                }
                 if (c.radius > 0) {
                     out->mutable_center()->set_x(c.center.x);
                     out->mutable_center()->set_y(c.center.y);
@@ -739,7 +752,7 @@ public:
                     out->set_end_rad(c.end);
                 }
             }
-            response->set_kernel_build("occt-" OCC_VERSION_COMPLETE "+" OCCCCAD_OCCT_RECIPE_REVISION "/drawing-hlr-v2");
+            response->set_kernel_build("occt-" OCC_VERSION_COMPLETE "+" OCCCCAD_OCCT_RECIPE_REVISION "/drawing-hlr-v3");
             return grpc::Status::OK;
         } catch (const Standard_Failure&) {
             return {grpc::StatusCode::FAILED_PRECONDITION, "Drawing projection failed"};

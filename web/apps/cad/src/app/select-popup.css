@@ -20,11 +20,6 @@
 .cad-select-popup .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
   color: var(--color-primary);
 }
-html:not([data-cad-focus="pointer"]) .ant-select-focused:not(.ant-select-disabled) {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
-}
-.ant-select .ant-select-input:focus { outline: none; }
 .cad-select-popup .ant-select-item-option-content,
 .cad-select-popup .ant-select-item-group {
   white-space: normal;

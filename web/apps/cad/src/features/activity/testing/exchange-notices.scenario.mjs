@@ -13,5 +13,15 @@ try{
  const empty=notices.begin();empty.seal();assert.equal(received.length,1);
  notices.receive({...job('export'),type:'EXCHANGE_EXPORT'});await new Promise(resolve=>setTimeout(resolve,15));assert.equal(received.length,2,'standalone export retains download notice');
  notices.receive({...job('b'),attemptCount:2});await new Promise(resolve=>setTimeout(resolve,15));assert.equal(received.length,3,'a retried attempt can complete later');
- notices.receive(job('disposed'));notices.reset();await new Promise(resolve=>setTimeout(resolve,15));assert.equal(received.length,3,'logout cancels queued notices');
+ const submitted=notices.begin();
+ const exportJob=(id,state='SUCCEEDED')=>({...job(id,state),type:'EXCHANGE_EXPORT'});
+ submitted.track(exportJob('dxf','QUEUED'));submitted.seal();
+ notices.reconcile([exportJob('dxf'),exportJob('historic')]);
+ assert.deepEqual(received.at(-1).map(item=>item.id),['dxf'],'job list recovers a missed export completion for this session');
+ notices.receive(exportJob('dxf'));
+ const fast=notices.begin();
+ notices.receive(exportJob('pdf'));fast.track(exportJob('pdf','QUEUED'));fast.seal();
+ assert.deepEqual(received.at(-1).map(item=>item.id),['pdf'],'completion before the HTTP response survives registration');
+ assert.equal(received.length,5,'late realtime delivery must not duplicate a reconciled export');
+ notices.receive(job('disposed'));notices.reset();await new Promise(resolve=>setTimeout(resolve,15));assert.equal(received.length,5,'logout cancels queued notices');
 }finally{await server.close()}

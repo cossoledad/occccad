@@ -104,10 +104,57 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await expect(plane.getByText("Ø30")).toBeVisible();
   const label = plane.getByText("Ø30");
   const pos = (await label.boundingBox())!;
-  await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(pos.x + 60, pos.y - 42, { steps: 5 });
-  await change("drag dimension", () => page.mouse.up());
+  // Hold the command before sending so a fast local server cannot hide a flash
+  // of the old label between pointer-up and the accepted drawing revision.
+  async function dropDimension(outcome: "cancel" | "reject" | "save") {
+    await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(pos.x + 60, pos.y - 42, { steps: 5 });
+    const dragged = (await label.boundingBox())!;
+    expect(dragged.x).toBeGreaterThan(pos.x + 30);
+    if (outcome === "cancel") {
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      return;
+    }
+    const gate = await page.evaluateHandle(async () => {
+      const { api } = await import("/src/api/client.ts");
+      const send = api.command;
+      let release!: (fail: boolean) => void;
+      const wait = new Promise<boolean>((resolve) => {
+        release = resolve;
+      });
+      api.command = async (...args) => {
+        api.command = send;
+        if (await wait) throw new Error("DRAWING_DIMENSION_INVALID");
+        return send(...args);
+      };
+      return release;
+    });
+    await page.mouse.up();
+    await expect(root).toHaveAttribute("aria-busy", "true");
+    await page.mouse.move(pos.x + 120, pos.y);
+    const held = (await label.boundingBox())!;
+    expect(held.x).toBeCloseTo(dragged.x, 1);
+    expect(held.y).toBeCloseTo(dragged.y, 1);
+    await gate.evaluate((resume, reject) => resume(reject), outcome === "reject");
+    await gate.dispose();
+    await ready();
+    const final = (await label.boundingBox())!;
+    const expected = outcome === "save" ? dragged : pos;
+    expect(final.x).toBeCloseTo(expected.x, 1);
+    expect(final.y).toBeCloseTo(expected.y, 1);
+  }
+  const beforeDrag = await root.getAttribute("data-version");
+  for (const outcome of ["cancel", "reject"] as const) {
+    await dropDimension(outcome);
+    await expect(root).toHaveAttribute("data-version", beforeDrag!);
+    expect((await label.boundingBox())!.x).toBeCloseTo(pos.x, 1);
+  }
+  await change("drag dimension", () => dropDimension("save"));
+  await change("undo dimension move", () => root.getByLabel("撤销").click());
+  expect((await label.boundingBox())!.x).toBeCloseTo(pos.x, 1);
+  await change("redo dimension move", () => root.getByLabel("重做").click());
   expect((await label.boundingBox())!.x).toBeGreaterThan(pos.x + 30);
   await page.keyboard.press("Escape");
   const inspector = root.getByLabel("制图属性");
@@ -116,6 +163,40 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await expect(page.getByRole("dialog").getByLabel("纸张")).toBeVisible();
   await expect(inspector.locator("button,input,select")).toHaveCount(0);
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("图名")).toHaveValue(name);
+  await expect(dialog.getByLabel("所有者")).not.toHaveValue("");
+  await expect(dialog.getByLabel("制图", { exact: true })).not.toHaveValue("");
+  await expect(dialog.getByLabel("制图日期")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(dialog.getByLabel("发放日期")).toHaveValue("");
+  const status = dialog.getByLabel("状态", { exact: true });
+  await expect(status).toHaveValue("草稿");
+  const visibleStatus = (await status.boundingBox())!;
+  const footer = (await dialog.getByRole("button", { name: /确\s*定/ }).boundingBox())!;
+  expect(visibleStatus.y + visibleStatus.height).toBeLessThan(footer.y);
+  await dialog.getByLabel("图号").click();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("所有者")).toBeFocused();
+  for (const step of ["所有者", "图号", "图名", "中心 Y", "中心 X", "图框"]) {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const active = document.activeElement!;
+            const box = active.closest(".ant-select") ?? active;
+            const style = getComputedStyle(box);
+            return [
+              box.closest("label")?.textContent?.trim(),
+              style.outlineWidth,
+              style.outlineOffset,
+              style.boxShadow,
+            ];
+          }),
+        { timeout: 1500 },
+      )
+      .toEqual([expect.stringContaining(step), "1px", "-2px", "none"]);
+    if (step === "所有者") await dialog.screenshot({ path: testInfo.outputPath("settings.png") });
+    await page.keyboard.press("Shift+Tab");
+  }
   const propertyBox = (await dialog.boundingBox())!;
   expect(propertyBox.x + propertyBox.width / 2).toBeLessThan(page.viewportSize()!.width / 2);
   const size = dialog.getByRole("combobox", { name: "纸张" });
@@ -155,6 +236,9 @@ test("独立工程图从空白到后台导出，约束和历史重开有效", as
   await page.mouse.move(bounds.x + bounds.width * 0.35, bounds.y + bounds.height * 0.22);
   await expect.poll(async () => (await boundary.boundingBox())!.x).toBeLessThan(initial.x - 20);
   await page.mouse.click(bounds.x + bounds.width * 0.35, bounds.y + bounds.height * 0.22);
+  await expect(plane.getByLabel("图上文字")).toBeFocused();
+  await expect(plane.locator("[data-crosshair]")).toHaveCount(0);
+  await expect(boundary).toBeVisible();
   await change("note", () => dialog.getByRole("button", { name: /确\s*定/ }).click());
   const reload = Date.now();
   await page.reload();
@@ -401,7 +485,9 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   const input = plane.getByLabel("图上文字");
   await expect(input).toBeFocused();
   await input.fill("DETAIL B");
+  const during = await plane.locator("[data-note]").boundingBox();
   await edit(() => input.press("Enter"));
+  expect((await plane.locator("[data-note]").boundingBox())!.y).toBeCloseTo(during!.y, 1);
   await expect(plane.getByText("DETAIL B")).toBeVisible();
   const text = plane.getByText("DETAIL B");
   await text.click();
@@ -577,13 +663,27 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(dialog.getByRole("combobox")).toHaveCount(0);
   const svg = root.getByTestId("drawing-plane").getByTestId("part-projection");
   await expect(svg.locator('[data-projection="FRONT"] path').last()).toHaveAttribute("d", /A10 10/);
+  await expect(root.getByTestId("drawing-plane")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(svg.locator("[data-view-base]")).toHaveCount(1);
+  const preview = svg.locator('[data-view="FRONT"]');
+  const start = (await preview.boundingBox())!;
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeGreaterThan(start.width);
+  await expect(dialog.getByLabel("视图比例")).toHaveValue(/^1(?:\.0+)?$/);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeCloseTo(start.width, 2);
+  await page.keyboard.press("Escape");
+  await expect(svg.locator("[data-view-base]")).toHaveCount(0);
   await dialog.getByText("三视图").click();
   await expect(svg.locator("[data-view]")).toHaveCount(3);
   await expect(svg.locator('[data-projection="LEFT"] path[data-ink]').first()).toHaveAttribute("d", /M/);
   await page.screenshot({ path: info.outputPath("projection.png") });
   expect(calls).toBe(3);
+  await expect(svg.locator("[data-ink]")).toHaveCount(3);
   await dialog.getByText("显示隐藏线").click();
-  await expect(svg.locator("[data-ink]")).toHaveCount(5);
+  await expect(svg.locator("[data-ink]")).toHaveCount(4);
   await dialog.getByText("1 ∶ 2", { exact: true }).click();
   await expect(svg.locator('[data-projection="FRONT"]')).toHaveAttribute("transform", /scale\(0.5\)/);
   expect(calls).toBe(3);
@@ -591,7 +691,78 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(dialog).toBeHidden();
   await expect(root).toHaveAttribute("data-version", version!);
   await root.getByRole("button", { name: "添加投影" }).click();
+  await dialog.getByText("轴测", { exact: true }).click();
+  await expect(svg.locator('[data-projection="ISO"] [data-ink]')).toHaveCount(1);
+  const commandField = root.getByLabel("命令行");
+  const placeAt = async (value: string) => {
+    await commandField.fill(value);
+    await commandField.press("Enter");
+  };
+  await placeAt("10,0");
+  await expect(svg.locator("[data-view-base]")).toHaveCount(1);
+  await dialog.getByRole("button", { name: "逆时针旋转90度", exact: true }).click();
+  await expect(svg.locator('[data-projection="ISO"]')).toHaveAttribute("transform", /rotate\(90\)/);
+  await placeAt("@15,16");
+  await expect(dialog).toBeHidden();
+  const iso = root.getByTestId("drawing-plane").locator('[data-projection="ISO"]');
+  await expect(iso).toHaveCount(1);
+  const drawing = await page.evaluate(
+    async (id) => (await (await import("/src/api.ts")).restApi.getDocument(id)).drawing!.sheets[0],
+    id,
+  );
+  expect(drawing.sheet.title).toBe(name);
+  const placed = drawing.views![0];
+  expect(placed.direction).toBe("ISO");
+  expect(placed.showHidden).toBe(false);
+  expect(placed.position.x).toBeCloseTo(25, 5);
+  expect(placed.position.y).toBeCloseTo(6, 5);
+  await page.screenshot({ path: info.outputPath("iso.png") });
+  await page.reload();
+  await expect(iso.locator("[data-ink]")).toHaveCount(1);
+  const projectedCenter = await iso.evaluate(async (el, view) => {
+    const { restApi: api } = await import("/src/api.ts");
+    const projection = await api.previewPartProjection(view.partId, view.revisionId, "ISO");
+    const rim = projection.curves.find(
+      (c) => !c.hidden && "ellipse" in c && c.ellipse && Math.hypot(c.ellipse.major.x, c.ellipse.major.y) > 9,
+    );
+    if (!rim || !("ellipse" in rim) || !rim.ellipse) throw Error("expected projected bore");
+    const center = rim.ellipse.center;
+    const { x, y } = new DOMPoint(center.x, center.y).matrixTransform((el as SVGGElement).getScreenCTM()!);
+    return { x, y };
+  }, placed);
+  await root.getByRole("button", { name: "直线", exact: true }).click();
+  await page.mouse.move(projectedCenter.x, projectedCenter.y);
+  await expect(root.locator('[data-snap="椭圆中心"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await root.getByLabel("撤销").click();
+  await expect(iso).toHaveCount(0);
+  await root.getByRole("button", { name: "添加投影" }).click();
   await dialog.getByText("三视图").click();
+  await expect(svg.locator("[data-ink]")).toHaveCount(3);
+  // A base from the draft and a target on the existing frame must use the same sheet cursor.
+  const draft = await svg
+    .locator('[data-projection="FRONT"] [data-ink]')
+    .first()
+    .evaluate((el) => {
+      const path = el as SVGPathElement;
+      const { x, y } = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!);
+      return { x, y };
+    });
+  await page.mouse.move(draft.x, draft.y);
+  await expect(root.locator("[data-snap]")).toBeVisible();
+  await page.mouse.click(draft.x, draft.y);
+  await expect(svg.locator("[data-view-base]")).toHaveCount(1);
+  const frameTop = (await root.locator('[data-border="top"]').boundingBox())!;
+  await page.mouse.move(frameTop.x + frameTop.width / 2, frameTop.y + frameTop.height / 2);
+  await expect(root.locator('[data-snap="中点"]')).toBeVisible();
+  await page.screenshot({ path: info.outputPath("placement.png") });
+  await page.keyboard.press("Escape");
+  await expect(svg.locator("[data-view-base]")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  for (const dir of ["俯视", "左视"]) {
+    await dialog.getByRole("button", { name: dir, exact: true }).click();
+    await dialog.getByText("显示隐藏线").click();
+  }
   await dialog.getByRole("button", { name: "放置视图" }).click();
   await expect(dialog).toBeHidden();
   const plane = page.getByTestId("drawing-plane");

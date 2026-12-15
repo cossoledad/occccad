@@ -237,13 +237,19 @@ export function snapPoint(
   draft.forEach((q) => candidate(q, "端点"));
   for (const e of entities) {
     if (e.kind === "POINT") {
-      candidate(e.point, "点");
+      candidate(e.point, e.snapLabel ?? "点");
       continue;
     }
     if (e.kind === "CIRCLE" || e.kind === "ARC") candidate(e.center, "圆心", e, "CENTER");
     if (!near(e, p, r)) continue;
     let nearest: Point | undefined;
     if (e.kind === "LINE") {
+      if (e.sampled) {
+        // Sampling chords do not imply real vertices, midpoints, or directions.
+        const q = foot(e, p);
+        if (q) candidate(q, "近似点", undefined, undefined, 0.85);
+        continue;
+      }
       candidate(e.start, "端点", e, lineRole(e, true));
       candidate(e.end, "端点", e, lineRole(e, false));
       candidate(mid(e.start, e.end), "中点", e, "MID");

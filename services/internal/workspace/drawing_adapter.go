@@ -4,16 +4,59 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/occccad/occccad/internal/database"
 	"github.com/occccad/occccad/internal/modelcore"
 )
 
+// Snapshot the document creator once, before hashing the initial revision.
+// Never consult mutable account data while replaying or exporting a drawing.
+func (s *Service) initializeDrawingTitles(ctx context.Context, doc *drawingDocument, actor, title string) error {
+	var name string
+	if err := s.database.QueryRow(ctx, `SELECT display_name FROM occccad.users WHERE id=$1`, actorID(actor)).Scan(&name); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for i := range doc.Drawing.Sheets {
+		setDrawingTitle(&doc.Drawing.Sheets[i].Sheet, title, strings.TrimSpace(name), now)
+	}
+	return doc.Drawing.validate()
+}
+
+func setDrawingTitle(sheet *DrawingSheet, title, name string, created time.Time) {
+	// A clipped personal name could identify a different person.
+	sheet.Fields = map[string]string{"drawnDate": created.UTC().Format(time.DateOnly), "type": "工程图", "status": "草稿"}
+	for _, key := range []string{"owner", "creator"} {
+		if validPaperText(name, titleFieldLimits[key]) && name != "" {
+			sheet.Fields[key] = name
+		}
+	}
+	if len([]rune(title)) > 40 {
+		title = string([]rune(title)[:39]) + "…"
+	}
+	sheet.Title = ""
+	if validPaperText(title, 40) {
+		sheet.Title = title
+	}
+}
+
 func drawingAdapter() DocumentAdapter {
 	return DocumentAdapter{
 		ID: "DRAWING",
-		Initialize: func(context.Context, *Service, CreateDocumentRequest) (any, error) {
-			return drawingDocument{Drawing: drawingBook(newDrawing())}, nil
+		Initialize: func(ctx context.Context, s *Service, req CreateDocumentRequest) (any, error) {
+			title := strings.TrimSpace(req.Name)
+			if req.MountPartID != "" {
+				if err := s.database.QueryRow(ctx, `SELECT name FROM occccad.documents WHERE id=$1 AND document_type='PART' AND deleted_at IS NULL`, req.MountPartID).Scan(&title); err != nil {
+					return nil, err
+				}
+			}
+			doc := drawingDocument{Drawing: drawingBook(newDrawing())}
+			if err := s.initializeDrawingTitles(ctx, &doc, req.ActorID, title); err != nil {
+				return nil, err
+			}
+			return doc, nil
 		},
 		PrepareCommandModel: func(*preparedDomainMutation) error { return nil },
 		Prepare:             prepareDrawing,

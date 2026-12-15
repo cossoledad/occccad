@@ -74,7 +74,7 @@
 .workbench-structure .specification-tree { width:100%;min-width:0;padding:6px 8px 16px;pointer-events:auto;scrollbar-width:thin; }
 .workbench-structure .specification-tree-virtual-space { min-width:100%; }
 .workbench-structure .specification-tree-row { font-size:12px;line-height:1.2; }
-.workbench-inspector { position:absolute;top:12px;right:12px;bottom:12px;width:min(304px,calc(100% - 24px));min-width:0;display:flex;flex-direction:column;z-index:10;padding:12px;background:var(--color-surface);border:1px solid #e0e7ef;border-radius:10px;box-shadow:0 8px 28px #253c5f12;overflow:hidden; }
+.workbench-inspector { position:absolute;top:12px;right:12px;bottom:12px;width:min(304px,calc(100% - 24px));min-width:0;display:flex;flex-direction:column;z-index:10;padding:12px;background:color-mix(in srgb,var(--color-surface) 88%,transparent);border:1px solid #e0e7ef;border-radius:10px;box-shadow:0 8px 28px #253c5f12;overflow:hidden; }
 .workbench-inspector-close.ant-btn { position:absolute;right:8px;top:8px;width:26px;height:26px;padding:0;color:#8a97a8;z-index:1; }
 .workbench-inspector > .ant-segmented { margin:0 28px 12px 0;flex:none;align-self:flex-start;max-width:calc(100% - 28px); }
 .workbench-inspector .inspector-overlay-content { height:auto;flex:1;min-height:0;scrollbar-width:thin; }

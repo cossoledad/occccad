@@ -149,7 +149,16 @@ export function DocumentCenter() {
   const exportExchange = useMutation({
     mutationFn: async () => {
       if (!exportDocument || !exportFormat) throw new Error("请选择可用的导出格式");
-      return api.startExport(exportDocument.id, exportFormat, { excludeHidden, stepSchema });
+      // Register before submitting. The result can arrive before the HTTP
+      // response, or only through the job list after a connection drops.
+      const batch = exchangeNotices.begin();
+      try {
+        const job = await api.startExport(exportDocument.id, exportFormat, { excludeHidden, stepSchema });
+        batch.track(job);
+        return job;
+      } finally {
+        batch.seal();
+      }
     },
     onSuccess: async (job) => {
       setExportDocument(undefined);

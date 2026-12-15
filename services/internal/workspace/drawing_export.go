@@ -281,6 +281,7 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 				return err
 			}
 			factor, paper := measurementScale(a, b, m.Sheet.Scale)
+			e.Isometric = a.Isometric
 			g := scaledDimensionLayout(d, e, m.Sheet.Scale, factor, paper)
 			if d.Kind == "ANGLE" {
 				d.Position = g.label
@@ -329,6 +330,12 @@ func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensi
 }
 func scaledDimensionLayout(d DrawingDimension, e DrawingEntity, scale, factor float64, paper bool) dimensionGraphic {
 	var g dimensionGraphic
+	suffix := ""
+	if paper {
+		suffix = " (P)"
+	} else if e.Isometric {
+		suffix = " (ISO)"
+	}
 	u := 1 / scale
 	plus := func(a, b SketchPoint2) SketchPoint2 { return SketchPoint2{a.X + b.X, a.Y + b.Y} }
 	minus := func(a, b SketchPoint2) SketchPoint2 { return SketchPoint2{a.X - b.X, a.Y - b.Y} }
@@ -360,9 +367,7 @@ func scaledDimensionLayout(d DrawingDimension, e DrawingEntity, scale, factor fl
 		center := *e.Center
 		sweep := e.EndAngle - e.StartAngle
 		g.text = number(sweep*180/math.Pi) + "°"
-		if paper {
-			g.text += " (P)"
-		}
+		g.text += suffix
 		r := math.Max(6*u, length(minus(d.Position, center)))
 		at := func(t float64, rad float64) SketchPoint2 {
 			return plus(center, SketchPoint2{rad * math.Cos(t), rad * math.Sin(t)})
@@ -400,9 +405,7 @@ func scaledDimensionLayout(d DrawingDimension, e DrawingEntity, scale, factor fl
 		a, b := plus(*e.Start, shift), plus(*e.End, shift)
 		size := length(delta)
 		g.text = number(size * factor)
-		if paper {
-			g.text += " (P)"
-		}
+		g.text += suffix
 		along := dot(minus(d.Position, a), axis)
 		gap := u * (1.1*float64(len(g.text)) + 1.1)
 		for i, tip := range []SketchPoint2{a, b} {
@@ -451,6 +454,7 @@ func scaledDimensionLayout(d DrawingDimension, e DrawingEntity, scale, factor fl
 		if d.Kind == "DIAMETER" {
 			g.text = "Ø" + number(2*e.Radius*factor)
 		}
+		g.text += suffix
 		gap := u * (1.1*float64(len([]rune(g.text))) + 1)
 		if length(delta) > gap {
 			line(g.rim, minus(d.Position, mul(leader, gap)))

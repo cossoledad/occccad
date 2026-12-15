@@ -28,12 +28,13 @@ export function SheetTabs({ sheet, sheets, choose, configure, save, busy, readOn
     const id = newId();
     let index = sheets.length + 1;
     while (sheets.some((s) => s.name === "图页 " + index)) index++;
-    const { notes, omit, ...paper } = sheet.sheet;
+    const { notes, omit, fields, ...paper } = sheet.sheet;
+    const { approver, date, ...shared } = fields ?? {};
     const next: Drawing = {
       id,
       name: "图页 " + index,
       schemaVersion: 2,
-      sheet: { ...paper, center: { x: 0, y: 0 } },
+      sheet: { ...paper, fields: shared, center: { x: 0, y: 0 } },
       layers: sheet.layers,
       projectionLayers: sheet.projectionLayers,
       entities: [],

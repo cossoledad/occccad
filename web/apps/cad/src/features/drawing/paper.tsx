@@ -214,7 +214,31 @@ export function SourceProperties({ sheets, close }: { sheets: Drawing[]; close: 
   );
 }
 
+// Keep a single SVG text run visible during placement and typing. Canvas metrics
+// measure the ink instead of the SVG line box, which includes unused descent.
+function noteMetrics(node: SVGTextElement, height: number, pixelsPerMM: number) {
+  const box = node.getBBox();
+  const font = getComputedStyle(node);
+  const ctx = document.createElement("canvas").getContext("2d");
+  const gap = 2 / pixelsPerMM;
+  if (ctx) ctx.font = font.fontWeight + " " + height * pixelsPerMM + "px " + font.fontFamily;
+  const metrics = ctx?.measureText(node.textContent?.trim() || "国gy");
+  const bottom =
+    Math.max(0, metrics ? metrics.actualBoundingBoxDescent / pixelsPerMM : box.y + box.height) + gap;
+  const top = (metrics ? -metrics.actualBoundingBoxAscent / pixelsPerMM : box.y) - gap;
+  const left = Math.min(-height * 0.45, box.x - height * 0.35);
+  const right = Math.max(height * 0.45, box.x + box.width + height * 0.35);
+  // A centred label interrupts the vertical stroke. Keep the upper arm
+  // visibly longer than the lower arm even after clearing the glyphs.
+  const centered = node.getAttribute("text-anchor") === "middle" && !!node.textContent;
+  const up = Math.min(top - height * (centered ? 0.48 : 0.22), bottom - height * 1.3);
+  const down = bottom + height * 0.28;
+  const vertical = centered ? `M0 ${up}V${top}M0 ${bottom}V${down}` : `M0 ${up}V${down}`;
+  return { width: box.width, middle: box.y + box.height / 2, path: `M${left} ${bottom}H${right}${vertical}` };
+}
+
 export function PaperGraphics({
+  pixelsPerMM,
   sheet: s,
   frame,
   inline,
@@ -225,6 +249,7 @@ export function PaperGraphics({
   edit,
   draft,
 }: {
+  pixelsPerMM: number;
   sheet: Sheet;
   frame?: import("./model").Frame;
   inline: boolean;
@@ -237,10 +262,17 @@ export function PaperGraphics({
   draft?: PaperNote;
 }) {
   const preview = useRef<SVGTextElement>(null);
-  const [bounds, setBounds] = useState<DOMRect>();
+  const [bounds, setBounds] = useState<ReturnType<typeof noteMetrics>>();
+  const height = draft?.height;
   useLayoutEffect(() => {
-    if (preview.current) setBounds(preview.current.getBBox());
-  }, [draft?.text, draft?.height, draft?.align, draft?.id]);
+    if (!height) return;
+    const measure = () => {
+      if (preview.current) setBounds(noteMetrics(preview.current, height, pixelsPerMM));
+    };
+    measure();
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => document.fonts.removeEventListener("loadingdone", measure);
+  }, [draft?.text, height, draft?.align, draft?.id, pixelsPerMM]);
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (inline) {
@@ -292,7 +324,6 @@ export function PaperGraphics({
           data-note={n.id}
           data-item={"note:" + n.id}
           ref={draft === n ? preview : undefined}
-          opacity={draft === n && inline ? 0 : 1}
           textAnchor={n.align === "right" ? "end" : n.align === "center" ? "middle" : "start"}
           fill={n === draft || selected.has("note:" + n.id) ? "#1677ff" : "#233851"}
           transform={`translate(${n.position.x} ${n.position.y}) rotate(${((n.rotation ?? 0) * 180) / Math.PI}) scale(1 -1)`}
@@ -310,13 +341,14 @@ export function PaperGraphics({
             (draft.align === "right" ? -1 : draft.align === "center" ? -0.5 : 0) *
             Math.max(24, (bounds?.width ?? 0) + 4)
           }
-          y={-draft.height * 1.09}
+          y={(bounds?.middle ?? 0) - draft.height * 0.8}
           height={draft.height * 1.6}
           width={Math.max(24, (bounds?.width ?? 0) + 4)}
           pointerEvents="all"
         >
           <input
             ref={input}
+            data-note-editor=""
             aria-label="图上文字"
             maxLength={200}
             value={draft.text}
@@ -342,7 +374,8 @@ export function PaperGraphics({
               outline: "none",
               background: "transparent",
               font: draft.height + "px Arial,sans-serif",
-              color: "#1677ff",
+              color: "transparent",
+              caretColor: "#1677ff",
               textAlign: draft.align ?? "left",
             }}
           />
@@ -355,11 +388,7 @@ export function PaperGraphics({
           fill="none"
           stroke="#1677ff"
         >
-          <path
-            data-text-origin=""
-            d={`M${Math.min(-draft.height * 0.45, bounds.x - 1)} 0H${Math.max(draft.height * 0.45, bounds.x + bounds.width + 1)}M0 ${-draft.height * 1.25}V${draft.height * 0.28}`}
-            vectorEffect="non-scaling-stroke"
-          />
+          <path data-text-origin="" d={bounds.path} vectorEffect="non-scaling-stroke" />
         </g>
       )}
     </g>

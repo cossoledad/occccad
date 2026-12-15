@@ -248,6 +248,59 @@ try {
     const projections = new Map([
       ["FRONT", { curves: [{ kind: "LINE", points: [origin, b], supportId: "projected-edge" }] }],
     ]);
+    const { moveViewTo } = await load("sheet-geometry");
+    const { ellipseAnchors } = await load("projection");
+    const base = { x: 20, y: 0 },
+      target = { x: 40, y: 30 };
+    const landing = moveViewTo({ ...front, scale: 2 }, base, target, { rotation: Math.PI / 2 });
+    assert.ok(Math.abs(landing.position.x - 40) < 1e-8);
+    assert.equal(landing.position.y, 10);
+    assert.deepEqual(moveViewTo(front, { x: 10, y: 0 }, { x: 10, y: 0 }, { scale: 2 }).position, {
+      x: -10,
+      y: 0,
+    });
+    const iso = { ...front, direction: "ISO", showHidden: false };
+    const ellipse = {
+      center: { x: 4, y: 5 },
+      major: { x: 10, y: 0 },
+      minor: { x: 0, y: 5 },
+      start: 0,
+      end: 2 * Math.PI,
+    };
+    assert.equal(ellipseAnchors(ellipse).length, 5);
+    assert.equal(ellipseAnchors({ ...ellipse, end: Math.PI / 3 }).length, 2);
+    const curves = [
+      {
+        kind: "POLYLINE",
+        ellipse,
+        points: [
+          { x: 14, y: 5 },
+          { x: 11, y: 9 },
+          { x: 4, y: 10 },
+        ],
+      },
+      { kind: "LINE", points: [origin, b], supportId: "projected-axis" },
+      {
+        kind: "LINE",
+        hidden: true,
+        points: [
+          { x: 1, y: 10 },
+          { x: 4, y: 30 },
+        ],
+        supportId: "projected-hidden",
+      },
+    ];
+    const scene = sheetGeometry({ ...page, views: [iso] }, new Map([["ISO", { curves }]]));
+    assert.equal(scene.supports.length, 2);
+    assert.equal(scene.pickable.length, 3);
+    assert.equal(snapPoint(scene.snappable, { x: 4, y: 5 }, 0.01).label, "椭圆中心");
+    assert.equal(snapPoint(scene.snappable, { x: 14, y: 5 }, 0.01).label, "轴端点");
+    assert.notEqual(snapPoint(scene.snappable, { x: 11, y: 9 }, 0.01)?.label, "端点");
+    assert.equal(snapPoint(scene.snappable, { x: 4, y: 30 }, 0.01), undefined);
+    assert.equal(
+      dimensionMark(scene.supports[0], { ...d, entityId: scene.supports[0].id }, 1).text.value,
+      "20 (ISO)",
+    );
     const { pickable, supports } = sheetGeometry(page, projections);
     const [one, two] = supports;
     assert.equal(projectionOwner(one.id), "a");

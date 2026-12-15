@@ -47,6 +47,18 @@ func validateProjection(out *workerv1.ProjectDrawingResponse, bodies map[string]
 				return invalid
 			}
 		}
+		if e := c.Ellipse; e != nil {
+			if c.Kind != "POLYLINE" || !valid(e.Center) || !valid(e.Major) || !valid(e.Minor) ||
+				!(math.Abs(e.StartRad) <= math.Pi && e.EndRad > e.StartRad && e.EndRad-e.StartRad <= 2*math.Pi+1e-10) {
+				return invalid
+			}
+			a, b := math.Hypot(e.Major.X, e.Major.Y), math.Hypot(e.Minor.X, e.Minor.Y)
+			if b <= 1e-7 || a+1e-7 < b || a > 1e7 ||
+				math.Abs(e.Major.X*e.Minor.Y-e.Major.Y*e.Minor.X-a*b) > 1e-10*a*b ||
+				math.Abs(e.Major.X*e.Minor.X+e.Major.Y*e.Minor.Y) > 1e-10*a*b {
+				return invalid
+			}
+		}
 		switch c.Kind {
 		case "LINE", "POLYLINE":
 			if len(c.Points) < 2 || c.Kind == "LINE" && len(c.Points) != 2 {

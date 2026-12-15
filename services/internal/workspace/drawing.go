@@ -64,6 +64,7 @@ type DrawingLayer struct {
 type DrawingEntity struct {
 	// Only reconstructed supports and frozen operands carry their original basis.
 	Basis       float64       `json:"basis,omitempty"`
+	Isometric   bool          `json:"isometric,omitempty"`
 	SourceScale float64       `json:"sourceScale,omitempty"`
 	ID          string        `json:"id"`
 	LayerID     string        `json:"layerId"`
@@ -205,7 +206,7 @@ func (m DrawingModel) compile(supports map[string]DrawingEntity) (SketchFeature,
 	kinds := map[string]string{}
 
 	for _, e := range m.Entities {
-		if projected(e.ID) || e.Basis != 0 || e.SourceScale != 0 || !claim(e.ID) || !layers[e.LayerID] {
+		if projected(e.ID) || e.Isometric || e.Basis != 0 || e.SourceScale != 0 || !claim(e.ID) || !layers[e.LayerID] {
 			return invalid("entity identity or layer")
 		}
 

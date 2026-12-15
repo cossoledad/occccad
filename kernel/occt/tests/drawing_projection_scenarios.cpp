@@ -202,6 +202,75 @@ TEST(DrawingProjection, SplitFaceRejectsAmbiguousHistory) {
 }
 }  // namespace
 
+TEST(DrawingProjection, IsometricAxesAndRim) {
+    using occccad::kernel::detail::orthographic_projection;
+    const double length = 30. * std::sqrt(2. / 3.);
+    std::vector<gp_Vec2d> axes;
+    for (const auto& tip : {gp_Pnt(30, 0, 0), gp_Pnt(0, -30, 0), gp_Pnt(0, 0, 30)}) {
+        const auto edge = BRepBuilderAPI_MakeEdge(gp::Origin(), tip).Edge();
+        const auto view = orthographic_projection({{"body", edge}}, "ISO", {});
+        ASSERT_EQ(view.size(), 1u);
+        ASSERT_EQ(view[0].kind, "LINE");
+        const auto& p = view[0].points;
+        const auto& end = std::hypot(p[0].x, p[0].y) > 1e-8 ? p[0] : p[1];
+        gp_Vec2d axis(end.x, end.y);
+        EXPECT_NEAR(axis.Magnitude(), length, 1e-7);
+        for (const auto& other : axes)
+            EXPECT_NEAR(axis.Dot(other), -length * length / 2, 1e-6);
+        axes.push_back(axis);
+    }
+    EXPECT_GT(axes[0].X(), 0.);
+    EXPECT_GT(axes[2].Y(), 0.);
+    const auto rim = BRepBuilderAPI_MakeEdge(gp_Circ(gp::XOY(), 10)).Edge();
+    const auto view = orthographic_projection({{"body", rim}}, "ISO", {});
+    ASSERT_EQ(view.size(), 1u);
+    ASSERT_TRUE(view[0].ellipse);
+    const auto& e = *view[0].ellipse;
+    EXPECT_NEAR(std::hypot(e.major.x, e.major.y), 10, 1e-7);
+    EXPECT_NEAR(std::hypot(e.minor.x, e.minor.y), 10 / std::sqrt(3.), 1e-7);
+    EXPECT_NEAR(e.end - e.start, 2 * std::acos(-1.), 1e-7);
+    const auto arc = BRepBuilderAPI_MakeEdge(gp_Circ(gp::XOY(), 10), 0., 0.5).Edge();
+    const auto partial = orthographic_projection({{"part", arc}}, "ISO", {});
+    ASSERT_EQ(partial.size(), 1u);
+    ASSERT_TRUE(partial.front().ellipse);
+    const auto& span = *partial.front().ellipse;
+    EXPECT_NEAR(span.end - span.start, 0.5, 1e-7);
+}
+
+TEST(DrawingProjection, IsometricThroughHolesHideBackRims) {
+    using occccad::kernel::detail::orthographic_projection;
+    BRepBuilderAPI_MakePolygon outer;
+    for (auto p : {gp_Pnt(-45, -30, 0), gp_Pnt(45, -30, 0), gp_Pnt(45, 30, 0), gp_Pnt(-45, 30, 0)})
+        outer.Add(p);
+    outer.Close();
+    BRepBuilderAPI_MakeFace face(outer.Wire());
+    for (const auto& p : {gp::Origin(), gp_Pnt(-34, -20, 0), gp_Pnt(34, -20, 0), gp_Pnt(-34, 20, 0),
+                          gp_Pnt(34, 20, 0)}) {
+        auto rim =
+            BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(p, gp::DZ()), p.X() == 0 ? 10 : 4)).Edge();
+        face.Add(TopoDS::Wire(BRepBuilderAPI_MakeWire(rim).Wire().Reversed()));
+    }
+    // The sight line shifts by 20 mm along both X and Y. No rear rim is visible
+    // through its own opening, or through any of the other four openings.
+    BRepPrimAPI_MakePrism plate(face.Face(), gp_Vec(0, 0, 20));
+    const auto view = orthographic_projection({{"plate", plate.Shape()}}, "ISO", {});
+    double visible = 0, hidden = 0;
+    for (const auto& edge : view) {
+        if (!edge.ellipse)
+            continue;
+        (edge.hidden ? hidden : visible) += edge.ellipse->end - edge.ellipse->start;
+    }
+    EXPECT_NEAR(visible, 10 * std::acos(-1.), 1e-6);
+    EXPECT_NEAR(hidden, visible, 1e-6);
+    BRepPrimAPI_MakePrism thin(face.Face(), gp_Vec(0, 0, 2));
+    double through = 0;
+    for (const auto& edge : orthographic_projection({{"thin", thin.Shape()}}, "ISO", {}))
+        if (edge.ellipse && !edge.hidden)
+            through += edge.ellipse->end - edge.ellipse->start;
+    EXPECT_GT(through, visible);
+    EXPECT_LT(through, 2 * visible);
+}
+
 TEST(DrawingProjection, ProductionViewsAndOcclusion) {
     using occccad::kernel::detail::orthographic_projection;
     const auto hole = BRepBuilderAPI_MakeEdge(gp_Circ(gp::XOY(), 10)).Edge();

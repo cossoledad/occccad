@@ -50,6 +50,7 @@ import {
   objectKey,
   chainConstraints,
   type DrawingBook,
+  type Dimension,
   type Drawing,
   type Point,
   type Tool,
@@ -76,7 +77,7 @@ import {
   type ContextFacts,
 } from "../../cad/command/workbench-catalog";
 import { WorkbenchCommands } from "../workbench/workbench-commands";
-import { sheetGeometry, annotationTargets, objectSelection } from "./sheet-geometry";
+import { sheetGeometry, annotationTargets, objectSelection, type Placement } from "./sheet-geometry";
 import "./drawing.css";
 function promptFor(tool: Tool, n: number, chosen: boolean) {
   switch (tool) {
@@ -141,6 +142,12 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const source = book.sheets.find((s) => s.views?.length)?.views?.[0];
   const frame = view.drawingFrames?.[root.id];
   const [project, setProject] = useState<"add" | undefined>(mount && !source ? "add" : undefined);
+  const placement = useRef<Placement>(null);
+  const [viewBase, setViewBase] = useState<Point>();
+  useEffect(() => {
+    setViewBase(undefined);
+    setInput("");
+  }, [project]);
   const [collecting, setCollecting] = useState(false);
   const [hoverView, setHoverView] = useState<string>();
   const [note, setNote] = useState<PaperNote>();
@@ -224,6 +231,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const controlsDisabled = disabled || dialogOpen || !!points.length;
   const support = supports.find((e) => selected.has(e.id));
   const target = support ?? m.entities.find((e) => selected.has(e.id) && e.kind !== "POINT");
+  const [pendingDimension, setPendingDimension] = useState<Pick<Dimension, "id" | "position">>();
   const [dimMode, setDimMode] = useState<Mode>("A");
   const entity = (id?: string) => supports.find((e) => e.id === id) ?? m.entities.find((e) => e.id === id);
   const [dimPicks, setDimPicks] = useState<{ id: string; role?: AnchorRole }[]>([]);
@@ -286,6 +294,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
       live = false;
     };
   }, [client, id, sessions, feedback]);
+  useLayoutEffect(() => {
+    // Keep the drop visible until React has actually received the new sheet.
+    // The command promise can settle before the query observer renders it.
+    setPendingDimension(undefined);
+  }, [doc.versionId, root.id]);
   useLayoutEffect(() => {
     if (base.current === doc.versionId) return;
     base.current = doc.versionId;
@@ -378,6 +391,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
       for (const n of page.sheet.notes ?? []) ids.add("note:" + n.id);
       setSelected((old) => new Set([...old].filter((x) => ids.has(x))));
       done?.();
+      return result.document.versionId !== doc.versionId;
     } catch (error) {
       const message = String(error);
       if (message.includes("BASE_REVISION_CHANGED")) {
@@ -405,6 +419,13 @@ function SheetEditor({ view }: { view: DocumentView }) {
       pending.current = false;
       setBusy(false);
     }
+  }
+  async function moveDimension(id: string, position: Point) {
+    if (pending.current || disabled) return;
+    const dimensions = m.dimensions.map((d) => (d.id === id ? { ...d, position } : d));
+    setPendingDimension({ id, position });
+    const changed = await commit("EDIT_DRAWING", { ...m, dimensions }, () => select([id]));
+    if (!changed) setPendingDimension(undefined);
   }
   function saveNote(value?: PaperNote) {
     if (!note || (value && !value.text.trim())) return;
@@ -603,7 +624,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
             const state = latest.current;
             return state.hasSource && !state.disabled && !state.hasPoints && state.viewCount < 12;
           },
-          execute: () => setProject("add"),
+          execute: () => {
+            reset();
+            select([]);
+            setProject("add");
+          },
         },
         { id: "drawing.fit", execute: () => setFit((value) => value + 1) },
         ...(Object.keys(toolNames) as Tool[]).map((k) => ({
@@ -825,7 +850,9 @@ function SheetEditor({ view }: { view: DocumentView }) {
         setWarning("请指定有效的偏移距离");
         return;
       }
-      submit([{ ...offset, basis: undefined, sourceScale: undefined, layerId: layer.id }]);
+      submit([
+        { ...offset, basis: undefined, sourceScale: undefined, isometric: undefined, layerId: layer.id },
+      ]);
       return;
     }
     if (tool === "stretch" && points.length < 2) {
@@ -898,8 +925,15 @@ function SheetEditor({ view }: { view: DocumentView }) {
     setPoints(points.slice(0, -1));
   }
   function enter() {
-    if (disabled || dialogOpen) return;
+    if (disabled || (dialogOpen && !project)) return;
     const text = input.trim().toUpperCase();
+    if (project) {
+      if (placement.current?.enter(text, cursor)) {
+        setInput("");
+        setWarning("");
+      } else setWarning("请输入有效坐标");
+      return;
+    }
     setInput("");
     if (!text) {
       finish();
@@ -955,12 +989,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (
-        (project && (sourceID || mounts.isPending)) ||
-        revision ||
-        document.querySelector('[role="dialog"]')
-      )
-        return;
+      if (revision || (!project && document.querySelector('[role="dialog"]'))) return;
       if (
         e.isComposing ||
         e.defaultPrevented ||
@@ -968,6 +997,16 @@ function SheetEditor({ view }: { view: DocumentView }) {
           e.target.closest("input,select,textarea,[contenteditable=true],.ant-modal"))
       )
         return;
+      if (project && !["F3", "F8", "F11"].includes(e.key)) {
+        if (e.ctrlKey || e.metaKey || e.altKey || disabled) return;
+        if (e.key === "Enter" || e.key === " ") enter();
+        else if (/^[0-9@.,+<-]$/.test(e.key)) {
+          setInput(e.key);
+          field.current?.focus();
+        } else return;
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape") {
         if (tool === "select" || tool === "dimension") select([]);
         reset();
@@ -992,8 +1031,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
   function inputKey(e: ReactKey<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
-      if (input) setInput("");
-      else {
+      if (input) {
+        setInput("");
+        e.preventDefault();
+      } else if (!project) {
         if (tool === "dimension") select([]);
         reset();
       }
@@ -1172,7 +1213,9 @@ function SheetEditor({ view }: { view: DocumentView }) {
                     : doc.permission === "VIEWER"
                       ? "只读"
                       : project
-                        ? "放置投影 · 滚轮缩放"
+                        ? viewBase
+                          ? "指定目标点"
+                          : "指定基点 · Enter 取中心"
                         : note
                           ? note.id === followingNote
                             ? "指定插入点"
@@ -1238,8 +1281,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={inputKey}
                 aria-label="命令行"
-                placeholder={tool === "select" ? "命令" : "坐标或数值"}
-                disabled={disabled || dialogOpen}
+                placeholder={!project && tool === "select" ? "命令" : "坐标或数值"}
+                disabled={disabled || (dialogOpen && !project)}
               />
 
               <span className="drawing-coordinates">
@@ -1378,7 +1421,9 @@ function SheetEditor({ view }: { view: DocumentView }) {
             preview={preview}
             previewSupports={previewSupports}
             batch={batch}
-            placingViews={!!project}
+            placingViews={project ? placement : undefined}
+            viewBase={viewBase}
+            editingNote={!!note}
             previewNote={
               note && note.id === followingNote ? (position) => setNote({ ...note, position }) : undefined
             }
@@ -1398,9 +1443,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
             placingDimension={tool === "dimension" && inputs.length >= 2}
             pickable={pickable}
             snappable={snappable}
-            underlay={
+            underlay={(pixelsPerMM) => (
               <g transform={`translate(${s.center.x} ${s.center.y}) scale(${1 / s.scale})`}>
                 <PaperGraphics
+                  pixelsPerMM={pixelsPerMM}
                   frame={frame}
                   inline={inline && !!note}
                   typing={(text) => note && setNote({ ...note, text })}
@@ -1425,7 +1471,9 @@ function SheetEditor({ view }: { view: DocumentView }) {
                   <ProjectionPreview
                     sourceRevision={source?.revisionId}
                     model={root}
-                    snap={snap && tracking}
+                    placement={placement}
+                    base={viewBase}
+                    setBase={setViewBase}
                     key={doc.versionId}
                     partID={sourceID}
                     busy={disabled}
@@ -1448,7 +1496,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
                   />
                 )}
               </g>
-            }
+            )}
             model={m}
             tool={tool}
             points={points}
@@ -1478,15 +1526,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
               else select(ids, extend);
             }}
             finish={finish}
-            moveDimension={
-              disabled || dialogOpen || !!relation
-                ? undefined
-                : (id, position) =>
-                    save(
-                      { ...m, dimensions: m.dimensions.map((d) => (d.id === id ? { ...d, position } : d)) },
-                      () => select([id]),
-                    )
-            }
+            pendingDimension={pendingDimension}
+            moveDimension={disabled || dialogOpen || !!relation ? undefined : moveDimension}
           />
         </div>
       </WorkbenchLayout>

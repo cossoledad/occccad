@@ -640,6 +640,15 @@ func (service *Service) CopyDocument(
 		if err := service.requireDrawingSource(ctx, request.ActorID, source.Drawing); err != nil {
 			return DocumentView{}, err
 		}
+		// A copy starts a new document. Keep the layout and geometry, but
+		// never transfer an approval, drawing number, or issue date to it.
+		if err := service.initializeDrawingTitles(ctx, &source, request.ActorID, name); err != nil {
+			return DocumentView{}, err
+		}
+		modelJSON, err = json.Marshal(source)
+		if err != nil {
+			return DocumentView{}, err
+		}
 	}
 	targetFolderID := sourceFolderID
 	if request.FolderID != nil {

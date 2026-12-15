@@ -160,7 +160,7 @@ var drawingFontBytes = sync.OnceValues(func() ([]byte, error) { return os.ReadFi
 var drawingCoverVersion = sync.OnceValue(func() string {
 	data, _ := drawingFontBytes()
 	policy := evaluatorVersion + "/" + drawingProjectionPolicy + "/" + modelcore.TopologyNamingPolicyDigest
-	return fmt.Sprintf("png-drawing-v2-first-sheet-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%x/%x", policy, sha256.Sum256(data), sha256.Sum256(goregular.TTF)))))
+	return fmt.Sprintf("png-drawing-v3-first-sheet-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%x/%x", policy, sha256.Sum256(data), sha256.Sum256(goregular.TTF)))))
 })
 
 func DrawingCoverVersion() string { return drawingCoverVersion() }

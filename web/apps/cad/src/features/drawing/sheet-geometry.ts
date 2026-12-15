@@ -1,5 +1,6 @@
 import {
   type Drawing,
+  type DrawingView,
   type Entity,
   type Point,
   type Sheet,
@@ -12,11 +13,33 @@ import {
   supportKey,
   objectKey,
 } from "./model";
-import type { Projection, Direction } from "./projection";
+import { ellipseAnchors, type Projection, type Direction } from "./projection";
 import { graphics } from "./vectors";
 
 export const fromPaper = (s: Sheet, p: Point) => add(s.center, mul(p, 1 / s.scale));
 export const toPaper = (s: Sheet, p: Point) => mul(sub(p, s.center), s.scale);
+
+// A picked base is temporary. Never shift the persistent projection origin.
+export function moveViewTo(
+  view: DrawingView,
+  base: Point,
+  target: Point,
+  changes: Partial<Pick<DrawingView, "scale" | "rotation">> = {},
+) {
+  const offset = mul(sub(base, view.position), 1 / view.scale);
+  const next = { ...view, ...changes };
+  const delta = (next.rotation ?? 0) - (view.rotation ?? 0);
+  return { ...next, position: sub(target, mul(rotated(offset, delta), next.scale)) };
+}
+
+export type Placement = {
+  base?: Point;
+  candidates: Entity[];
+  centers: Point[];
+  accept: (p: Point, viewID?: string) => void;
+  hover: (p: Point) => void;
+  enter: (text: string, cursor: Point) => boolean;
+};
 
 // One plane per sheet. Keep hidden supports available for resolving saved references.
 export function sheetGeometry(m: Drawing, projections: Map<Direction, Projection>) {
@@ -34,6 +57,7 @@ export function sheetGeometry(m: Drawing, projections: Map<Direction, Projection
       const base = {
         basis,
         sourceScale: v.scale,
+        isometric: v.direction === "ISO",
         layerId: l.id,
         id: stable ? supportKey(v.id, stable) : "ink:" + v.id + ":" + pickable.length,
       };
@@ -44,11 +68,17 @@ export function sheetGeometry(m: Drawing, projections: Map<Direction, Projection
         if (!l.noSnap) snappable.push(e);
       }
       if ("points" in c) {
+        if (c.ellipse && !l.hidden && !l.noSnap && (!l.dashed || v.showHidden)) {
+          for (const anchor of ellipseAnchors(c.ellipse)) {
+            snappable.push({ ...base, kind: "POINT", point: point(anchor.point), snapLabel: anchor.label });
+          }
+        }
         for (let i = 1; i < c.points.length; i++)
           include({
             ...base,
             id: stable ? base.id : base.id + ":" + i,
             kind: "LINE",
+            sampled: c.kind === "POLYLINE",
             start: point(c.points[i - 1]),
             end: point(c.points[i]),
           });

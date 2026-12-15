@@ -117,6 +117,7 @@ export function ViewPanel({ root, active, select, layer, selected, target, chang
                           ...target,
                           basis: undefined,
                           sourceScale: undefined,
+                          isometric: undefined,
                           id: entityId,
                           layerId: layer.id,
                           radius,

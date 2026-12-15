@@ -8,9 +8,13 @@
 #include <HLRBRep_FaceIterator.hxx>
 #include <HLRTopoBRep_OutLiner.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ2d.hxx>
 #include <gp_Cylinder.hxx>
+#include <gp_Elips2d.hxx>
+#include <gp_Pln.hxx>
 
 #include <cmath>
 #include <stdexcept>
@@ -18,6 +22,9 @@
 namespace occccad::kernel::detail {
 namespace {
 gp_Ax2 frame(const std::string& view) {
+    // Match the Part ISO orientation with an orthographic projector.
+    if (view == "ISO")
+        return {gp::Origin(), gp_Dir(1, -1, 1), gp_Dir(1, 1, 0)};
     if (view == "FRONT")
         return {gp::Origin(), gp::DZ(), gp::DX()};
     if (view == "BACK")
@@ -35,6 +42,40 @@ gp_Ax2 frame(const std::string& view) {
 Vec2 point(const gp_Pnt2d& p) {
     return {p.X(), p.Y()};
 }
+// HLR can leave a visible interval at a tangential contact of projected rims.
+// On a solid, a ray entering both incident faces immediately enters material.
+// Check the whole circular interval, leaving mixed and grazing cases to HLR.
+bool back_facing_rim(const TopTools_ListOfShape& faces, const gp_Dir& sight, const gp_Circ& rim,
+                     double a, double b) {
+    if (faces.Extent() != 2)
+        return false;
+    bool plane = false, wall = false;
+    constexpr double angular = 1e-10;
+    for (const auto& shape : faces) {
+        const auto& face = TopoDS::Face(shape);
+        if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED)
+            return false;
+        const double sign = face.Orientation() == TopAbs_FORWARD ? 1. : -1.;
+        const BRepAdaptor_Surface surface(face);
+        if (surface.GetType() == GeomAbs_Plane) {
+            const auto axes = surface.Plane().Position();
+            plane = (axes.Direct() ? sign : -sign) * axes.Direction().Dot(sight) < -angular;
+        } else if (surface.GetType() == GeomAbs_Cylinder &&
+                   surface.Cylinder().Axis().Direction().IsParallel(rim.Axis().Direction(),
+                                                                    angular)) {
+            // Extrusion can produce an indirect UV frame even on a forward face.
+            const double outward = surface.Cylinder().Position().Direct() ? sign : -sign;
+            const double x = outward * sight.Dot(rim.Position().XDirection());
+            const double y = outward * sight.Dot(rim.Position().YDirection());
+            if (std::hypot(x, y) <= angular)
+                return false;
+            const double pi = std::acos(-1.);
+            const double offset = std::remainder((a + b) * .5 - std::atan2(-y, -x), 2 * pi);
+            wall = std::abs(offset) + (b - a) * .5 <= pi * .5 + angular;
+        }
+    }
+    return plane && wall;
+}
 constexpr size_t max_points = 120000;
 void append(DrawingCurve& curve, const gp_Pnt2d& p, size_t& count) {
     if (++count > max_points)
@@ -42,7 +83,38 @@ void append(DrawingCurve& curve, const gp_Pnt2d& p, size_t& count) {
     curve.points.push_back(point(p));
 }
 // Use the 2D projected curve, including silhouette edges. Lines and circles
-// stay analytic. Other curves are presentation-only sampled paths.
+// stay analytic. Ellipses keep their axes and trimmed interval for snaps.
+DrawingEllipse projected_ellipse(const HLRBRep_Curve& curve, double a, double b) {
+    const auto ellipse = curve.Ellipse();
+    const auto dir = ellipse.XAxis().Direction();
+    const auto center = point(ellipse.Location());
+    const double u = ellipse.MajorRadius(), v = ellipse.MinorRadius();
+    DrawingEllipse out{center, {u * dir.X(), u * dir.Y()}, {-v * dir.Y(), v * dir.X()}};
+    // HLR parameters can run backwards on a projected edge. Recover the
+    // positive interval in the canonical right-handed 2D frame.
+    auto param = [&](double t) {
+        const auto p = curve.Value(t);
+        const double x = p.X() - center.x, y = p.Y() - center.y;
+        return std::atan2((y * dir.X() - x * dir.Y()) / v, (x * dir.X() + y * dir.Y()) / u);
+    };
+    const double tau = 2 * std::acos(-1.);
+    auto ccw = [&](double t) { return std::fmod(t + tau, tau); };
+    out.start = param(a);
+    out.end = param(b);
+    const double mid = param((a + b) / 2);
+    // At the seam, both endpoints of a full rim can round to either
+    // side of the same angle. The opposite midpoint disambiguates a tiny arc.
+    if (std::abs(std::remainder(out.end - out.start, tau)) < 1e-10 &&
+        std::abs(std::remainder(mid - out.start, tau)) > tau / 4) {
+        out.end = out.start + tau;
+        return out;
+    }
+    if (ccw(mid - out.start) > ccw(out.end - out.start))
+        std::swap(out.start, out.end);
+    if (out.end <= out.start)
+        out.end += tau;
+    return out;
+}
 void sample(const HLRBRep_Curve& c, DrawingCurve& out, double a, double b, size_t& count,
             int depth = 0) {
     const auto pa = c.Value(a), pb = c.Value(b), pm = c.Value((a + b) / 2);
@@ -121,6 +193,8 @@ bool interval(const gp_Ax2& view, const HLRBRep_Curve& c, DrawingCurve& out, dou
             out.end += tau;
     } else {
         out.kind = "POLYLINE";
+        if (c.GetType() == GeomAbs_Ellipse && c.Ellipse().MinorRadius() > 1e-7)
+            out.ellipse = projected_ellipse(c, a, b);
         append(out, p, count);
         sample(c, out, a, b, count);
     }
@@ -138,6 +212,7 @@ std::vector<DrawingCurve> orthographic_projection(
     Handle(HLRBRep_Algo) algo = new HLRBRep_Algo;
     std::vector<TopTools_IndexedMapOfShape> edges(bodies.size());
     std::vector<TopTools_IndexedMapOfShape> originals(bodies.size());
+    std::optional<TopTools_IndexedDataMapOfShapeListOfShape> solid_faces;
     const auto view = frame(direction);
     size_t total = 0;
     for (size_t i = 0; i < bodies.size(); ++i) {
@@ -222,6 +297,7 @@ std::vector<DrawingCurve> orthographic_projection(
             continue;
         const auto& projected = ds->EdgeMap()(j);
         DrawingCurve source;
+        TopoDS_Shape original_edge;
         for (size_t i = 0; i < bodies.size(); ++i) {
             auto index = edges[i].FindIndex(projected);
             if (!index) {
@@ -235,6 +311,7 @@ std::vector<DrawingCurve> orthographic_projection(
                     source = {};
                     break;
                 }
+                original_edge = edges[i](index);
                 source.local_edge = index;
                 source.body_id = bodies[i].first;
             }
@@ -246,8 +323,25 @@ std::vector<DrawingCurve> orthographic_projection(
                 throw std::length_error("Projection interval budget exceeded");
             auto out = source;
             out.hidden = hidden;
-            if (interval(view, data.Geometry(), out, a, b, count))
-                curves.push_back(std::move(out));
+            if (!interval(view, data.Geometry(), out, a, b, count))
+                return;
+            const auto& curve = data.Geometry().GetCurve();
+            if (!hidden && out.ellipse && source.local_edge && curve.GetType() == GeomAbs_Circle) {
+                if (!solid_faces) {
+                    solid_faces.emplace();
+                    for (const auto& body : bodies) {
+                        check();
+                        for (TopExp_Explorer solids(body.second, TopAbs_SOLID); solids.More();
+                             solids.Next())
+                            TopExp::MapShapesAndAncestors(solids.Current(), TopAbs_EDGE,
+                                                          TopAbs_FACE, *solid_faces);
+                    }
+                }
+                if (solid_faces->Contains(original_edge))
+                    out.hidden = back_facing_rim(solid_faces->FindFromKey(original_edge),
+                                                 view.Direction(), curve.Circle(), a, b);
+            }
+            curves.push_back(std::move(out));
         };
         HLRAlgo_EdgeIterator it;
         double a, b;

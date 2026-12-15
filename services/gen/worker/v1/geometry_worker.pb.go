@@ -16697,6 +16697,84 @@ func (x *DrawingBody) GetBrep() *ArtifactReference {
 	return nil
 }
 
+// Exact 2D support for snapping to an oblique rim. Major and minor are
+// perpendicular semiaxis vectors. Parameters increase from major to minor.
+type DrawingEllipse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Center        *Vec2                  `protobuf:"bytes,1,opt,name=center,proto3" json:"center,omitempty"`
+	Major         *Vec2                  `protobuf:"bytes,2,opt,name=major,proto3" json:"major,omitempty"`
+	Minor         *Vec2                  `protobuf:"bytes,3,opt,name=minor,proto3" json:"minor,omitempty"`
+	StartRad      float64                `protobuf:"fixed64,4,opt,name=start_rad,json=startRad,proto3" json:"start_rad,omitempty"`
+	EndRad        float64                `protobuf:"fixed64,5,opt,name=end_rad,json=endRad,proto3" json:"end_rad,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrawingEllipse) Reset() {
+	*x = DrawingEllipse{}
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[182]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrawingEllipse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrawingEllipse) ProtoMessage() {}
+
+func (x *DrawingEllipse) ProtoReflect() protoreflect.Message {
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[182]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrawingEllipse.ProtoReflect.Descriptor instead.
+func (*DrawingEllipse) Descriptor() ([]byte, []int) {
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{182}
+}
+
+func (x *DrawingEllipse) GetCenter() *Vec2 {
+	if x != nil {
+		return x.Center
+	}
+	return nil
+}
+
+func (x *DrawingEllipse) GetMajor() *Vec2 {
+	if x != nil {
+		return x.Major
+	}
+	return nil
+}
+
+func (x *DrawingEllipse) GetMinor() *Vec2 {
+	if x != nil {
+		return x.Minor
+	}
+	return nil
+}
+
+func (x *DrawingEllipse) GetStartRad() float64 {
+	if x != nil {
+		return x.StartRad
+	}
+	return 0
+}
+
+func (x *DrawingEllipse) GetEndRad() float64 {
+	if x != nil {
+		return x.EndRad
+	}
+	return 0
+}
+
 type DrawingCurve struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	BodyId              string                 `protobuf:"bytes,1,opt,name=body_id,json=bodyId,proto3" json:"body_id,omitempty"`
@@ -16710,13 +16788,14 @@ type DrawingCurve struct {
 	EndRad              float64                `protobuf:"fixed64,9,opt,name=end_rad,json=endRad,proto3" json:"end_rad,omitempty"`
 	CylinderFaceLocalId uint64                 `protobuf:"varint,10,opt,name=cylinder_face_local_id,json=cylinderFaceLocalId,proto3" json:"cylinder_face_local_id,omitempty"` // immutable input B-Rep only
 	SilhouetteSide      string                 `protobuf:"bytes,11,opt,name=silhouette_side,json=silhouetteSide,proto3" json:"silhouette_side,omitempty"`                     // LEFT or RIGHT relative to the canonical projected axis
+	Ellipse             *DrawingEllipse        `protobuf:"bytes,12,opt,name=ellipse,proto3" json:"ellipse,omitempty"`                                                         // optional analytic support of a sampled POLYLINE
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
 
 func (x *DrawingCurve) Reset() {
 	*x = DrawingCurve{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[182]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16728,7 +16807,7 @@ func (x *DrawingCurve) String() string {
 func (*DrawingCurve) ProtoMessage() {}
 
 func (x *DrawingCurve) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[182]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16741,7 +16820,7 @@ func (x *DrawingCurve) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrawingCurve.ProtoReflect.Descriptor instead.
 func (*DrawingCurve) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{182}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{183}
 }
 
 func (x *DrawingCurve) GetBodyId() string {
@@ -16821,6 +16900,13 @@ func (x *DrawingCurve) GetSilhouetteSide() string {
 	return ""
 }
 
+func (x *DrawingCurve) GetEllipse() *DrawingEllipse {
+	if x != nil {
+		return x.Ellipse
+	}
+	return nil
+}
+
 type ProjectDrawingResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Curves        []*DrawingCurve        `protobuf:"bytes,1,rep,name=curves,proto3" json:"curves,omitempty"`
@@ -16831,7 +16917,7 @@ type ProjectDrawingResponse struct {
 
 func (x *ProjectDrawingResponse) Reset() {
 	*x = ProjectDrawingResponse{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[183]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16843,7 +16929,7 @@ func (x *ProjectDrawingResponse) String() string {
 func (*ProjectDrawingResponse) ProtoMessage() {}
 
 func (x *ProjectDrawingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[183]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16856,7 +16942,7 @@ func (x *ProjectDrawingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectDrawingResponse.ProtoReflect.Descriptor instead.
 func (*ProjectDrawingResponse) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{183}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *ProjectDrawingResponse) GetCurves() []*DrawingCurve {
@@ -16886,7 +16972,7 @@ type MeasureGeometryRequest struct {
 
 func (x *MeasureGeometryRequest) Reset() {
 	*x = MeasureGeometryRequest{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[184]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16898,7 +16984,7 @@ func (x *MeasureGeometryRequest) String() string {
 func (*MeasureGeometryRequest) ProtoMessage() {}
 
 func (x *MeasureGeometryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[184]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16911,7 +16997,7 @@ func (x *MeasureGeometryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeasureGeometryRequest.ProtoReflect.Descriptor instead.
 func (*MeasureGeometryRequest) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{184}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *MeasureGeometryRequest) GetRequestId() string {
@@ -16968,7 +17054,7 @@ type MeasureGeometryResponse struct {
 
 func (x *MeasureGeometryResponse) Reset() {
 	*x = MeasureGeometryResponse{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[185]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16980,7 +17066,7 @@ func (x *MeasureGeometryResponse) String() string {
 func (*MeasureGeometryResponse) ProtoMessage() {}
 
 func (x *MeasureGeometryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[185]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16993,7 +17079,7 @@ func (x *MeasureGeometryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeasureGeometryResponse.ProtoReflect.Descriptor instead.
 func (*MeasureGeometryResponse) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{185}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *MeasureGeometryResponse) GetComplete() bool {
@@ -17087,7 +17173,7 @@ type QualityBoundaryEdge struct {
 
 func (x *QualityBoundaryEdge) Reset() {
 	*x = QualityBoundaryEdge{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[186]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17099,7 +17185,7 @@ func (x *QualityBoundaryEdge) String() string {
 func (*QualityBoundaryEdge) ProtoMessage() {}
 
 func (x *QualityBoundaryEdge) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[186]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17112,7 +17198,7 @@ func (x *QualityBoundaryEdge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QualityBoundaryEdge.ProtoReflect.Descriptor instead.
 func (*QualityBoundaryEdge) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{186}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *QualityBoundaryEdge) GetEdgeId() uint64 {
@@ -17156,7 +17242,7 @@ type QualityGapCandidate struct {
 
 func (x *QualityGapCandidate) Reset() {
 	*x = QualityGapCandidate{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[187]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17168,7 +17254,7 @@ func (x *QualityGapCandidate) String() string {
 func (*QualityGapCandidate) ProtoMessage() {}
 
 func (x *QualityGapCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[187]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17181,7 +17267,7 @@ func (x *QualityGapCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QualityGapCandidate.ProtoReflect.Descriptor instead.
 func (*QualityGapCandidate) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{187}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{188}
 }
 
 func (x *QualityGapCandidate) GetFirstEdge() uint64 {
@@ -17234,7 +17320,7 @@ type CurvatureSample struct {
 
 func (x *CurvatureSample) Reset() {
 	*x = CurvatureSample{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[188]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17246,7 +17332,7 @@ func (x *CurvatureSample) String() string {
 func (*CurvatureSample) ProtoMessage() {}
 
 func (x *CurvatureSample) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[188]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17259,7 +17345,7 @@ func (x *CurvatureSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CurvatureSample.ProtoReflect.Descriptor instead.
 func (*CurvatureSample) Descriptor() ([]byte, []int) {
-	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{188}
+	return file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *CurvatureSample) GetPosition() *Vec3 {
@@ -17321,7 +17407,7 @@ type ProfilePadSpec_LocalValue struct {
 
 func (x *ProfilePadSpec_LocalValue) Reset() {
 	*x = ProfilePadSpec_LocalValue{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[189]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17333,7 +17419,7 @@ func (x *ProfilePadSpec_LocalValue) String() string {
 func (*ProfilePadSpec_LocalValue) ProtoMessage() {}
 
 func (x *ProfilePadSpec_LocalValue) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[189]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17373,7 +17459,7 @@ type ProfilePadSpec_FilletStation struct {
 
 func (x *ProfilePadSpec_FilletStation) Reset() {
 	*x = ProfilePadSpec_FilletStation{}
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[190]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17385,7 +17471,7 @@ func (x *ProfilePadSpec_FilletStation) String() string {
 func (*ProfilePadSpec_FilletStation) ProtoMessage() {}
 
 func (x *ProfilePadSpec_FilletStation) ProtoReflect() protoreflect.Message {
-	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[190]
+	mi := &file_occccad_worker_v1_geometry_worker_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19039,7 +19125,13 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\abody_id\x18\x01 \x01(\tR\x06bodyId\x12\x1f\n" +
 	"\vgeometry_id\x18\x02 \x01(\tR\n" +
 	"geometryId\x128\n" +
-	"\x04brep\x18\x03 \x01(\v2$.occccad.worker.v1.ArtifactReferenceR\x04brep\"\x8a\x03\n" +
+	"\x04brep\x18\x03 \x01(\v2$.occccad.worker.v1.ArtifactReferenceR\x04brep\"\xd5\x01\n" +
+	"\x0eDrawingEllipse\x12/\n" +
+	"\x06center\x18\x01 \x01(\v2\x17.occccad.worker.v1.Vec2R\x06center\x12-\n" +
+	"\x05major\x18\x02 \x01(\v2\x17.occccad.worker.v1.Vec2R\x05major\x12-\n" +
+	"\x05minor\x18\x03 \x01(\v2\x17.occccad.worker.v1.Vec2R\x05minor\x12\x1b\n" +
+	"\tstart_rad\x18\x04 \x01(\x01R\bstartRad\x12\x17\n" +
+	"\aend_rad\x18\x05 \x01(\x01R\x06endRad\"\xc7\x03\n" +
 	"\fDrawingCurve\x12\x17\n" +
 	"\abody_id\x18\x01 \x01(\tR\x06bodyId\x12\"\n" +
 	"\redge_local_id\x18\x02 \x01(\x04R\vedgeLocalId\x12\x16\n" +
@@ -19052,7 +19144,8 @@ const file_occccad_worker_v1_geometry_worker_proto_rawDesc = "" +
 	"\aend_rad\x18\t \x01(\x01R\x06endRad\x123\n" +
 	"\x16cylinder_face_local_id\x18\n" +
 	" \x01(\x04R\x13cylinderFaceLocalId\x12'\n" +
-	"\x0fsilhouette_side\x18\v \x01(\tR\x0esilhouetteSide\"t\n" +
+	"\x0fsilhouette_side\x18\v \x01(\tR\x0esilhouetteSide\x12;\n" +
+	"\aellipse\x18\f \x01(\v2!.occccad.worker.v1.DrawingEllipseR\aellipse\"t\n" +
 	"\x16ProjectDrawingResponse\x127\n" +
 	"\x06curves\x18\x01 \x03(\v2\x1f.occccad.worker.v1.DrawingCurveR\x06curves\x12!\n" +
 	"\fkernel_build\x18\x02 \x01(\tR\vkernelBuild\"\xf2\x01\n" +
@@ -19216,7 +19309,7 @@ func file_occccad_worker_v1_geometry_worker_proto_rawDescGZIP() []byte {
 }
 
 var file_occccad_worker_v1_geometry_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_occccad_worker_v1_geometry_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 193)
+var file_occccad_worker_v1_geometry_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 194)
 var file_occccad_worker_v1_geometry_worker_proto_goTypes = []any{
 	(AssemblyInteractionStatus)(0),            // 0: occccad.worker.v1.AssemblyInteractionStatus
 	(AssemblyAlignmentDirection)(0),           // 1: occccad.worker.v1.AssemblyAlignmentDirection
@@ -19412,17 +19505,18 @@ var file_occccad_worker_v1_geometry_worker_proto_goTypes = []any{
 	(*MeasurementOperand)(nil),                // 191: occccad.worker.v1.MeasurementOperand
 	(*ProjectDrawingRequest)(nil),             // 192: occccad.worker.v1.ProjectDrawingRequest
 	(*DrawingBody)(nil),                       // 193: occccad.worker.v1.DrawingBody
-	(*DrawingCurve)(nil),                      // 194: occccad.worker.v1.DrawingCurve
-	(*ProjectDrawingResponse)(nil),            // 195: occccad.worker.v1.ProjectDrawingResponse
-	(*MeasureGeometryRequest)(nil),            // 196: occccad.worker.v1.MeasureGeometryRequest
-	(*MeasureGeometryResponse)(nil),           // 197: occccad.worker.v1.MeasureGeometryResponse
-	(*QualityBoundaryEdge)(nil),               // 198: occccad.worker.v1.QualityBoundaryEdge
-	(*QualityGapCandidate)(nil),               // 199: occccad.worker.v1.QualityGapCandidate
-	(*CurvatureSample)(nil),                   // 200: occccad.worker.v1.CurvatureSample
-	(*ProfilePadSpec_LocalValue)(nil),         // 201: occccad.worker.v1.ProfilePadSpec.LocalValue
-	(*ProfilePadSpec_FilletStation)(nil),      // 202: occccad.worker.v1.ProfilePadSpec.FilletStation
-	nil,                                       // 203: occccad.worker.v1.MeasureGeometryResponse.ValuesEntry
-	nil,                                       // 204: occccad.worker.v1.MeasureGeometryResponse.AnchorsEntry
+	(*DrawingEllipse)(nil),                    // 194: occccad.worker.v1.DrawingEllipse
+	(*DrawingCurve)(nil),                      // 195: occccad.worker.v1.DrawingCurve
+	(*ProjectDrawingResponse)(nil),            // 196: occccad.worker.v1.ProjectDrawingResponse
+	(*MeasureGeometryRequest)(nil),            // 197: occccad.worker.v1.MeasureGeometryRequest
+	(*MeasureGeometryResponse)(nil),           // 198: occccad.worker.v1.MeasureGeometryResponse
+	(*QualityBoundaryEdge)(nil),               // 199: occccad.worker.v1.QualityBoundaryEdge
+	(*QualityGapCandidate)(nil),               // 200: occccad.worker.v1.QualityGapCandidate
+	(*CurvatureSample)(nil),                   // 201: occccad.worker.v1.CurvatureSample
+	(*ProfilePadSpec_LocalValue)(nil),         // 202: occccad.worker.v1.ProfilePadSpec.LocalValue
+	(*ProfilePadSpec_FilletStation)(nil),      // 203: occccad.worker.v1.ProfilePadSpec.FilletStation
+	nil,                                       // 204: occccad.worker.v1.MeasureGeometryResponse.ValuesEntry
+	nil,                                       // 205: occccad.worker.v1.MeasureGeometryResponse.AnchorsEntry
 }
 var file_occccad_worker_v1_geometry_worker_proto_depIdxs = []int32{
 	161, // 0: occccad.worker.v1.RigidPose.translation:type_name -> occccad.worker.v1.Vec3
@@ -19623,8 +19717,8 @@ var file_occccad_worker_v1_geometry_worker_proto_depIdxs = []int32{
 	161, // 195: occccad.worker.v1.ProfilePadSpec.opposite_normal:type_name -> occccad.worker.v1.Vec3
 	89,  // 196: occccad.worker.v1.ProfilePadSpec.opposite_surface:type_name -> occccad.worker.v1.SemanticTopologyRef
 	89,  // 197: occccad.worker.v1.ProfilePadSpec.profile_face:type_name -> occccad.worker.v1.SemanticTopologyRef
-	201, // 198: occccad.worker.v1.ProfilePadSpec.local_values:type_name -> occccad.worker.v1.ProfilePadSpec.LocalValue
-	202, // 199: occccad.worker.v1.ProfilePadSpec.fillet_stations:type_name -> occccad.worker.v1.ProfilePadSpec.FilletStation
+	202, // 198: occccad.worker.v1.ProfilePadSpec.local_values:type_name -> occccad.worker.v1.ProfilePadSpec.LocalValue
+	203, // 199: occccad.worker.v1.ProfilePadSpec.fillet_stations:type_name -> occccad.worker.v1.ProfilePadSpec.FilletStation
 	48,  // 200: occccad.worker.v1.ProfilePadSpec.split_surface:type_name -> occccad.worker.v1.GeometryFeatureInput
 	75,  // 201: occccad.worker.v1.ProfilePadSpec.loft_guides:type_name -> occccad.worker.v1.LoftGuide
 	89,  // 202: occccad.worker.v1.ProfileOrigin.sources:type_name -> occccad.worker.v1.SemanticTopologyRef
@@ -19806,72 +19900,76 @@ var file_occccad_worker_v1_geometry_worker_proto_depIdxs = []int32{
 	190, // 378: occccad.worker.v1.MeasurementOperand.elements:type_name -> occccad.worker.v1.MeasurementElement
 	193, // 379: occccad.worker.v1.ProjectDrawingRequest.bodies:type_name -> occccad.worker.v1.DrawingBody
 	124, // 380: occccad.worker.v1.DrawingBody.brep:type_name -> occccad.worker.v1.ArtifactReference
-	12,  // 381: occccad.worker.v1.DrawingCurve.points:type_name -> occccad.worker.v1.Vec2
-	12,  // 382: occccad.worker.v1.DrawingCurve.center:type_name -> occccad.worker.v1.Vec2
-	194, // 383: occccad.worker.v1.ProjectDrawingResponse.curves:type_name -> occccad.worker.v1.DrawingCurve
-	179, // 384: occccad.worker.v1.MeasureGeometryRequest.geometry:type_name -> occccad.worker.v1.AnalysisGeometry
-	191, // 385: occccad.worker.v1.MeasureGeometryRequest.operands:type_name -> occccad.worker.v1.MeasurementOperand
-	203, // 386: occccad.worker.v1.MeasureGeometryResponse.values:type_name -> occccad.worker.v1.MeasureGeometryResponse.ValuesEntry
-	204, // 387: occccad.worker.v1.MeasureGeometryResponse.anchors:type_name -> occccad.worker.v1.MeasureGeometryResponse.AnchorsEntry
-	200, // 388: occccad.worker.v1.MeasureGeometryResponse.curvature:type_name -> occccad.worker.v1.CurvatureSample
-	198, // 389: occccad.worker.v1.MeasureGeometryResponse.boundary_edges:type_name -> occccad.worker.v1.QualityBoundaryEdge
-	199, // 390: occccad.worker.v1.MeasureGeometryResponse.gap_candidates:type_name -> occccad.worker.v1.QualityGapCandidate
-	161, // 391: occccad.worker.v1.QualityBoundaryEdge.points:type_name -> occccad.worker.v1.Vec3
-	161, // 392: occccad.worker.v1.QualityGapCandidate.first:type_name -> occccad.worker.v1.Vec3
-	161, // 393: occccad.worker.v1.QualityGapCandidate.second:type_name -> occccad.worker.v1.Vec3
-	161, // 394: occccad.worker.v1.CurvatureSample.position:type_name -> occccad.worker.v1.Vec3
-	161, // 395: occccad.worker.v1.CurvatureSample.normal:type_name -> occccad.worker.v1.Vec3
-	89,  // 396: occccad.worker.v1.ProfilePadSpec.LocalValue.selection:type_name -> occccad.worker.v1.SemanticTopologyRef
-	161, // 397: occccad.worker.v1.MeasureGeometryResponse.AnchorsEntry.value:type_name -> occccad.worker.v1.Vec3
-	142, // 398: occccad.worker.v1.GeometryWorker.Ping:input_type -> occccad.worker.v1.PingRequest
-	44,  // 399: occccad.worker.v1.GeometryWorker.EvaluatePart:input_type -> occccad.worker.v1.EvaluatePartRequest
-	70,  // 400: occccad.worker.v1.GeometryWorker.AnalyzeBooleanRegions:input_type -> occccad.worker.v1.AnalyzeBooleanRegionsRequest
-	73,  // 401: occccad.worker.v1.GeometryWorker.ResolveSweepFrame:input_type -> occccad.worker.v1.ResolveSweepFrameRequest
-	76,  // 402: occccad.worker.v1.GeometryWorker.ResolveLoftCorrespondence:input_type -> occccad.worker.v1.ResolveLoftCorrespondenceRequest
-	39,  // 403: occccad.worker.v1.GeometryWorker.SolveSketch:input_type -> occccad.worker.v1.SolveSketchRequest
-	62,  // 404: occccad.worker.v1.GeometryWorker.ComputeSketchCurves:input_type -> occccad.worker.v1.ComputeSketchCurvesRequest
-	42,  // 405: occccad.worker.v1.GeometryWorker.ProjectExternalGeometry:input_type -> occccad.worker.v1.ProjectExternalGeometryRequest
-	19,  // 406: occccad.worker.v1.GeometryWorker.SolveAssembly:input_type -> occccad.worker.v1.SolveAssemblyRequest
-	181, // 407: occccad.worker.v1.GeometryWorker.AnalyzeInterference:input_type -> occccad.worker.v1.AnalyzeInterferenceRequest
-	187, // 408: occccad.worker.v1.GeometryWorker.AnalyzeSpatialGeometry:input_type -> occccad.worker.v1.AnalyzeSpatialGeometryRequest
-	192, // 409: occccad.worker.v1.GeometryWorker.ProjectDrawing:input_type -> occccad.worker.v1.ProjectDrawingRequest
-	196, // 410: occccad.worker.v1.GeometryWorker.MeasureGeometry:input_type -> occccad.worker.v1.MeasureGeometryRequest
-	125, // 411: occccad.worker.v1.GeometryWorker.InspectExchange:input_type -> occccad.worker.v1.InspectExchangeRequest
-	132, // 412: occccad.worker.v1.GeometryWorker.ImportExchange:input_type -> occccad.worker.v1.ImportExchangeRequest
-	133, // 413: occccad.worker.v1.GeometryWorker.ExportExchange:input_type -> occccad.worker.v1.ExportExchangeRequest
-	144, // 414: occccad.worker.v1.GeometryWorker.LoadGeometry:input_type -> occccad.worker.v1.LoadGeometryRequest
-	146, // 415: occccad.worker.v1.GeometryWorker.UnloadGeometry:input_type -> occccad.worker.v1.UnloadGeometryRequest
-	148, // 416: occccad.worker.v1.GeometryWorker.GetTopology:input_type -> occccad.worker.v1.GetTopologyRequest
-	154, // 417: occccad.worker.v1.GeometryWorker.Tessellate:input_type -> occccad.worker.v1.TessellateRequest
-	156, // 418: occccad.worker.v1.GeometryWorker.CreateChamfer:input_type -> occccad.worker.v1.CreateChamferRequest
-	158, // 419: occccad.worker.v1.GeometryWorker.CreateFillet:input_type -> occccad.worker.v1.CreateFilletRequest
-	143, // 420: occccad.worker.v1.GeometryWorker.Ping:output_type -> occccad.worker.v1.PingResponse
-	136, // 421: occccad.worker.v1.GeometryWorker.EvaluatePart:output_type -> occccad.worker.v1.EvaluatePartResponse
-	72,  // 422: occccad.worker.v1.GeometryWorker.AnalyzeBooleanRegions:output_type -> occccad.worker.v1.AnalyzeBooleanRegionsResponse
-	74,  // 423: occccad.worker.v1.GeometryWorker.ResolveSweepFrame:output_type -> occccad.worker.v1.ResolveSweepFrameResponse
-	80,  // 424: occccad.worker.v1.GeometryWorker.ResolveLoftCorrespondence:output_type -> occccad.worker.v1.ResolveLoftCorrespondenceResponse
-	40,  // 425: occccad.worker.v1.GeometryWorker.SolveSketch:output_type -> occccad.worker.v1.SolveSketchResponse
-	65,  // 426: occccad.worker.v1.GeometryWorker.ComputeSketchCurves:output_type -> occccad.worker.v1.ComputeSketchCurvesResponse
-	43,  // 427: occccad.worker.v1.GeometryWorker.ProjectExternalGeometry:output_type -> occccad.worker.v1.ProjectExternalGeometryResponse
-	24,  // 428: occccad.worker.v1.GeometryWorker.SolveAssembly:output_type -> occccad.worker.v1.SolveAssemblyResponse
-	183, // 429: occccad.worker.v1.GeometryWorker.AnalyzeInterference:output_type -> occccad.worker.v1.AnalyzeInterferenceResponse
-	189, // 430: occccad.worker.v1.GeometryWorker.AnalyzeSpatialGeometry:output_type -> occccad.worker.v1.AnalyzeSpatialGeometryResponse
-	195, // 431: occccad.worker.v1.GeometryWorker.ProjectDrawing:output_type -> occccad.worker.v1.ProjectDrawingResponse
-	197, // 432: occccad.worker.v1.GeometryWorker.MeasureGeometry:output_type -> occccad.worker.v1.MeasureGeometryResponse
-	131, // 433: occccad.worker.v1.GeometryWorker.InspectExchange:output_type -> occccad.worker.v1.InspectExchangeResponse
-	136, // 434: occccad.worker.v1.GeometryWorker.ImportExchange:output_type -> occccad.worker.v1.EvaluatePartResponse
-	134, // 435: occccad.worker.v1.GeometryWorker.ExportExchange:output_type -> occccad.worker.v1.ExportExchangeResponse
-	145, // 436: occccad.worker.v1.GeometryWorker.LoadGeometry:output_type -> occccad.worker.v1.LoadGeometryResponse
-	147, // 437: occccad.worker.v1.GeometryWorker.UnloadGeometry:output_type -> occccad.worker.v1.UnloadGeometryResponse
-	149, // 438: occccad.worker.v1.GeometryWorker.GetTopology:output_type -> occccad.worker.v1.GetTopologyResponse
-	155, // 439: occccad.worker.v1.GeometryWorker.Tessellate:output_type -> occccad.worker.v1.TessellateResponse
-	157, // 440: occccad.worker.v1.GeometryWorker.CreateChamfer:output_type -> occccad.worker.v1.CreateChamferResponse
-	159, // 441: occccad.worker.v1.GeometryWorker.CreateFillet:output_type -> occccad.worker.v1.CreateFilletResponse
-	420, // [420:442] is the sub-list for method output_type
-	398, // [398:420] is the sub-list for method input_type
-	398, // [398:398] is the sub-list for extension type_name
-	398, // [398:398] is the sub-list for extension extendee
-	0,   // [0:398] is the sub-list for field type_name
+	12,  // 381: occccad.worker.v1.DrawingEllipse.center:type_name -> occccad.worker.v1.Vec2
+	12,  // 382: occccad.worker.v1.DrawingEllipse.major:type_name -> occccad.worker.v1.Vec2
+	12,  // 383: occccad.worker.v1.DrawingEllipse.minor:type_name -> occccad.worker.v1.Vec2
+	12,  // 384: occccad.worker.v1.DrawingCurve.points:type_name -> occccad.worker.v1.Vec2
+	12,  // 385: occccad.worker.v1.DrawingCurve.center:type_name -> occccad.worker.v1.Vec2
+	194, // 386: occccad.worker.v1.DrawingCurve.ellipse:type_name -> occccad.worker.v1.DrawingEllipse
+	195, // 387: occccad.worker.v1.ProjectDrawingResponse.curves:type_name -> occccad.worker.v1.DrawingCurve
+	179, // 388: occccad.worker.v1.MeasureGeometryRequest.geometry:type_name -> occccad.worker.v1.AnalysisGeometry
+	191, // 389: occccad.worker.v1.MeasureGeometryRequest.operands:type_name -> occccad.worker.v1.MeasurementOperand
+	204, // 390: occccad.worker.v1.MeasureGeometryResponse.values:type_name -> occccad.worker.v1.MeasureGeometryResponse.ValuesEntry
+	205, // 391: occccad.worker.v1.MeasureGeometryResponse.anchors:type_name -> occccad.worker.v1.MeasureGeometryResponse.AnchorsEntry
+	201, // 392: occccad.worker.v1.MeasureGeometryResponse.curvature:type_name -> occccad.worker.v1.CurvatureSample
+	199, // 393: occccad.worker.v1.MeasureGeometryResponse.boundary_edges:type_name -> occccad.worker.v1.QualityBoundaryEdge
+	200, // 394: occccad.worker.v1.MeasureGeometryResponse.gap_candidates:type_name -> occccad.worker.v1.QualityGapCandidate
+	161, // 395: occccad.worker.v1.QualityBoundaryEdge.points:type_name -> occccad.worker.v1.Vec3
+	161, // 396: occccad.worker.v1.QualityGapCandidate.first:type_name -> occccad.worker.v1.Vec3
+	161, // 397: occccad.worker.v1.QualityGapCandidate.second:type_name -> occccad.worker.v1.Vec3
+	161, // 398: occccad.worker.v1.CurvatureSample.position:type_name -> occccad.worker.v1.Vec3
+	161, // 399: occccad.worker.v1.CurvatureSample.normal:type_name -> occccad.worker.v1.Vec3
+	89,  // 400: occccad.worker.v1.ProfilePadSpec.LocalValue.selection:type_name -> occccad.worker.v1.SemanticTopologyRef
+	161, // 401: occccad.worker.v1.MeasureGeometryResponse.AnchorsEntry.value:type_name -> occccad.worker.v1.Vec3
+	142, // 402: occccad.worker.v1.GeometryWorker.Ping:input_type -> occccad.worker.v1.PingRequest
+	44,  // 403: occccad.worker.v1.GeometryWorker.EvaluatePart:input_type -> occccad.worker.v1.EvaluatePartRequest
+	70,  // 404: occccad.worker.v1.GeometryWorker.AnalyzeBooleanRegions:input_type -> occccad.worker.v1.AnalyzeBooleanRegionsRequest
+	73,  // 405: occccad.worker.v1.GeometryWorker.ResolveSweepFrame:input_type -> occccad.worker.v1.ResolveSweepFrameRequest
+	76,  // 406: occccad.worker.v1.GeometryWorker.ResolveLoftCorrespondence:input_type -> occccad.worker.v1.ResolveLoftCorrespondenceRequest
+	39,  // 407: occccad.worker.v1.GeometryWorker.SolveSketch:input_type -> occccad.worker.v1.SolveSketchRequest
+	62,  // 408: occccad.worker.v1.GeometryWorker.ComputeSketchCurves:input_type -> occccad.worker.v1.ComputeSketchCurvesRequest
+	42,  // 409: occccad.worker.v1.GeometryWorker.ProjectExternalGeometry:input_type -> occccad.worker.v1.ProjectExternalGeometryRequest
+	19,  // 410: occccad.worker.v1.GeometryWorker.SolveAssembly:input_type -> occccad.worker.v1.SolveAssemblyRequest
+	181, // 411: occccad.worker.v1.GeometryWorker.AnalyzeInterference:input_type -> occccad.worker.v1.AnalyzeInterferenceRequest
+	187, // 412: occccad.worker.v1.GeometryWorker.AnalyzeSpatialGeometry:input_type -> occccad.worker.v1.AnalyzeSpatialGeometryRequest
+	192, // 413: occccad.worker.v1.GeometryWorker.ProjectDrawing:input_type -> occccad.worker.v1.ProjectDrawingRequest
+	197, // 414: occccad.worker.v1.GeometryWorker.MeasureGeometry:input_type -> occccad.worker.v1.MeasureGeometryRequest
+	125, // 415: occccad.worker.v1.GeometryWorker.InspectExchange:input_type -> occccad.worker.v1.InspectExchangeRequest
+	132, // 416: occccad.worker.v1.GeometryWorker.ImportExchange:input_type -> occccad.worker.v1.ImportExchangeRequest
+	133, // 417: occccad.worker.v1.GeometryWorker.ExportExchange:input_type -> occccad.worker.v1.ExportExchangeRequest
+	144, // 418: occccad.worker.v1.GeometryWorker.LoadGeometry:input_type -> occccad.worker.v1.LoadGeometryRequest
+	146, // 419: occccad.worker.v1.GeometryWorker.UnloadGeometry:input_type -> occccad.worker.v1.UnloadGeometryRequest
+	148, // 420: occccad.worker.v1.GeometryWorker.GetTopology:input_type -> occccad.worker.v1.GetTopologyRequest
+	154, // 421: occccad.worker.v1.GeometryWorker.Tessellate:input_type -> occccad.worker.v1.TessellateRequest
+	156, // 422: occccad.worker.v1.GeometryWorker.CreateChamfer:input_type -> occccad.worker.v1.CreateChamferRequest
+	158, // 423: occccad.worker.v1.GeometryWorker.CreateFillet:input_type -> occccad.worker.v1.CreateFilletRequest
+	143, // 424: occccad.worker.v1.GeometryWorker.Ping:output_type -> occccad.worker.v1.PingResponse
+	136, // 425: occccad.worker.v1.GeometryWorker.EvaluatePart:output_type -> occccad.worker.v1.EvaluatePartResponse
+	72,  // 426: occccad.worker.v1.GeometryWorker.AnalyzeBooleanRegions:output_type -> occccad.worker.v1.AnalyzeBooleanRegionsResponse
+	74,  // 427: occccad.worker.v1.GeometryWorker.ResolveSweepFrame:output_type -> occccad.worker.v1.ResolveSweepFrameResponse
+	80,  // 428: occccad.worker.v1.GeometryWorker.ResolveLoftCorrespondence:output_type -> occccad.worker.v1.ResolveLoftCorrespondenceResponse
+	40,  // 429: occccad.worker.v1.GeometryWorker.SolveSketch:output_type -> occccad.worker.v1.SolveSketchResponse
+	65,  // 430: occccad.worker.v1.GeometryWorker.ComputeSketchCurves:output_type -> occccad.worker.v1.ComputeSketchCurvesResponse
+	43,  // 431: occccad.worker.v1.GeometryWorker.ProjectExternalGeometry:output_type -> occccad.worker.v1.ProjectExternalGeometryResponse
+	24,  // 432: occccad.worker.v1.GeometryWorker.SolveAssembly:output_type -> occccad.worker.v1.SolveAssemblyResponse
+	183, // 433: occccad.worker.v1.GeometryWorker.AnalyzeInterference:output_type -> occccad.worker.v1.AnalyzeInterferenceResponse
+	189, // 434: occccad.worker.v1.GeometryWorker.AnalyzeSpatialGeometry:output_type -> occccad.worker.v1.AnalyzeSpatialGeometryResponse
+	196, // 435: occccad.worker.v1.GeometryWorker.ProjectDrawing:output_type -> occccad.worker.v1.ProjectDrawingResponse
+	198, // 436: occccad.worker.v1.GeometryWorker.MeasureGeometry:output_type -> occccad.worker.v1.MeasureGeometryResponse
+	131, // 437: occccad.worker.v1.GeometryWorker.InspectExchange:output_type -> occccad.worker.v1.InspectExchangeResponse
+	136, // 438: occccad.worker.v1.GeometryWorker.ImportExchange:output_type -> occccad.worker.v1.EvaluatePartResponse
+	134, // 439: occccad.worker.v1.GeometryWorker.ExportExchange:output_type -> occccad.worker.v1.ExportExchangeResponse
+	145, // 440: occccad.worker.v1.GeometryWorker.LoadGeometry:output_type -> occccad.worker.v1.LoadGeometryResponse
+	147, // 441: occccad.worker.v1.GeometryWorker.UnloadGeometry:output_type -> occccad.worker.v1.UnloadGeometryResponse
+	149, // 442: occccad.worker.v1.GeometryWorker.GetTopology:output_type -> occccad.worker.v1.GetTopologyResponse
+	155, // 443: occccad.worker.v1.GeometryWorker.Tessellate:output_type -> occccad.worker.v1.TessellateResponse
+	157, // 444: occccad.worker.v1.GeometryWorker.CreateChamfer:output_type -> occccad.worker.v1.CreateChamferResponse
+	159, // 445: occccad.worker.v1.GeometryWorker.CreateFillet:output_type -> occccad.worker.v1.CreateFilletResponse
+	424, // [424:446] is the sub-list for method output_type
+	402, // [402:424] is the sub-list for method input_type
+	402, // [402:402] is the sub-list for extension type_name
+	402, // [402:402] is the sub-list for extension extendee
+	0,   // [0:402] is the sub-list for field type_name
 }
 
 func init() { file_occccad_worker_v1_geometry_worker_proto_init() }
@@ -19912,7 +20010,7 @@ func file_occccad_worker_v1_geometry_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_occccad_worker_v1_geometry_worker_proto_rawDesc), len(file_occccad_worker_v1_geometry_worker_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   193,
+			NumMessages:   194,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

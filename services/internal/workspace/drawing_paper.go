@@ -69,7 +69,7 @@ type DrawingFrame struct {
 	Text  []DrawingNote   `json:"text"`
 }
 
-var titleFieldLimits = map[string]int{"owner": 20, "number": 16, "revision": 4, "creator": 14, "approver": 14, "date": 10, "type": 14, "status": 10}
+var titleFieldLimits = map[string]int{"owner": 20, "number": 16, "revision": 4, "creator": 14, "approver": 14, "date": 10, "drawnDate": 10, "type": 14, "status": 10}
 
 func drawingFrame(s DrawingSheet, page, total int) DrawingFrame {
 	f := DrawingFrame{Lines: []DrawingEntity{}, Text: []DrawingNote{}}
@@ -101,6 +101,7 @@ func drawingFrame(s DrawingSheet, page, total int) DrawingFrame {
 	if s.Portrait {
 		nx, ny = ny, nx
 	}
+	titleLeft := r - 180
 	for _, side := range []float64{-1, 1} {
 		sy := side * t
 		sx := r
@@ -111,7 +112,12 @@ func drawingFrame(s DrawingSheet, page, total int) DrawingFrame {
 		if side < 0 {
 			tag = "neg"
 		}
-		line("axisY"+tag, "border", 0, sy+side*5, 0, sy-side*10)
+		end := sy - side*10
+		// Keep the centering mark out of the title block on narrower sheets.
+		if side < 0 && titleLeft <= 0 {
+			end = sy
+		}
+		line("axisY"+tag, "border", 0, sy+side*5, 0, end)
 		line("axisX"+tag, "border", sx+side*5, 0, sx-side*10, 0)
 		if s.Format == "A4" && side < 0 {
 			continue
@@ -153,7 +159,7 @@ func drawingFrame(s DrawingSheet, page, total int) DrawingFrame {
 		}
 	}
 	// 180 mm title block. Field layout is a project convention.
-	x := r - 180
+	x := titleLeft
 	line("titleLeft", "border", x, b, x, b+32)
 	line("titleTop", "border", x, b+32, r, b+32)
 	for _, offset := range []float64{10, 20} {
@@ -185,10 +191,11 @@ func drawingFrame(s DrawingSheet, page, total int) DrawingFrame {
 	field("revision", "REV.", s.Fields["revision"], 102, 10, 18)
 	field("status", "STATUS", s.Fields["status"], 120, 10, 33)
 	field("page", "SHEET", fmt.Sprintf("%d / %d", page, total), 153, 10, 27)
-	field("creator", "DRAWN BY", s.Fields["creator"], 0, 0, 43)
-	field("approver", "APPROVED BY", s.Fields["approver"], 43, 0, 43)
-	field("date", "DATE", s.Fields["date"], 86, 0, 34)
-	field("scale", "SCALE", ratio, 120, 0, 33)
+	field("creator", "DRAWN BY", s.Fields["creator"], 0, 0, 34)
+	field("drawnDate", "DRAWN DATE", s.Fields["drawnDate"], 34, 0, 30)
+	field("approver", "APPROVED BY", s.Fields["approver"], 64, 0, 32)
+	field("date", "ISSUE DATE", s.Fields["date"], 96, 0, 30)
+	field("scale", "SCALE", ratio, 126, 0, 27)
 	field("size", "SIZE", s.Format, 153, 0, 27)
 	return f
 }

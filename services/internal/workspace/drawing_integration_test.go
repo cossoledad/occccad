@@ -40,13 +40,26 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 	defer closeWorker()
 	s := New(db, worker)
 	actor := "00000000-0000-7000-8000-000000000001"
-	view, err := s.CreateDocument(ctx, CreateDocumentRequest{Type: "DRAWING", ActorID: actor, RequestID: uuid.NewString(), Name: "Drawing-" + uuid.NewString()})
+	create := CreateDocumentRequest{Type: "DRAWING", ActorID: actor, RequestID: uuid.NewString(), Name: "Drawing-" + uuid.NewString()[:8]}
+	view, err := s.CreateDocument(ctx, create)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := view.Document.ID
 	initial := view.Document.VersionID
+	paper := view.Drawing.Sheets[0].Sheet
+	var displayName string
+	if err := db.QueryRow(ctx, `SELECT display_name FROM occccad.users WHERE id=$1`, actor).Scan(&displayName); err != nil {
+		t.Fatal(err)
+	}
+	if paper.Title != create.Name || paper.Fields["owner"] != displayName || paper.Fields["date"] != "" || paper.Fields["drawnDate"] == "" || view.Document.CanUndo {
+		t.Fatalf("initial title block %+v", paper)
+	}
+	if retried, err := s.CreateDocument(ctx, create); err != nil || retried.Document.VersionID != initial || !reflect.DeepEqual(retried.Drawing, view.Drawing) {
+		t.Fatal("create retry", err)
+	}
 	input := drawingFixture()
+	input.Sheet.Fields = map[string]string{"number": "N-021", "date": "2025-12-03", "approver": "QA", "revision": "B", "owner": "Original"}
 	input.Entities[0].End.Y = 3
 	req := CommandRequest{RequestID: uuid.NewString(), ActorID: actor, Type: "EDIT_DRAWING", VersionID: initial, Drawing: &DrawingBook{Sheets: []DrawingModel{input}}}
 	preview, err := s.PreviewCommand(ctx, id, req)
@@ -109,7 +122,7 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		content, _, err := s.DrawingExport(ctx, id, solved.Document.VersionID, format, actor)
-		if err != nil || len(content) <= len(empty) {
+		if err != nil || len(content) == 0 || bytes.Equal(content, empty) || format == "DXF" && (!bytes.Contains(empty, []byte(create.Name)) || bytes.Contains(content, []byte(create.Name))) {
 			t.Fatalf("%s export did not use pinned revision: %v", format, err)
 		}
 	}
@@ -119,9 +132,19 @@ func TestDrawingIndependentLifecycle(t *testing.T) {
 	if err != nil || renamed.Document.Name != title || !reflect.DeepEqual(renamed.Drawing, solved.Drawing) {
 		t.Fatal("rename", err)
 	}
-	copy, err := s.CopyDocument(ctx, id, CopyDocumentRequest{RequestID: uuid.NewString(), ActorID: actor, Name: "Copy-" + uuid.NewString()})
-	if err != nil || copy.Document.ID == id || !reflect.DeepEqual(renamed.Drawing, copy.Drawing) {
+	copyName := "Copy-" + uuid.NewString()[:8]
+	copy, err := s.CopyDocument(ctx, id, CopyDocumentRequest{RequestID: uuid.NewString(), ActorID: actor, Name: copyName})
+	if err != nil || copy.Document.ID == id {
 		t.Fatal("copy", err)
+	}
+	copied := copy.Drawing.Sheets[0].Sheet
+	if copied.Title != copyName || copied.Fields["owner"] != displayName || copied.Fields["creator"] != displayName || copied.Fields["drawnDate"] == "" || len(copied.Fields) != 5 {
+		t.Fatalf("copy should have a fresh draft title block: %+v", copied)
+	}
+	expected := renamed.Drawing.Sheets[0]
+	expected.Sheet.Title, expected.Sheet.Fields = copied.Title, copied.Fields
+	if !reflect.DeepEqual(expected, copy.Drawing.Sheets[0]) {
+		t.Fatal("copy changed geometry or sheet settings")
 	}
 	restored := apply(CommandRequest{Type: "RESTORE", VersionID: initial})
 	if len(restored.Drawing.Sheets[0].Entities) != 0 || restored.Document.Name != title {
@@ -186,6 +209,9 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := sheet.Document.ID
+	if sheet.Drawing.Sheets[0].Sheet.Title != part.Document.Name && len([]rune(part.Document.Name)) <= 40 {
+		t.Fatal("mounted drawing title", sheet.Drawing.Sheets[0].Sheet.Title, part.Document.Name)
+	}
 	mounts, err := s.DrawingMounts(ctx, id, f.actor)
 	if err != nil || len(mounts) != 1 || mounts[0].ID != f.documentID {
 		t.Fatal("mount", mounts, err)
@@ -210,6 +236,46 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		t.Fatalf("no named support in %v", p.Curves)
 		return ""
 	}
+	t.Run("Isometric", func(t *testing.T) {
+		p, err := s.PreviewPartProjection(ctx, f.documentID, snap.RevisionID, "ISO")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rims, hidden := 0, 0
+		for _, c := range p.Curves {
+			if c.Hidden {
+				hidden++
+			}
+			if e := c.Ellipse; e != nil {
+				if c.SupportID != "" || c.Kind != "POLYLINE" {
+					t.Fatal("rim exposed as circle")
+				}
+				if math.Abs(math.Hypot(e.Major.X, e.Major.Y)-10) < 1e-6 && math.Abs(math.Hypot(e.Minor.X, e.Minor.Y)-10/math.Sqrt(3)) < 1e-6 {
+					rims++
+				}
+			}
+		}
+		if rims == 0 || hidden == 0 {
+			t.Fatalf("isometric rims %d hidden %d", rims, hidden)
+		}
+		doc, err := s.CreateDocument(ctx, CreateDocumentRequest{Type: "DRAWING", ActorID: f.actor, RequestID: uuid.NewString(), Name: "ISO"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Drawing.Sheets[0].Views = []DrawingView{{ID: "iso", Direction: "ISO", PartID: f.documentID, RevisionID: snap.RevisionID, Scale: 1}}
+		doc, err = s.ApplyCommand(ctx, doc.Document.ID, CommandRequest{Type: "EDIT_DRAWING", ActorID: f.actor, RequestID: uuid.NewString(), VersionID: doc.Document.VersionID, Drawing: doc.Drawing})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, format := range []string{"PDF", "DXF"} {
+			if data, _, err := s.DrawingExport(ctx, doc.Document.ID, doc.Document.VersionID, format, f.actor); err != nil || len(data) < 512 {
+				t.Fatal(format, err)
+			}
+		}
+		if image, err := s.DrawingThumbnail(ctx, doc.Document.ID, doc.Document.VersionID, f.actor); err != nil || len(image) < 1024 {
+			t.Fatal("cover", err)
+		}
+	})
 	projection, err := s.PreviewPartProjection(ctx, f.documentID, snap.RevisionID, "FRONT")
 	if err != nil {
 		t.Fatal(err)

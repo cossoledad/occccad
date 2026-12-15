@@ -7,10 +7,37 @@ export const directions = {
   LEFT: "左视",
   BOTTOM: "仰视",
   BACK: "后视",
+  ISO: "轴测",
 };
 export type Direction = keyof typeof directions;
+export type ProjectionEllipse = {
+  center: Point;
+  major: Point;
+  minor: Point;
+  start: number;
+  end: number;
+};
+export function ellipseAnchors(e: ProjectionEllipse) {
+  const points = [{ point: e.center, label: "椭圆中心" }];
+  for (
+    let i = Math.ceil((e.start - 1e-9) / (Math.PI / 2));
+    i <= Math.floor((e.end + 1e-9) / (Math.PI / 2)) && points.length <= 4;
+    i++
+  ) {
+    const t = (i * Math.PI) / 2;
+    const { x, y } = e.center;
+    points.push({
+      point: {
+        x: x + Math.cos(t) * e.major.x + Math.sin(t) * e.minor.x,
+        y: y + Math.cos(t) * e.major.y + Math.sin(t) * e.minor.y,
+      },
+      label: "轴端点",
+    });
+  }
+  return points;
+}
 export type ProjectionCurve = { hidden: boolean; supportId?: string } & (
-  | { kind: "LINE" | "POLYLINE"; points: Point[] }
+  | { kind: "LINE" | "POLYLINE"; points: Point[]; ellipse?: ProjectionEllipse }
   | { kind: "CIRCLE" | "ARC"; center: Point; radius: number; startAngle: number; endAngle: number }
 );
 export type Projection = { revisionId: string; direction: Direction; curves: ProjectionCurve[] };
@@ -22,7 +49,9 @@ function commands(c: ProjectionCurve) {
   const at = (a: number) => xy({ x: c.center.x + r * Math.cos(a), y: c.center.y + r * Math.sin(a) });
   const arc = "A" + r + " " + r + " 0 ";
   if (c.kind === "CIRCLE") return "M" + at(0) + arc + "0 1 " + at(Math.PI) + arc + "0 1 " + at(0) + "Z";
-  return "M" + at(c.startAngle) + arc + (c.endAngle - c.startAngle > Math.PI ? 1 : 0) + " 1 " + at(c.endAngle);
+  return (
+    "M" + at(c.startAngle) + arc + (c.endAngle - c.startAngle > Math.PI ? 1 : 0) + " 1 " + at(c.endAngle)
+  );
 }
 
 // Batch presentation paths by visibility. No path ordinal is a source reference.
@@ -65,7 +94,12 @@ export function projectionBounds(view: Projection) {
   }
   return { center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, width: maxX - minX, height: maxY - minY };
 }
-export function projectionLayout(views: Projection[], sheet: Sheet, scale: number, shift: Point = { x: 0, y: 0 }) {
+export function projectionLayout(
+  views: Projection[],
+  sheet: Sheet,
+  scale: number,
+  shift: Point = { x: 0, y: 0 },
+) {
   const [width, height] = paper(sheet);
   const bounds = views.map(projectionBounds);
   if (!bounds.length) return [];

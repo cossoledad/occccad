@@ -16,6 +16,8 @@ func TestDrawingProjectionResponse(t *testing.T) {
 	}
 	for _, bad := range []*workerv1.DrawingCurve{
 		nil,
+		{Kind: "POLYLINE", Points: []*workerv1.Vec2{{}, {X: 1}}, Ellipse: &workerv1.DrawingEllipse{}},
+		{Kind: "POLYLINE", Points: []*workerv1.Vec2{{}, {X: 1}}, Ellipse: &workerv1.DrawingEllipse{Center: &workerv1.Vec2{}, Major: &workerv1.Vec2{X: 1}, Minor: &workerv1.Vec2{X: 1}, EndRad: math.Pi}},
 		{BodyId: "missing", Kind: "LINE", Points: []*workerv1.Vec2{{}, {X: 1}}},
 		{EdgeLocalId: 5, Kind: "CIRCLE", Center: &workerv1.Vec2{}, RadiusMm: 2},
 		{Kind: "CIRCLE", RadiusMm: 12},

@@ -358,7 +358,7 @@ export function DrawingInspector({
                 </dd>
                 {target.kind !== "POINT" && (
                   <>
-                    <dt>{relations[dimKind(target)]}</dt>
+                    <dt>{target.isometric ? "轴测投影值" : relations[dimKind(target)]}</dt>
                     <dd>{fmt((measure(target) * s.scale) / (target.sourceScale ?? s.scale))} mm</dd>
                   </>
                 )}
@@ -368,6 +368,19 @@ export function DrawingInspector({
               <>
                 <dt>标注</dt>
                 <dd>{dimensions.length} 项</dd>
+                {dimensions.some((d) =>
+                  model.views?.some(
+                    (v) =>
+                      v.direction === "ISO" &&
+                      projectionOwner(d.entityId) === v.id &&
+                      (!d.secondId || projectionOwner(d.secondId) === v.id),
+                  ),
+                ) && (
+                  <>
+                    <dt>测量</dt>
+                    <dd>轴测投影值 (ISO)</dd>
+                  </>
+                )}
                 {dimensions.some(
                   (d) => d.secondId && projectionOwner(d.entityId) !== projectionOwner(d.secondId),
                 ) && (
@@ -465,6 +478,7 @@ const titleFields = [
   ["owner", "所有者", 20],
   ["revision", "版次", 4],
   ["creator", "制图", 14],
+  ["drawnDate", "制图日期", 10],
   ["approver", "批准", 14],
   ["date", "发放日期", 10],
   ["type", "文件类型", 14],
@@ -585,10 +599,11 @@ export function SheetProperties({
                   />
                 </label>
                 {titleFields.map(([key, label, max]) => (
-                  <label key={key}>
+                  <label key={key} data-title-field={key}>
                     {label}
                     <input
                       aria-label={label}
+                      placeholder={key === "date" || key === "drawnDate" ? "YYYY-MM-DD" : undefined}
                       value={s.fields?.[key] ?? ""}
                       maxLength={max}
                       onChange={(e) => patch({ fields: { ...s.fields, [key]: e.target.value } })}

@@ -28,6 +28,7 @@ import {
   distance,
 } from "./model";
 import { useUIPreferences } from "../../state/ui-preferences";
+import type { Placement } from "./sheet-geometry";
 import { objectKey, projectionOwner } from "./model";
 import { dimensionMark, entityMark, graphics, path, type Mark } from "./vectors";
 import { groupTools, transformEntity, offsetEntity } from "./modify";
@@ -40,6 +41,8 @@ import {
   windowSelection,
 } from "./picking";
 
+type DimensionPlacement = Pick<Dimension, "id" | "position">;
+
 type Props = {
   precisePoints: boolean;
   pickedPoints: Point[];
@@ -49,7 +52,9 @@ type Props = {
   preview?: Drawing;
   previewSupports?: Entity[];
   batch: Float32Array;
-  placingViews?: boolean;
+  placingViews?: React.RefObject<Placement | null>;
+  viewBase?: Point;
+  editingNote: boolean;
   placeNote?: (at: Point) => void;
   pointTargets: boolean;
   concentric: boolean;
@@ -60,7 +65,7 @@ type Props = {
   supports: Entity[];
   pickable: Entity[];
   snappable: Entity[];
-  underlay: React.ReactNode;
+  underlay: (pixelsPerMM: number) => React.ReactNode;
   model: Drawing;
   tool: Tool;
   points: Point[];
@@ -74,6 +79,7 @@ type Props = {
   pick: (point: Point, id?: string, extend?: boolean, scalar?: number, hit?: SnapHit) => void;
   select: (ids: string[], extend: boolean) => void;
   finish: () => void;
+  pendingDimension?: DimensionPlacement;
   moveDimension?: (id: string, position: Point) => void;
 };
 type Drag = {
@@ -127,7 +133,7 @@ const DrawingObjects = memo(function DrawingObjects({
 }: {
   showRelations: boolean;
   supports: Entity[];
-  placement?: { id: string; position: Point };
+  placement?: DimensionPlacement;
   model: Drawing;
   selected: Set<string>;
   zoom: number;
@@ -275,6 +281,8 @@ export function DrawingPlane({
   showRelations,
   batch,
   placingViews,
+  viewBase,
+  editingNote,
   placeNote,
   previewNote,
 
@@ -296,6 +304,7 @@ export function DrawingPlane({
   pick,
   select,
   finish,
+  pendingDimension,
   moveDimension,
 }: Props) {
   const ref = useRef<SVGSVGElement>(null);
@@ -309,7 +318,7 @@ export function DrawingPlane({
   const acquired = useRef<Point[]>([]);
   const acquiredLine = useRef<Point | undefined>(undefined);
   const [guides, setGuides] = useState<Guide[]>([]);
-  const [placement, setPlacement] = useState<{ id: string; position: Point }>();
+  const [placement, setPlacement] = useState<DimensionPlacement>();
   const drag = useRef<Drag | undefined>(undefined);
   const s = model.sheet,
     [width, height] = paper(s);
@@ -393,7 +402,10 @@ export function DrawingPlane({
     snap,
     tracking,
     model,
+    editingNote,
     !!placeNote,
+    placingViews,
+    viewBase,
     !!previewNote,
   ]);
   function xy(e: { clientX: number; clientY: number }) {
@@ -415,9 +427,15 @@ export function DrawingPlane({
     }
     return snapPoint(candidates, p, r, draft);
   }
-  function locate(at: Point, preferred?: string) {
+  function locate(at: Point, preferred?: string, alt = false) {
     const p = world(at);
-    if (pointTargets || concentric) {
+    const placement = placingViews?.current;
+    if (placement && alt) {
+      setHint("");
+      setGuides([]);
+      return p;
+    }
+    if (!placement && (pointTargets || concentric)) {
       const match = constraintSnap(constraintTargets, p, 10 / zoom, preferred);
       capture.current = match;
       setHint(match?.label ?? "");
@@ -425,7 +443,13 @@ export function DrawingPlane({
       return match?.point ?? p;
     }
     const enabled = !collecting && snap && !["select", "erase", "trim", "extend"].includes(tool);
-    const found = enabled ? closestSnap(p, points, preferred) : undefined;
+    const found = placement
+      ? snap
+        ? snapPoint([...candidates, ...placement.candidates], p, 10 / zoom, [], true, placement.base)
+        : undefined
+      : enabled
+        ? closestSnap(p, points, preferred)
+        : undefined;
     capture.current = found;
     setHint(found?.label ?? "");
     if (found) {
@@ -438,7 +462,7 @@ export function DrawingPlane({
         ].slice(0, 6);
       return found.point;
     }
-    if (collecting || ["select", "erase", "extend", "trim"].includes(tool)) return p;
+    if (!placement && (collecting || ["select", "erase", "extend", "trim"].includes(tool))) return p;
     if (snap && tracking && tool === "dimension" && draftDim) {
       const aligned = alignPoint(
         p,
@@ -450,8 +474,8 @@ export function DrawingPlane({
         return aligned.point;
       }
     }
-    const a = points.at(-1);
-    if (snap && tracking && tool === "line" && a && !ortho) {
+    const a = placement ? placement.base : points.at(-1);
+    if (!placement && snap && tracking && tool === "line" && a && !ortho) {
       const directions = points.length >= 2 ? [sub(a, points[points.length - 2])] : [];
       if (acquiredLine.current) directions.push(acquiredLine.current);
       const guide = lineTracking(p, a, directions, 5 / zoom);
@@ -464,9 +488,13 @@ export function DrawingPlane({
     const aligned = track(
       p,
       a,
-      snap && tracking ? acquired.current : [],
+      tracking && placement
+        ? [...placement.centers, ...acquired.current]
+        : snap && tracking
+          ? acquired.current
+          : [],
       tracking ? 6 / zoom : 0,
-      ortho && !!a && ["line", "move", "copy", "mirror", "stretch"].includes(tool),
+      ortho && !!a && (!!placement || ["line", "move", "copy", "mirror", "stretch"].includes(tool)),
       tracking,
     );
     setGuides(aligned.guides);
@@ -494,7 +522,15 @@ export function DrawingPlane({
     if (!e.currentTarget.contains(e.target as Node) || drag.current || e.button > 1) return;
     const at = xy(e);
     if (e.button === 0) {
-      if (placingViews) return;
+      if (placingViews) {
+        e.preventDefault();
+        e.currentTarget.focus();
+        const p = locate(at, undefined, e.altKey);
+        onCursor(p);
+        const viewID = (e.target as Element).closest("[data-draft-id]")?.getAttribute("data-draft-id");
+        placingViews.current?.accept(p, viewID ?? undefined);
+        return;
+      }
       if (placeNote) {
         e.preventDefault();
         placeNote(notePoint(at, e.altKey));
@@ -558,8 +594,13 @@ export function DrawingPlane({
     if (d?.dimension && d.id && distance(at, d.at) > 3) {
       setPlacement({ id: d.id, position: movedDimension(d, at) });
     } else setPlacement(undefined);
+    if (placingViews) {
+      const p = locate(at, undefined, e.altKey);
+      onCursor(p);
+      placingViews.current?.hover(p);
+    }
     if (previewNote) previewNote(notePoint(at, e.altKey));
-    if (!placingViews && !placeNote)
+    if (!placingViews && !editingNote)
       onCursor(
         locate(at, (e.target as Element).closest("[data-item]")?.getAttribute("data-item") ?? undefined),
       );
@@ -604,7 +645,10 @@ export function DrawingPlane({
     if (offset) drafts.push(offset);
   }
   const windowBox = tool === "stretch" && points.length === 1 ? [pixel(points[0]), pixel(cursor)] : box;
-  const readout = dynamicReadout(tool, points, cursor, target);
+  const readout =
+    viewBase && hover
+      ? dynamicReadout("move", [viewBase], cursor)
+      : dynamicReadout(tool, points, cursor, target);
   const arm = crosshair === 100 ? Math.max(size.x, size.y) : (Math.min(size.x, size.y) * crosshair) / 100;
   const at = pixel(cursor),
     zero = pixel(origin);
@@ -624,7 +668,7 @@ export function DrawingPlane({
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        if (!placingViews && !placeNote) finish();
+        if (!placingViews && !editingNote) finish();
       }}
       onPointerDown={down}
       onPointerMove={move}
@@ -663,7 +707,7 @@ export function DrawingPlane({
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        {underlay}
+        {underlay(zoom / s.scale)}
         {!placingViews && (
           <>
             <SupportTargets views={model.views} supports={pickable} selected={selected} scale={s.scale} />
@@ -673,7 +717,7 @@ export function DrawingPlane({
               model={preview ?? model}
               selected={selected}
               zoom={zoom}
-              placement={placement}
+              placement={placement ?? pendingDimension}
             />
             {pickedPoints.map((p, i) => (
               <circle
@@ -730,7 +774,7 @@ export function DrawingPlane({
         )}
       </g>
       <g pointerEvents="none">
-        {hover && !placingViews && !placeNote && (
+        {hover && !editingNote && (
           <path
             data-crosshair={crosshair}
             stroke="#345e81"

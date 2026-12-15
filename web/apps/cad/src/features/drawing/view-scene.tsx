@@ -4,7 +4,13 @@ import { memo, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { type Drawing, type DrawingView, viewKey, projectionInk } from "./model";
-import { type Projection, projectionBounds, projectionPaths, type Direction } from "./projection";
+import {
+  directions as viewDirections,
+  type Projection,
+  projectionBounds,
+  projectionPaths,
+  type Direction,
+} from "./projection";
 import { graphics, path } from "./vectors";
 
 export function usePartHead(id?: string) {
@@ -37,7 +43,7 @@ export function useProjections(root?: Drawing) {
     queries: directions.map((dir) => projectionQuery(first!.partId, first!.revisionId, dir)),
   });
   const get = (key: Direction) => results.find((r) => !r.isError && r.data?.direction === key)?.data;
-  const data = [get("FRONT"), get("TOP"), get("LEFT"), get("BOTTOM"), get("RIGHT"), get("BACK")];
+  const data = (Object.keys(viewDirections) as Direction[]).map(get);
   const projections = useMemo(() => {
     const map = new Map<Direction, Projection>();
     for (const p of data) if (p) map.set(p.direction, p);
