@@ -151,21 +151,6 @@
       "implementation": "handler"
     },
     {
-      "id": "drawing.layout",
-      "name": "调整视图",
-      "helpText": "拖动、缩放或旋转视图。",
-      "iconKey": "move",
-      "repeatable": false,
-      "visibleWhen": {
-        "fact": "targetType",
-        "equals": "DRAWING"
-      },
-      "enabledWhen": {
-        "all": []
-      },
-      "implementation": "handler"
-    },
-    {
       "id": "drawing.line",
       "name": "直线",
       "helpText": "指定起点与终点，可连续绘制。",
@@ -319,6 +304,36 @@
       "id": "drawing.constraint.coincident",
       "name": "重合",
       "helpText": "依次选择要重合的端点、点或圆心。",
+      "iconKey": "coincident",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.point_on_object",
+      "name": "点在对象上",
+      "helpText": "选择点，再选择直线、圆或圆弧。",
+      "iconKey": "coincident",
+      "repeatable": false,
+      "visibleWhen": {
+        "fact": "targetType",
+        "equals": "DRAWING"
+      },
+      "enabledWhen": {
+        "all": []
+      },
+      "implementation": "handler"
+    },
+    {
+      "id": "drawing.constraint.midpoint",
+      "name": "中点",
+      "helpText": "选择点，再选择直线。",
       "iconKey": "coincident",
       "repeatable": false,
       "visibleWhen": {
@@ -8032,11 +8047,6 @@
           "commandId": "drawing.project",
           "groupKey": "primary",
           "order": 0
-        },
-        {
-          "commandId": "drawing.layout",
-          "groupKey": "primary",
-          "order": 10
         }
       ]
     },
@@ -8124,6 +8134,16 @@
           "commandId": "drawing.constraint.coincident",
           "groupKey": "primary",
           "order": 50
+        },
+        {
+          "commandId": "drawing.constraint.point_on_object",
+          "groupKey": "primary",
+          "order": 52
+        },
+        {
+          "commandId": "drawing.constraint.midpoint",
+          "groupKey": "primary",
+          "order": 54
         },
         {
           "commandId": "drawing.constraint.concentric",

@@ -1,5 +1,6 @@
 import { measurement } from "./measure";
 import {
+  projectionOwner,
   detachedItems,
   type Drawing,
   type Entity,
@@ -19,8 +20,17 @@ import {
   tau,
 } from "./model";
 
-export type Stroke = { start: Point; end: Point; controls?: [Point, Point] };
-export type Mark = { strokes: Stroke[]; text?: { position: Point; value: string; size: number } };
+export type Stroke = {
+  start: Point;
+  end: Point;
+  arc?: { center: Point; radius: number; startAngle: number; endAngle: number };
+  controls?: [Point, Point];
+};
+export type Mark = {
+  strokes: Stroke[];
+  alignment?: Stroke[];
+  text?: { position: Point; value: string; size: number };
+};
 export type Graphic = { detached?: boolean; id: string; layer: Layer; mark: Mark };
 
 function curve(center: Point, r: number, start: number, sweep: number): Stroke[] {
@@ -45,7 +55,12 @@ export function entityMark(e: Entity, scale: number): Mark {
 export function dimensionMark(source: Entity, d: Dimension, scale: number, second?: Entity): Mark {
   const e = measurement(source, d, second);
   if (!e) return { strokes: [] };
+  const local = source.sourceScale && (!second || projectionOwner(source.id) === projectionOwner(second.id));
+  const paper = !local && (source.sourceScale || second?.sourceScale);
+  const length = (n: number) =>
+    fmt(n * (local ? scale / source.sourceScale! : paper ? scale : 1)) + (paper ? " (P)" : "");
   const strokes: Stroke[] = [];
+  let alignment: Stroke[] | undefined;
   const u = 1 / scale,
     size = 3.5 * u;
   const line = (start: Point, end: Point) => strokes.push({ start, end });
@@ -58,7 +73,7 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
   let value = "",
     position = d.position;
   if (e.kind === "ANGLE") {
-    value = fmt((e.sweep * 180) / Math.PI) + "°";
+    value = fmt((e.sweep * 180) / Math.PI) + "°" + (paper ? " (P)" : "");
     const r = Math.max(6 * u, distance(position, e.center));
     const at = (t: number, radius = r) => add(e.center, polar(radius, t));
     const mid = e.start + e.sweep / 2;
@@ -70,6 +85,14 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
       line(e.ends[i], at(t, r + 1.6 * u));
       arrow(at(t), polar((i ? -1 : 1) * (outside ? -1 : 1), t + Math.PI / 2));
     }
+    alignment = [
+      ...strokes,
+      {
+        start: at(e.start),
+        end: at(e.start + e.sweep),
+        arc: { center: e.center, radius: r, startAngle: e.start, endAngle: e.start + e.sweep },
+      },
+    ];
     for (const a of [e.start, mid + gap]) strokes.push(...curve(e.center, r, a, e.sweep / 2 - gap));
   } else if (e.kind === "LINE") {
     const axis = unit(sub(e.end, e.start)),
@@ -79,7 +102,7 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
       shift = mul(n, off);
     const a = add(e.start, shift),
       b = add(e.end, shift);
-    value = fmt(len);
+    value = length(len);
     const along = cross(sub(position, a), n);
     const gap = u * (1.1 * value.length + 1.1);
     const left = along - gap,
@@ -97,6 +120,7 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
     arrow(b, mul(axis, outside ? 1 : -1));
     const min = Math.min(outside ? -4 * u : 0, left),
       max = Math.max(len + (outside ? 4 * u : 0), right);
+    alignment = [...strokes, { start: a, end: b }];
     if (left > min) line(at(min), at(left));
     if (right < max) line(at(right), at(max));
   } else {
@@ -107,12 +131,13 @@ export function dimensionMark(source: Entity, d: Dimension, scale: number, secon
     }
     const p = add(e.center, mul(dir, e.radius)),
       leader = unit(sub(position, p));
-    value = (d.kind === "DIAMETER" ? "Ø" : "R") + fmt(e.radius * (d.kind === "DIAMETER" ? 2 : 1));
+    value = (d.kind === "DIAMETER" ? "Ø" : "R") + length(e.radius * (d.kind === "DIAMETER" ? 2 : 1));
     arrow(p, leader);
     const gap = u * (1.1 * value.length + 1);
+    alignment = [...strokes, { start: p, end: position }];
     if (distance(p, position) > gap) line(p, sub(position, mul(leader, gap)));
   }
-  return { strokes, text: { position, size, value } };
+  return { strokes, alignment, text: { position, size, value } };
 }
 export function graphics(m: Drawing, supports: Entity[] = []): Graphic[] {
   const layers = new Map(m.layers.filter((l) => !l.hidden).map((l) => [l.id, l]));

@@ -7,7 +7,13 @@ import { useOperationFailureNotification } from "../../cad/command/operation-fee
 import { RotateLeftOutlined, RotateRightOutlined } from "@ant-design/icons";
 import { useQueries } from "@tanstack/react-query";
 import { projectionQuery, Views, usePartHead, useProjections } from "./view-scene";
-import { directions, projectionLayout, projectionBounds, type Projection, type Direction } from "./projection";
+import {
+  directions,
+  projectionLayout,
+  projectionBounds,
+  type Projection,
+  type Direction,
+} from "./projection";
 import { paper, newId, rotated, add, sub, mul, type DrawingView, type Drawing, type Point } from "./model";
 
 type Props = {
@@ -18,8 +24,6 @@ type Props = {
   place: (views: DrawingView[], id: string, notes: PaperNote[]) => void;
   busy: boolean;
   partID?: string;
-  editing: boolean;
-  selectedID?: string;
 };
 type Draft = Pick<DrawingView, "position" | "scale" | "showHidden" | "rotation">;
 type Drag = { pointer: number; start: Point; view: DrawingView };
@@ -36,19 +40,9 @@ function bounds(v: DrawingView, p: Projection) {
   return { center, w: (c * b.width + s * b.height) * v.scale, h: (s * b.width + c * b.height) * v.scale };
 }
 
-export function ProjectionPreview({
-  model,
-  sourceRevision,
-  snap,
-  close,
-  place,
-  busy,
-  partID,
-  editing,
-  selectedID,
-}: Props) {
+export function ProjectionPreview({ model, sourceRevision, snap, close, place, busy, partID }: Props) {
   const [mode, setMode] = useState<Direction | "THREE">("FRONT");
-  const [selected, select] = useState(editing ? selectedID : undefined);
+  const [selected, select] = useState<string>();
   const [patches, update] = useState<Record<string, Draft>>({});
   const [ids] = useState(() => [newId(), newId(), newId()]);
   const [noteIDs] = useState(() => [newId(), newId(), newId()]);
@@ -59,34 +53,29 @@ export function ProjectionPreview({
   const head = usePartHead(first?.partId ?? partID);
   const revision = sourceRevision ?? first?.revisionId ?? head.data?.versionId;
   const previous = useProjections(model);
-  const requested: Direction[] = editing ? [] : mode === "THREE" ? ["FRONT", "TOP", "LEFT"] : [mode];
+  const requested: Direction[] = mode === "THREE" ? ["FRONT", "TOP", "LEFT"] : [mode];
   const queries = useQueries({
     queries: partID && revision ? requested.map((dir) => projectionQuery(partID, revision, dir)) : [],
   });
   const projections = new Map(previous.projections);
   for (const q of queries) if (q.data) projections.set(q.data.direction, q.data);
-  const failure = previous.error ?? queries.find((q) => q.isError) ?? (!first && head.isError ? head : undefined);
+  const failure =
+    previous.error ?? queries.find((q) => q.isError) ?? (!first && head.isError ? head : undefined);
   const ready = !failure && !previous.loading && requested.every((dir) => projections.has(dir));
   const extra = ready ? requested.map((dir) => projections.get(dir)!) : [];
   const initial = projectionLayout(extra, model.sheet, model.sheet.scale);
-  const drafts: DrawingView[] = editing
-    ? (model.views ?? [])
-    : initial.map(({ x, y, center }, i) => ({
-        id: ids[i],
-        partId: partID!,
-        revisionId: revision!,
-        direction: extra[i].direction,
-        position: { x: x - width / 2, y: height / 2 - y },
-        origin: center,
-        scale: model.sheet.scale,
-        showHidden: true,
-        entities: [],
-        dimensions: [],
-        constraints: [],
-        links: [],
-      }));
+  const drafts: DrawingView[] = initial.map(({ x, y, center }, i) => ({
+    id: ids[i],
+    partId: partID!,
+    revisionId: revision!,
+    direction: extra[i].direction,
+    position: { x: x - width / 2, y: height / 2 - y },
+    origin: center,
+    scale: model.sheet.scale,
+    showHidden: true,
+  }));
   const views = drafts.map((v) => ({ ...v, ...patches[v.id] }));
-  const all = editing ? views : [...(model.views ?? []), ...views];
+  const all = [...(model.views ?? []), ...views];
   const active = views.find((v) => v.id === selected) ?? views[0];
   const boxes = views.flatMap((v) => {
     const p = projections.get(v.direction);
@@ -94,11 +83,9 @@ export function ProjectionPreview({
   });
   useOperationFailureNotification(failure?.error, "生成投影", { retry: () => void failure?.refetch() });
   const labels = boxes.flatMap(({ v, center, h }, i) => {
-    const previous = model.sheet.notes?.find((n) => n.scaleFor === v.id);
-    if (editing && !previous) return [];
     return [
       {
-        id: previous?.id ?? noteIDs[i],
+        id: noteIDs[i],
         scaleFor: v.id,
         text: v.scale >= 1 ? fmt(v.scale) + ":1" : "1:" + fmt(1 / v.scale),
         align: "center" as const,
@@ -107,7 +94,7 @@ export function ProjectionPreview({
       },
     ];
   });
-  const notes = [...(model.sheet.notes ?? []).filter((n) => !labels.some((l) => l.id === n.id)), ...labels];
+  const notes = [...(model.sheet.notes ?? []), ...labels];
   function locate(e: PointerEvent<SVGRectElement>, v: DrawingView, raw: Point) {
     const matrix = e.currentTarget.getScreenCTM()!;
     const tolerance = 7 / Math.hypot(matrix.a, matrix.b);
@@ -153,11 +140,11 @@ export function ProjectionPreview({
         id="drawing-view"
         width={300}
         placement="left"
-        title={editing ? "调整视图" : "放置投影"}
+        title={"放置投影"}
         onClose={() => {
           if (!busy) close();
         }}
-        confirmText={editing ? "应用" : "放置视图"}
+        confirmText={"放置视图"}
         confirmLoading={busy}
         confirmDisabled={!ready || !active || all.length > 12 || busy}
         onConfirm={() => {
@@ -169,22 +156,20 @@ export function ProjectionPreview({
             <strong className="drawing-part-title" title={head.data?.name}>
               {head.data?.name ?? "来源零件"}
             </strong>
-            {!editing && (
-              <Radio.Group
-                className="projection-directions"
-                optionType="button"
-                value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value);
-                  update({});
-                  select(undefined);
-                }}
-                options={[
-                  ...Object.entries(directions).map(([value, label]) => ({ value, label })),
-                  { label: "三视图", value: "THREE", disabled: (model.views?.length ?? 0) > 9 },
-                ]}
-              />
-            )}
+            <Radio.Group
+              className="projection-directions"
+              optionType="button"
+              value={mode}
+              onChange={(e) => {
+                setMode(e.target.value);
+                update({});
+                select(undefined);
+              }}
+              options={[
+                ...Object.entries(directions).map(([value, label]) => ({ value, label })),
+                { label: "三视图", value: "THREE", disabled: (model.views?.length ?? 0) > 9 },
+              ]}
+            />
             {views.length > 1 && (
               <div className="view-tabs">
                 {views.map((v, i) => (
@@ -227,7 +212,9 @@ export function ProjectionPreview({
                       <InputNumber
                         aria-label={"视图位置 " + k.toUpperCase()}
                         value={Number(active.position[k].toFixed(3))}
-                        onChange={(x) => x !== null && patch(active, { position: { ...active.position, [k]: x } })}
+                        onChange={(x) =>
+                          x !== null && patch(active, { position: { ...active.position, [k]: x } })
+                        }
                       />
                     </div>
                   ))}
@@ -328,7 +315,8 @@ export function ProjectionPreview({
               }}
               onPointerMove={(e) => {
                 const d = drag.current;
-                if (d?.pointer === e.pointerId) locate(e, d.view, add(d.view.position, sub(point(e), d.start)));
+                if (d?.pointer === e.pointerId)
+                  locate(e, d.view, add(d.view.position, sub(point(e), d.start)));
               }}
               onPointerUp={(e) => {
                 if (drag.current?.pointer === e.pointerId) {
@@ -342,7 +330,9 @@ export function ProjectionPreview({
                 e.stopPropagation();
                 if (!e.deltaY || drag.current) return;
                 const scale =
-                  e.deltaY < 0 ? scales.find((x) => x > v.scale) : [...scales].reverse().find((x) => x < v.scale);
+                  e.deltaY < 0
+                    ? scales.find((x) => x > v.scale)
+                    : [...scales].reverse().find((x) => x < v.scale);
                 if (scale) patch(v, { scale });
               }}
             />

@@ -235,20 +235,98 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	if visibleLines != 4 || hiddenLines != 4 {
 		t.Fatal("side projection", visibleLines, hiddenLines)
 	}
+	t.Run("CrossInstanceConstraints", func(t *testing.T) {
+		doc, err := s.CreateDocument(ctx, CreateDocumentRequest{Type: "DRAWING", ActorID: f.actor, RequestID: uuid.NewString(), Name: "Sheet-" + uuid.NewString(), MountPartID: f.documentID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var edge string
+		for _, c := range side.Curves {
+			if c.SupportID != "" && c.Kind == "LINE" && !c.Hidden {
+				edge = c.SupportID
+				break
+			}
+		}
+		if edge == "" {
+			t.Fatal("missing stable top edge")
+		}
+		a, b := supportKey("front", support(projection, true)), supportKey("top", edge)
+		page := &doc.Drawing.Sheets[0]
+		page.Views = []DrawingView{
+			{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: 1},
+			{ID: "top", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "TOP", Scale: .5, Rotation: math.Pi / 2, Position: SketchPoint2{X: 60, Y: 50}},
+		}
+		page.Entities = []DrawingEntity{{ID: "bridge", Kind: "LINE", LayerID: "detail", Start: &SketchPoint2{X: 10}, End: &SketchPoint2{X: 58, Y: 42}}}
+		page.Constraints = []DrawingConstraint{
+			{ID: "center", Kind: "COINCIDENT", References: []DrawingReference{{"bridge", "START"}, {a, "CENTER"}}},
+			{ID: "middle", Kind: "MIDPOINT", References: []DrawingReference{{"bridge", "END"}, {b, "WHOLE"}}},
+		}
+		page.Dimensions = []DrawingDimension{{ID: "gap", EntityID: a, Anchor: "CENTER", SecondID: b, SecondAnchor: "MID", Kind: "DISTANCE", LayerID: "annotation", Position: SketchPoint2{X: 70}}}
+		apply := func() {
+			t.Helper()
+			doc, err = s.ApplyCommand(ctx, doc.Document.ID, CommandRequest{Type: "EDIT_DRAWING", VersionID: doc.Document.VersionID, ActorID: f.actor, RequestID: uuid.NewString(), Drawing: doc.Drawing})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page = &doc.Drawing.Sheets[0]
+			shapes := page.supports(map[string]*PartProjection{"FRONT": &projection, "TOP": &side})
+			line := page.Entities[0]
+			want := anchorPoint(shapes[b], "MID")
+			if math.Hypot(line.End.X-want.X, line.End.Y-want.Y) > 1e-6 || math.Hypot(line.Start.X-12, line.Start.Y) > 1e-6 {
+				t.Fatalf("line %+v -> %+v expected midpoint %+v", line.Start, line.End, want)
+			}
+			if len(page.Entities) != 1 || len(page.Constraints) != 2 || len(page.Dimensions) != 1 {
+				t.Fatal("temporary geometry persisted")
+			}
+		}
+		apply()
+		page.Views[1].Position.X += 20
+		apply()
+		data, err := s.DrawingThumbnail(ctx, doc.Document.ID, doc.Document.VersionID, f.actor)
+		if err != nil || len(data) < 1024 {
+			t.Fatalf("cover %d %v", len(data), err)
+		}
+		// Moving a constrained local object alone must not partially change it.
+		wrong := *page
+		wrong.Entities = append([]DrawingEntity(nil), page.Entities...)
+		wrong.Entities[0].Start = &SketchPoint2{X: 9}
+		bad := drawingBook(wrong)
+		if _, err := s.ApplyCommand(ctx, doc.Document.ID, CommandRequest{Type: "EDIT_DRAWING", VersionID: doc.Document.VersionID, ActorID: f.actor, RequestID: uuid.NewString(), Drawing: &bad}); err == nil || !strings.Contains(err.Error(), "DRAWING_TRANSFORM_CONFLICT") {
+			t.Fatal("partial transform", err)
+		}
+		page.Constraints[1].Kind = "POINT_ON_OBJECT"
+		apply()
+		shapes := page.supports(map[string]*PartProjection{"FRONT": &projection, "TOP": &side})
+		boundary := shapes[b]
+		page.Entities = append(page.Entities, DrawingEntity{ID: "parallel", Kind: "LINE", LayerID: "detail", Start: &SketchPoint2{}, End: &SketchPoint2{X: 12, Y: 14}})
+		page.Constraints = append(page.Constraints, DrawingConstraint{ID: "parallel-to-top", Kind: "PARALLEL", References: []DrawingReference{{b, "WHOLE"}, {"parallel", "WHOLE"}}})
+		doc, err = s.ApplyCommand(ctx, doc.Document.ID, CommandRequest{Type: "EDIT_DRAWING", VersionID: doc.Document.VersionID, ActorID: f.actor, RequestID: uuid.NewString(), Drawing: doc.Drawing})
+		if err != nil {
+			t.Fatal(err)
+		}
+		solved := doc.Drawing.Sheets[0].Entities[1]
+		if math.Abs((solved.End.X-solved.Start.X)*(boundary.End.Y-boundary.Start.Y)-(solved.End.Y-solved.Start.Y)*(boundary.End.X-boundary.Start.X)) > 1e-5 {
+			t.Fatal("not parallel to projection")
+		}
+		if len(doc.Drawing.Sheets[0].Entities) != 2 {
+			t.Fatal("solver construction edge leaked")
+		}
+	})
 	ref := support(projection, true)
 	gap, dia := 2., 30.
-	sheet.Drawing.Sheets[0].Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: .5,
-		Entities:    []DrawingEntity{{ID: "stock", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 12}, {ID: "rim", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 15}},
-		Dimensions:  []DrawingDimension{{ID: "bore", EntityID: ref, Kind: "DIAMETER", LayerID: "annotation", Position: SketchPoint2{40, 30}}},
-		Constraints: []DrawingConstraint{{ID: "size", Kind: "DIAMETER", Value: &dia, References: []DrawingReference{{EntityID: "rim", SubElement: "WHOLE"}}}},
-		Links:       []DrawingLink{{ID: "a", EntityID: "stock", SupportID: ref, Gap: &gap}, {ID: "b", EntityID: "rim", SupportID: ref}}}}
-	front := &sheet.Drawing.Sheets[0].Views[0]
-	left := support(projection, false)
+	front := &sheet.Drawing.Sheets[0]
+	front.Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: 1}}
+	front.Entities = []DrawingEntity{{ID: "stock", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 12}, {ID: "rim", Kind: "CIRCLE", LayerID: "detail", Center: &SketchPoint2{}, Radius: 15}}
+	ref = supportKey("front", ref)
+	front.Dimensions = []DrawingDimension{{ID: "bore", EntityID: ref, Kind: "DIAMETER", LayerID: "annotation", Position: SketchPoint2{40, 30}}}
+	front.Constraints = []DrawingConstraint{{ID: "size", Kind: "DIAMETER", Value: &dia, References: []DrawingReference{{EntityID: "rim", SubElement: "WHOLE"}}}}
+	front.Links = []DrawingLink{{ID: "a", EntityID: "stock", SupportID: ref, Gap: &gap}, {ID: "b", EntityID: "rim", SupportID: ref}}
+	left := supportKey("front", support(projection, false))
 	front.Dimensions = append(front.Dimensions,
 		DrawingDimension{ID: "pitch", EntityID: ref, Anchor: "CENTER", SecondID: left, SecondAnchor: "CENTER", Kind: "DISTANCE", LayerID: "annotation", Position: SketchPoint2{0, -35}},
 		DrawingDimension{ID: "outer", EntityID: ref, Anchor: "QUAD_E", SecondID: left, SecondAnchor: "CENTER", Kind: "X", LayerID: "annotation", Position: SketchPoint2{0, -45}},
 	)
-	checkPitch := func(v DrawingView, p PartProjection, outer string) {
+	checkPitch := func(v DrawingModel, p PartProjection, outer string) {
 		t.Helper()
 		if len(v.Dimensions) != 3 {
 			t.Fatal("missing dimensions", v.Dimensions)
@@ -258,8 +336,9 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 			if dim.ID == "outer" {
 				want = outer
 			}
-			result, err := drawingMeasure(dim, p.shapes[dim.EntityID], p.shapes[dim.SecondID])
-			if err != nil || dimensionLayout(dim, result, v.Scale).text != want {
+			shapes := v.supports(map[string]*PartProjection{"FRONT": &p})
+			result, err := drawingMeasure(dim, shapes[dim.EntityID], shapes[dim.SecondID])
+			if err != nil || dimensionLayout(dim, result, v.Sheet.Scale).text != want {
 				t.Fatalf("expected %s: %+v (%v)", want, dim, err)
 			}
 		}
@@ -269,14 +348,13 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	// independent, but both pages must update against one source snapshot.
 	second := newDrawing()
 	second.ID, second.Name = "detail-page", "Detail"
-	second.Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: 1,
-		Entities:    []DrawingEntity{{ID: "leader", LayerID: "detail", Kind: "LINE", Start: &SketchPoint2{}, End: &SketchPoint2{X: 26, Y: 2}}},
-		Dimensions:  []DrawingDimension{},
-		Constraints: []DrawingConstraint{{ID: "h", Kind: "HORIZONTAL", References: []DrawingReference{{"leader", "WHOLE"}}}},
-		Links:       []DrawingLink{{ID: "pin", EntityID: "leader", SupportID: ref, Anchor: "CENTER", End: "START"}}}}
+	second.Views = []DrawingView{{ID: "front", PartID: f.documentID, RevisionID: snap.RevisionID, Direction: "FRONT", Scale: 1}}
+	second.Entities = []DrawingEntity{{ID: "leader", Kind: "LINE", LayerID: "detail", Start: &SketchPoint2{}, End: &SketchPoint2{X: 26, Y: 2}}}
+	second.Constraints = []DrawingConstraint{{ID: "h", Kind: "HORIZONTAL", References: []DrawingReference{{"leader", "WHOLE"}}}}
+	second.Links = []DrawingLink{{ID: "pin", EntityID: "leader", SupportID: ref, Anchor: "CENTER", End: "START"}}
 	sheet.Drawing.Sheets = append(sheet.Drawing.Sheets, second)
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", Drawing: sheet.Drawing})
-	leader := sheet.Drawing.Sheets[1].Views[0].Entities[0]
+	leader := sheet.Drawing.Sheets[1].Entities[0]
 	if math.Abs(leader.Start.X-12) > 1e-6 || math.Abs(leader.End.Y-leader.Start.Y) > 1e-6 {
 		t.Fatal("line pin and relation", *leader.Start, *leader.End)
 	}
@@ -287,6 +365,9 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	}
 	if _, _, e := s.DrawingExport(ctx, id, baseline, "DXF", outsider); e == nil {
 		t.Fatal("exported projected definition without source access")
+	}
+	if _, e := s.DrawingThumbnail(ctx, id, baseline, outsider); e == nil {
+		t.Fatal("rendered thumbnail without source access")
 	}
 	// A neighbouring hole must never substitute for the removed profile.
 	resolve := func(v DocumentView) modelcore.SelectionResolution {
@@ -358,7 +439,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	if out.DrawingDigest == "" || len(out.DrawingIssues) > 0 {
 		t.Fatal(out.DrawingIssues)
 	}
-	detail := out.Drawing.Sheets[0].Views[0]
+	detail := out.Drawing.Sheets[0]
 	checkPitch(detail, current, "42")
 	if math.Abs(detail.Entities[0].Radius-14) > 1e-6 || math.Abs(detail.Entities[1].Radius-15) > 1e-6 {
 		t.Fatal("wrong allowance or diameter", detail)
@@ -369,7 +450,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		t.Fatal("accepted view differs")
 	}
 	sheet = command(CommandRequest{Type: "UNDO"})
-	if sheet.Drawing.Sheets[0].Views[0].RevisionID != snap.RevisionID || sheet.Drawing.Sheets[0].Views[0].Entities[0].Radius != 12 {
+	if sheet.Drawing.Sheets[0].Views[0].RevisionID != snap.RevisionID || sheet.Drawing.Sheets[0].Entities[0].Radius != 12 {
 		t.Fatal("undo")
 	}
 	sheet = command(CommandRequest{Type: "REDO"})
@@ -414,7 +495,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	}
 	update.Digest = broken.DrawingDigest
 	sheet = command(CommandRequest{Type: "EDIT_DRAWING", DrawingUpdate: update})
-	detached := sheet.Drawing.Sheets[0].Views[0]
+	detached := sheet.Drawing.Sheets[0]
 	if len(detached.Dimensions) != 3 {
 		t.Fatal("lost measurement snapshot", detached.Dimensions)
 	}
@@ -423,7 +504,7 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 			t.Fatal("bore measurement not detached", d)
 		}
 	}
-	if v := sheet.Drawing.Sheets[1].Views[0]; !v.Links[0].Detached || v.RevisionID != removed.Document.VersionID || math.Abs(v.Entities[0].Start.X-12) > 1e-6 {
+	if v := sheet.Drawing.Sheets[1]; !v.Links[0].Detached || v.Views[0].RevisionID != removed.Document.VersionID || math.Abs(v.Entities[0].Start.X-12) > 1e-6 {
 		t.Fatal("second sheet lost line", v)
 	}
 	if !detached.Links[0].Detached || detached.Entities[0].Center.X < 0 || len(detached.Dimensions[0].Frozen) == 0 {
@@ -453,11 +534,11 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 		}
 	}
 	sheet = command(CommandRequest{Type: "UNDO"})
-	if sheet.Drawing.Sheets[0].Views[0].Links[0].Detached || sheet.Drawing.Sheets[1].Views[0].Links[0].Detached {
+	if sheet.Drawing.Sheets[0].Links[0].Detached || sheet.Drawing.Sheets[1].Links[0].Detached {
 		t.Fatal("undo lost association")
 	}
 	sheet = command(CommandRequest{Type: "REDO"})
-	if !reflect.DeepEqual(sheet.Drawing.Sheets[0].Views[0], detached) {
+	if !reflect.DeepEqual(sheet.Drawing.Sheets[0], detached) {
 		t.Fatal("redo rebound reference")
 	}
 	unmount := DrawingMountCommand{RequestID: uuid.NewString(), DrawingID: id}
@@ -510,16 +591,20 @@ func TestDrawingCylinderSilhouetteDistance(t *testing.T) {
 	if len(refs) != 2 || old.branches[refs[0]] == old.branches[refs[1]] {
 		t.Fatalf("missing branches %v %+v", old.branches, old.Curves)
 	}
-	v := DrawingView{ID: "side", PartID: f.documentID, Direction: "TOP", Scale: 1, RevisionID: part.Document.VersionID, Dimensions: []DrawingDimension{{ID: "width", Kind: "DISTANCE", LayerID: "annotation", EntityID: refs[0], SecondID: refs[1], Position: SketchPoint2{0, 22}}}}
+	v := newDrawing()
+	v.Views = []DrawingView{{ID: "side", PartID: f.documentID, Direction: "TOP", Scale: 1, RevisionID: part.Document.VersionID}}
+	v.Dimensions = []DrawingDimension{{ID: "width", Kind: "DISTANCE", LayerID: "annotation", EntityID: supportKey("side", refs[0]), SecondID: supportKey("side", refs[1]), Position: SketchPoint2{0, 22}}}
 	r = 13
 	changed := f.edit(SketchOperation{Type: "UPDATE_CONSTRAINT_VALUE", ConstraintID: driver, Value: &r})
 	next := project(changed, "TOP")
-	issues, err := f.service.retargetDrawing(f.ctx, &v, &old, &next)
+	previous, current := map[string]*PartProjection{"TOP": &old}, map[string]*PartProjection{"TOP": &next}
+	issues, err := f.service.retargetDrawing(f.ctx, v, &v, previous, current, v.supports(previous), v.supports(current))
 	if err != nil || len(issues) != 0 {
 		t.Fatal(issues, err)
 	}
 	dim := v.Dimensions[0]
-	e, err := drawingMeasure(dim, next.shapes[dim.EntityID], next.shapes[dim.SecondID])
+	shapes := v.supports(map[string]*PartProjection{"TOP": &next})
+	e, err := drawingMeasure(dim, shapes[dim.EntityID], shapes[dim.SecondID])
 	if err != nil || math.Abs(math.Hypot(e.End.X-e.Start.X, e.End.Y-e.Start.Y)-26) > 1e-6 {
 		t.Fatal("wrong diameter", e, err)
 	}

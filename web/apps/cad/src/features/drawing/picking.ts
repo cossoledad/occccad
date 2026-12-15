@@ -17,6 +17,8 @@ import {
   cross,
   onCircle,
   origin,
+  rotated,
+  objectKey,
 } from "./model";
 
 function onArc(e: Round, p: Point) {
@@ -78,7 +80,12 @@ function near(e: Entity, p: Point, r: number) {
 }
 // The coincidence solver currently accepts line ends, explicit points and centres.
 // Never advertise a midpoint or quadrant and then constrain an unrelated end.
-export function constraintSnap(entities: Entity[], p: Point, r: number, preferred?: string): SnapHit | undefined {
+export function constraintSnap(
+  entities: Entity[],
+  p: Point,
+  r: number,
+  preferred?: string,
+): SnapHit | undefined {
   let best: SnapHit | undefined;
   const offer = (entityId: string, point: Point, label: string) => {
     const d = distance(p, point);
@@ -105,7 +112,7 @@ export function anchorPosition(e: Entity, role: AnchorRole): Point | undefined {
       return e.id.startsWith("projected-") ? undefined : role === "START" ? e.start : e.end;
     if (!["X_MIN", "X_MAX", "Y_MIN", "Y_MAX"].includes(role)) return;
     const axis = role.startsWith("X") ? "x" : "y",
-      delta = e.start[axis] - e.end[axis];
+      delta = rotated(sub(e.start, e.end), -(e.basis ?? 0))[axis];
     if (Math.abs(delta) < 1e-7) return;
     return delta < 0 === role.endsWith("MIN") ? e.start : e.end;
   }
@@ -113,7 +120,7 @@ export function anchorPosition(e: Entity, role: AnchorRole): Point | undefined {
   if (e.kind === "ARC" && (role === "ARC_START" || role === "ARC_END"))
     return onCircle(e, role === "ARC_START" ? e.startAngle : e.endAngle);
   if (role in quadrants) {
-    const q = onCircle(e, quadrants[role as keyof typeof quadrants]);
+    const q = onCircle(e, quadrants[role as keyof typeof quadrants] + (e.basis ?? 0));
     if (onArc(e, q)) return q;
   }
 }
@@ -166,66 +173,146 @@ export type SnapHit = {
   label: string;
   supportId?: string;
   anchor?: string;
-  owner?: string;
+  direction?: Point;
 };
 export function lineRole(e: Line, start: boolean): AnchorRole {
-  const axis = Math.abs(e.end.x - e.start.x) >= Math.abs(e.end.y - e.start.y) ? "x" : "y";
-  return (axis.toUpperCase() + (e.start[axis] < e.end[axis] === start ? "_MIN" : "_MAX")) as AnchorRole;
+  const d = rotated(sub(e.end, e.start), -(e.basis ?? 0));
+  const axis = Math.abs(d.x) >= Math.abs(d.y) ? "x" : "y";
+  return (axis.toUpperCase() + (d[axis] > 0 === start ? "_MIN" : "_MAX")) as AnchorRole;
 }
-export function snapPoint(entities: Entity[], p: Point, r: number, draft: Point[] = [], includeOrigin = true) {
-  let best: SnapHit | undefined;
-  const candidate = (q: Point, label: string, e?: Entity, anchor?: string) => {
+function foot(e: Line, p: Point) {
+  const v = sub(e.end, e.start),
+    square = v.x * v.x + v.y * v.y;
+  if (!square) return;
+  const t = cross(sub(p, e.start), normal(v)) / square;
+  if (t >= 0 && t <= 1) return add(e.start, mul(v, t));
+}
+// The wide pick path of an arrowhead must not mask the actual measured edge.
+export function closestEdge(entities: Entity[], p: Point, tolerance: number) {
+  let result: string | undefined;
+  for (const e of entities) {
+    if (e.kind === "POINT" || !near(e, p, tolerance)) continue;
+    const q = e.kind === "LINE" ? foot(e, p) : onCircle(e, angle(sub(p, e.center)));
+    if (!q || (e.kind !== "LINE" && !onArc(e, q))) continue;
     const d = distance(q, p);
-    const supportId = e?.id.startsWith("projected-") ? e.id : undefined;
+    if (d <= tolerance) {
+      tolerance = d;
+      result = e.id;
+    }
+  }
+  return result;
+}
+export function snapPoint(
+  entities: Entity[],
+  p: Point,
+  r: number,
+  draft: Point[] = [],
+  includeOrigin = true,
+  base = draft.at(-1),
+) {
+  let best: SnapHit | undefined,
+    score = Infinity;
+  const candidate = (q: Point, label: string, e?: Entity, anchor?: string, penalty = 0) => {
+    const d = distance(q, p);
+    if (d > r) return;
+    const cost = d + penalty * r;
+    const supportId = anchor && e?.id.startsWith("projected-") ? e.id : undefined;
     if (best?.supportId && supportId && best.supportId !== supportId && distance(q, best.point) < 1e-8) {
       best.supportId = undefined;
       best.anchor = undefined;
       return;
     }
-    if (d < r) {
-      r = d;
-      best = { point: q, label, supportId, anchor: supportId ? anchor : undefined };
+    if (cost < score) {
+      score = cost;
+      best = {
+        point: q,
+        label,
+        supportId,
+        anchor: supportId ? anchor : undefined,
+        direction: e?.kind === "LINE" ? sub(e.end, e.start) : undefined,
+      };
     }
   };
-  const local: Entity[] = [];
+  const local: { entity: Entity; distance: number }[] = [];
   draft.forEach((q) => candidate(q, "端点"));
   for (const e of entities) {
-    if (e.kind === "POINT") candidate(e.point, "点");
-    else if (e.kind === "LINE") {
+    if (e.kind === "POINT") {
+      candidate(e.point, "点");
+      continue;
+    }
+    if (e.kind === "CIRCLE" || e.kind === "ARC") candidate(e.center, "圆心", e, "CENTER");
+    if (!near(e, p, r)) continue;
+    let nearest: Point | undefined;
+    if (e.kind === "LINE") {
       candidate(e.start, "端点", e, lineRole(e, true));
       candidate(e.end, "端点", e, lineRole(e, false));
       candidate(mid(e.start, e.end), "中点", e, "MID");
+      nearest = foot(e, p);
+      const q = base && foot(e, base);
+      if (q && base && distance(q, base) > 1e-8) candidate(q, "垂足");
     } else {
-      candidate(e.center, "圆心", e, "CENTER");
-      if (near(e, p, r))
-        handles(e).forEach((q, i) => {
-          if (e.kind === "ARC" && i < 2) candidate(q, "端点", e, i ? "ARC_END" : "ARC_START");
-          else candidate(q, "象限点");
-        });
+      if (e.kind === "ARC") {
+        candidate(onCircle(e, e.startAngle), "端点", e, "ARC_START");
+        candidate(onCircle(e, e.endAngle), "端点", e, "ARC_END");
+        candidate(onCircle(e, (e.startAngle + e.endAngle) / 2), "弧中点");
+      }
+      for (const t of Object.values(quadrants)) {
+        const q = onCircle(e, t + (e.basis ?? 0));
+        if (onArc(e, q)) candidate(q, "象限点");
+      }
+      nearest = onCircle(e, angle(sub(p, e.center)));
+      if (!onArc(e, nearest)) nearest = undefined;
+      if (base) {
+        const t = angle(sub(base, e.center)),
+          d = distance(e.center, base);
+        if (d > e.radius) {
+          for (const k of [-1, 1]) {
+            const q = onCircle(e, t + k * Math.acos(e.radius / d));
+            if (onArc(e, q)) candidate(q, "切点");
+          }
+        }
+        if (d > 1e-8)
+          for (const a of [t, t + Math.PI]) {
+            const q = onCircle(e, a);
+            if (onArc(e, q) && distance(base, q) > 1e-8) candidate(q, "垂足");
+          }
+      }
     }
-    if (near(e, p, r)) local.push(e);
+    if (nearest) candidate(nearest, "最近点", e, undefined, 0.75);
+    local.push({ entity: e, distance: nearest ? distance(nearest, p) : r });
   }
-  // Restrict pair testing to objects near the cursor and cap dense overlaps.
+  local.sort((a, b) => a.distance - b.distance || a.entity.id.localeCompare(b.entity.id));
   for (let i = 0; i < Math.min(64, local.length); i++)
-    for (let j = 0; j < i; j++) for (const q of intersections(local[i], local[j])) candidate(q, "交点");
+    for (let j = 0; j < i; j++)
+      for (const q of intersections(local[i].entity, local[j].entity)) candidate(q, "交点");
   if (includeOrigin) candidate(origin, "原点");
   return best;
 }
-export function windowSelection(entities: Entity[], a: Point, b: Point) {
-  const left = Math.min(a.x, b.x),
-    right = Math.max(a.x, b.x),
-    low = Math.min(a.y, b.y),
-    high = Math.max(a.y, b.y);
+
+export function windowSelection(entities: Entity[], a: Point, b: Point, tolerance = 1e-8) {
+  const left = Math.min(a.x, b.x) - tolerance,
+    right = Math.max(a.x, b.x) + tolerance,
+    low = Math.min(a.y, b.y) - tolerance,
+    high = Math.max(a.y, b.y) + tolerance;
   const inside = (p: Point) => p.x >= left && p.x <= right && p.y >= low && p.y <= high;
-  const corners = [a, { x: a.x, y: b.y }, b, { x: b.x, y: a.y }];
+  const corners = [
+    { x: left, y: low },
+    { x: left, y: high },
+    { x: right, y: high },
+    { x: right, y: low },
+  ];
   const edges = corners.map(
     (start, i): Line => ({ start, end: corners[(i + 1) % 4], id: "", layerId: "", kind: "LINE" }),
   );
-  return entities
-    .filter((e) =>
-      a.x <= b.x
-        ? handles(e).every(inside)
-        : handles(e).some(inside) || edges.some((l) => intersections(l, e).length > 0),
-    )
-    .map((e) => e.id);
+  const groups = new Map<string, boolean>();
+  const crossing = a.x > b.x;
+  for (const e of entities) {
+    const key = objectKey(e.id);
+    const hit = crossing
+      ? handles(e).some(inside) || edges.some((l) => intersections(l, e).length > 0)
+      : handles(e).every(inside);
+    const prev = groups.get(key);
+    groups.set(key, crossing ? !!prev || hit : prev !== false && hit);
+  }
+  return [...groups].filter(([, hit]) => hit).map(([key]) => key);
 }

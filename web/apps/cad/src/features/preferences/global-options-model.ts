@@ -19,12 +19,12 @@ export type GlobalOptionsSnapshot={
  sceneSettings:SceneSettings;creationDefaults:CreationDefaults;
  solidDisplay:SolidDisplaySettings;referenceVisibility:ReferenceVisibility;gridVisibility:GridVisibility;
  visualPrecision:VisualPrecision;
- navigationProfile:NavigationProfileID;catiaRotationSphereVisible:boolean;captureSettings:CaptureSettings;
+ drawingCrosshair:number; navigationProfile:NavigationProfileID;catiaRotationSphereVisible:boolean;captureSettings:CaptureSettings;
  displayLengthUnit:DisplayLengthUnit;documentLengthUnits:Record<string,DisplayLengthUnit>;
 };
 export function globalOptionsSnapshot(value:GlobalOptionsSnapshot):GlobalOptionsSnapshot {
  return structuredClone({sceneSettings:value.sceneSettings,creationDefaults:value.creationDefaults,solidDisplay:value.solidDisplay,
-  referenceVisibility:value.referenceVisibility,gridVisibility:value.gridVisibility,visualPrecision:value.visualPrecision,navigationProfile:value.navigationProfile,
+  referenceVisibility:value.referenceVisibility,gridVisibility:value.gridVisibility,visualPrecision:value.visualPrecision,drawingCrosshair:value.drawingCrosshair,navigationProfile:value.navigationProfile,
   catiaRotationSphereVisible:value.catiaRotationSphereVisible,captureSettings:value.captureSettings,
   displayLengthUnit:value.displayLengthUnit,documentLengthUnits:value.documentLengthUnits});
 }

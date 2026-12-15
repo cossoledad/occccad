@@ -8,32 +8,24 @@ import (
 	"math"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/occccad/occccad/internal/access"
 	"github.com/occccad/occccad/internal/modelcore"
 )
 
-// Position is a paper-mm offset from sheet centre. Origin, dimensions and
-// supplements are in the Part's projected coordinate system, at true size.
-// A projected-* support is scoped by Part revision and direction and names a
-// unique semantic edge or a cylinder face and silhouette branch. The transient projection reconstructs its
-// PersistentSelection against that exact revision, never against Head.
+// Position is a paper-mm offset from sheet centre. The instance owns
+// placement and source only. Editable objects always belong to the page.
 type DrawingView struct {
-	ID          string              `json:"id"`
-	PartID      string              `json:"partId"`
-	RevisionID  string              `json:"revisionId"`
-	Direction   string              `json:"direction"`
-	Position    SketchPoint2        `json:"position"`
-	Origin      SketchPoint2        `json:"origin"`
-	Rotation    float64             `json:"rotation,omitempty"`
-	Scale       float64             `json:"scale"`
-	ShowHidden  bool                `json:"showHidden"`
-	Entities    []DrawingEntity     `json:"entities"`
-	Dimensions  []DrawingDimension  `json:"dimensions"`
-	Constraints []DrawingConstraint `json:"constraints"`
-	Links       []DrawingLink       `json:"links"`
+	ID         string       `json:"id"`
+	PartID     string       `json:"partId"`
+	RevisionID string       `json:"revisionId"`
+	Direction  string       `json:"direction"`
+	Position   SketchPoint2 `json:"position"`
+	Origin     SketchPoint2 `json:"origin"`
+	Rotation   float64      `json:"rotation,omitempty"`
+	Scale      float64      `json:"scale"`
+	ShowHidden bool         `json:"showHidden"`
 }
 type DrawingLink struct {
 	End       string   `json:"end,omitempty"`
@@ -56,89 +48,68 @@ type DrawingIssue struct {
 	Reason    string `json:"reason"`
 }
 
-func (v DrawingView) detail(m DrawingModel) DrawingModel {
-	d := DrawingModel{SchemaVersion: 1, Sheet: m.Sheet, Layers: m.Layers, Entities: v.Entities, Dimensions: []DrawingDimension{}, Constraints: v.Constraints}
-	d.Sheet.Scale = v.Scale
-	for _, dim := range v.Dimensions {
-		if len(dim.Frozen) == 0 && !projected(dim.EntityID) && !projected(dim.SecondID) {
-			d.Dimensions = append(d.Dimensions, dim)
-		}
-	}
-	return d
+// A support is scoped by its page-local instance, even for repeated views
+// sharing the exact same immutable projection. ':' is reserved in object IDs.
+func supportKey(view, raw string) string { return "projected-" + view + ":" + raw }
+func supportParts(key string) (string, string) {
+	id, raw, _ := strings.Cut(strings.TrimPrefix(key, "projected-"), ":")
+	return id, raw
 }
 func projected(id string) bool { return strings.HasPrefix(id, "projected-") }
-func (m DrawingModel) validateViews() error {
-	if len(m.Views) == 0 {
-		return nil
+func hasProjectionRef(c DrawingConstraint) bool {
+	for _, r := range c.References {
+		if projected(r.EntityID) {
+			return true
+		}
 	}
-	invalid := func(msg string) error { return fmt.Errorf("%w: drawing view %s", ErrValidation, msg) }
+	return false
+}
+func (m DrawingModel) hasView(id string) bool {
+	for _, v := range m.Views {
+		if v.ID == id {
+			return true
+		}
+	}
+	return false
+}
+func (m DrawingModel) validateViews() error {
+	invalid := func() error { return fmt.Errorf("%w: drawing view identity, source or layout", ErrValidation) }
 	if len(m.Views) > 12 {
-		return invalid("limit")
+		return invalid()
 	}
 	ids := map[string]bool{}
-	layers := map[string]bool{}
-	for _, l := range m.Layers {
-		layers[l.ID] = true
-	}
-	n := len(m.Entities) + len(m.Dimensions)
 	for _, v := range m.Views {
-		if !drawingID.MatchString(v.ID) || ids[v.ID] || uuid.Validate(v.PartID) != nil || uuid.Validate(v.RevisionID) != nil || v.PartID != m.Views[0].PartID || v.RevisionID != m.Views[0].RevisionID {
-			return invalid("source or identity")
+		if !drawingID.MatchString(v.ID) || ids[v.ID] || uuid.Validate(v.PartID) != nil || uuid.Validate(v.RevisionID) != nil || v.PartID != m.Views[0].PartID || v.RevisionID != m.Views[0].RevisionID || !(math.Abs(v.Rotation) <= 2*math.Pi) || !(v.Scale >= .001 && v.Scale <= 1000) || !validDrawingPoint(v.Position) || !validDrawingPoint(v.Origin) {
+			return invalid()
 		}
-		ids[v.ID] = true
 		switch v.Direction {
 		case "FRONT", "BACK", "TOP", "BOTTOM", "LEFT", "RIGHT":
 		default:
-			return invalid("direction")
+			return invalid()
 		}
-		if !(math.Abs(v.Rotation) <= 2*math.Pi) || v.Links == nil || !(v.Scale >= .001 && v.Scale <= 1000) || !validDrawingPoint(v.Position) || !validDrawingPoint(v.Origin) || v.Dimensions == nil || len(v.Links) > 256 || len(v.Dimensions) > 5000 {
-			return invalid("layout or size")
-		}
-		n += len(v.Entities) + len(v.Dimensions)
-		if n > 15000 {
-			return invalid("entity limit")
-		}
-		if _, err := v.detail(m).planarInput(); err != nil {
-			return err
-		}
-		used, related := map[string]bool{}, map[string]bool{}
-		for id := range layers {
-			used[id] = true
-		}
-		lines := map[string]bool{}
-		circles := map[string]bool{}
-		for _, e := range v.Entities {
-			if projected(e.ID) {
-				return invalid("reserved identity")
-			}
-			used[e.ID] = true
-			circles[e.ID] = e.Kind == "CIRCLE"
-			lines[e.ID] = e.Kind == "LINE"
-		}
-		for _, c := range v.Constraints {
-			used[c.ID] = true
-		}
-		for _, dim := range v.Dimensions {
-			if projected(dim.ID) || !drawingID.MatchString(dim.ID) || used[dim.ID] || !layers[dim.LayerID] || !validDrawingPoint(dim.Position) {
-				return invalid("dimension")
-			}
-			used[dim.ID] = true
-		}
-		for _, link := range v.Links {
-			key := link.EntityID + ":" + link.End
-			valid := circles[link.EntityID] && link.End == "" && link.Anchor == ""
-			if link.End != "" {
-				valid = lines[link.EntityID] && (link.End == "START" || link.End == "END") && link.Gap == nil && validAnchor(link.Anchor)
-			}
-			if projected(link.ID) || !drawingID.MatchString(link.ID) || used[link.ID] || !valid || related[key] || (!link.Detached && !projected(link.SupportID) || link.Detached && (link.SupportID != "" || link.Gap != nil)) || link.Gap != nil && !(math.Abs(*link.Gap) <= 1e7) {
-				return invalid("projection link")
-			}
-			used[link.ID] = true
-			related[key] = true
-		}
+		ids[v.ID] = true
 	}
 	return nil
 }
+
+func (m DrawingModel) supports(projections map[string]*PartProjection) map[string]DrawingEntity {
+	shapes := map[string]DrawingEntity{}
+	for _, v := range m.Views {
+		proj := projections[v.Direction]
+		if proj == nil {
+			continue
+		}
+		t := sheetTransform{m.Sheet, v}
+		for raw, e := range proj.shapes {
+			e = t.entity(e)
+			e.ID = supportKey(v.ID, raw)
+			e.Basis, e.SourceScale = v.Rotation, v.Scale
+			shapes[e.ID] = e
+		}
+	}
+	return shapes
+}
+
 func (s *Service) requireDrawingSource(ctx context.Context, actor string, m DrawingBook) error {
 	if m.source() == nil {
 		return nil
@@ -156,159 +127,186 @@ func (s *Service) requireDrawingSource(ctx context.Context, actor string, m Draw
 }
 
 func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomainMutation, before DrawingModel, next *DrawingModel, update *DrawingUpdate) ([]DrawingIssue, string, error) {
-	if err := checkViewLocks(before, *next); err != nil {
-		return nil, "", err
-	}
-	if len(next.Views) == 0 {
+	if update == nil && reflect.DeepEqual(before, *next) {
 		return nil, "", nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	first := next.Views[0]
-	if len(before.Views) > 0 && (first.PartID != before.Views[0].PartID || update == nil && first.RevisionID != before.Views[0].RevisionID) {
-		return nil, "", fmt.Errorf("%w: DRAWING_UPDATE_REQUIRED", ErrValidation)
-	}
-	snap, err := s.ReadModelSnapshot(ctx, first.PartID, first.RevisionID)
-	if err != nil {
-		return nil, "", err
 	}
 	oldByID := map[string]DrawingView{}
 	for _, v := range before.Views {
 		oldByID[v.ID] = v
 	}
-	var previous ModelSnapshot
-	if update != nil {
-		previous, err = s.ReadModelSnapshot(ctx, first.PartID, before.Views[0].RevisionID)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	var issues []DrawingIssue
 	var hashes []string
-	for i := range next.Views {
-		v := &next.Views[i]
-		old, exists := oldByID[v.ID]
-		if exists && (!reflect.DeepEqual(old.Origin, v.Origin) || v.Direction != old.Direction) {
-			return nil, "", fmt.Errorf("%w: drawing view frame changed", ErrValidation)
-		}
-		if update == nil && !preservesDetached(old, *v) {
-			return nil, "", fmt.Errorf("%w: drawing detached input", ErrValidation)
-		}
-		if exists && reflect.DeepEqual(old, *v) && update == nil {
-			continue
-		}
-		proj, err := s.drawingProjection(ctx, snap, v.Direction)
+	current, previous := map[string]*PartProjection{}, map[string]*PartProjection{}
+	if len(next.Views) > 0 {
+		first := next.Views[0]
+		snap, err := s.ReadModelSnapshot(ctx, first.PartID, first.RevisionID)
 		if err != nil {
 			return nil, "", err
 		}
-		hashes = append(hashes, proj.digest)
-		var original *PartProjection
+		var prev ModelSnapshot
 		if update != nil {
-			original, err = s.drawingProjection(ctx, previous, v.Direction)
+			prev, err = s.ReadModelSnapshot(ctx, first.PartID, before.Views[0].RevisionID)
 			if err != nil {
 				return nil, "", err
 			}
-			broken, err := s.retargetDrawing(ctx, v, original, proj)
+		}
+		for _, v := range next.Views {
+			if old, ok := oldByID[v.ID]; ok && (old.Origin != v.Origin || old.Direction != v.Direction) {
+				return nil, "", fmt.Errorf("%w: drawing view frame changed", ErrValidation)
+			}
+			if current[v.Direction] != nil {
+				continue
+			}
+			p, err := s.drawingProjection(ctx, snap, v.Direction)
 			if err != nil {
 				return nil, "", err
 			}
-			issues = append(issues, broken...)
+			current[v.Direction] = p
+			hashes = append(hashes, p.digest)
+			if update != nil {
+				previous[v.Direction], err = s.drawingProjection(ctx, prev, v.Direction)
+				if err != nil {
+					return nil, "", err
+				}
+			}
 		}
-		if err := s.solveDetail(ctx, prepared.requestID, old, v, before, *next, proj); err != nil {
-			return nil, "", err
-		}
-		if original != nil {
-			issues = append(issues, detachInvalidMeasurements(old, v, original, proj)...)
-		}
-		if err := checkDrawingDimensions(v.Dimensions, v.Entities, proj.shapes); err != nil {
+	}
+	shapes := next.supports(current)
+	var issues []DrawingIssue
+	var original map[string]DrawingEntity
+	if update != nil {
+		var err error
+		original = before.supports(previous)
+		issues, err = s.retargetDrawing(ctx, before, next, previous, current, original, shapes)
+		if err != nil {
 			return nil, "", err
 		}
 	}
+	if err := s.solvePage(ctx, prepared.requestID, before, next, shapes); err != nil {
+		return nil, "", err
+	}
 	if update != nil {
-		if err := checkViewLocks(before, *next); err != nil {
-			return nil, "", err
-		}
+		issues = append(issues, detachInvalidMeasurements(before, next, original, shapes)...)
+	}
+	if _, err := next.compile(shapes); err != nil {
+		return nil, "", err
+	}
+	if err := checkDrawingLocks(before, *next); err != nil {
+		return nil, "", err
 	}
 	if update == nil {
-		return issues, "", nil
+		return nil, "", nil
 	}
 	raw, err := json.Marshal([]any{prepared.headRevision, hashes, next})
 	return issues, fmt.Sprintf("%x", sha256.Sum256(raw)), err
 }
 
-func (s *Service) retargetDrawing(ctx context.Context, v *DrawingView, old, current *PartProjection) ([]DrawingIssue, error) {
+func (s *Service) retargetDrawing(ctx context.Context, before DrawingModel, page *DrawingModel, previous, current map[string]*PartProjection, original, shapes map[string]DrawingEntity) ([]DrawingIssue, error) {
+	views := map[string]DrawingView{}
+	for _, v := range page.Views {
+		views[v.ID] = v
+	}
 	resolved := map[string]string{}
 	var issues []DrawingIssue
-	bind := func(id string) (string, error) {
-		if value, ok := resolved[id]; ok {
+	bind := func(key string) (string, error) {
+		if !projected(key) {
+			return key, nil
+		}
+		if value, ok := resolved[key]; ok {
 			return value, nil
 		}
-		orig, ok := old.sources[id]
+		id, raw := supportParts(key)
+		v := views[id]
+		old, p := previous[v.Direction], current[v.Direction]
+		if old == nil || p == nil {
+			return "", fmt.Errorf("%w: DRAWING_ORIGINAL_SUPPORT_UNAVAILABLE", ErrValidation)
+		}
+		orig, ok := old.sources[raw]
 		if !ok {
 			return "", fmt.Errorf("%w: DRAWING_ORIGINAL_SUPPORT_UNAVAILABLE", ErrValidation)
 		}
-		var target string
-		reason := "SUPPORT_UNAVAILABLE"
-
-		res, err := s.ResolvePersistentSelection(ctx, v.PartID, ResolvePersistentSelectionRequest{Selection: orig, SourceVersionID: old.RevisionID, TargetVersionID: current.RevisionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
+		res, err := s.ResolvePersistentSelection(ctx, v.PartID, ResolvePersistentSelectionRequest{Selection: orig, SourceVersionID: old.RevisionID, TargetVersionID: p.RevisionID, PolicyDigest: modelcore.TopologyNamingPolicyDigest})
 		if err != nil {
 			return "", err
 		}
+		target := ""
 		if res.Status == modelcore.SelectionResolved && len(res.Candidates) == 1 {
-			target = projectionID(orig.SourceBodyID, res.Candidates[0].SemanticRef, old.branches[id])
-		} else {
-			reason = string(res.Status)
+			found := projectionID(orig.SourceBodyID, res.Candidates[0].SemanticRef, old.branches[raw])
+			if p.shapes[found].Kind == old.shapes[raw].Kind {
+				target = supportKey(id, found)
+			}
 		}
-		if target == "" || current.shapes[target].Kind != old.shapes[id].Kind {
-			issues = append(issues, DrawingIssue{ViewID: v.ID, SupportID: id, Kind: old.shapes[id].Kind, Reason: reason})
-			target = ""
+		if target == "" {
+			reason := string(res.Status)
+			if res.Status == modelcore.SelectionResolved {
+				reason = "SUPPORT_UNAVAILABLE"
+			}
+			issues = append(issues, DrawingIssue{ViewID: id, SupportID: key, Kind: old.shapes[raw].Kind, Reason: reason})
 		}
-		resolved[id] = target
+		resolved[key] = target
 		return target, nil
 	}
-	previous := drawingInputs(v.Entities, old.shapes)
-	for i, d := range v.Dimensions {
-		if len(d.Frozen) > 0 || (!projected(d.EntityID) && !projected(d.SecondID)) {
+	find := drawingInputs(before.Entities, original)
+	for i, d := range page.Dimensions {
+		if len(d.Frozen) > 0 {
 			continue
 		}
-		next := d
-		lost := false
-		for _, id := range []*string{&next.EntityID, &next.SecondID} {
-			if !projected(*id) {
-				continue
-			}
-			target, err := bind(*id)
-			if err != nil {
-				return nil, err
-			}
-			if target == "" {
-				lost = true
-			}
-			*id = target
-		}
-		// Keep the old reference pair intact until the whole measurement can
-		// be frozen. Never let a missing second input become a single input.
-		if lost {
-			next = freezeMeasurement(d, previous)
-		}
-		v.Dimensions[i] = next
-	}
-	for i, l := range v.Links {
-		if l.Detached {
-			continue
-		}
-		target, err := bind(l.SupportID)
+		a, err := bind(d.EntityID)
 		if err != nil {
 			return nil, err
 		}
-		if target != "" && l.End != "" && anchorPoint(current.shapes[target], l.Anchor) == nil {
-			issues = append(issues, DrawingIssue{ViewID: v.ID, SupportID: l.SupportID, Kind: "LINE", Reason: "ANCHOR_INVALID"})
-			target = ""
+		b, err := bind(d.SecondID)
+		if err != nil {
+			return nil, err
 		}
-		v.Links[i].SupportID = target
-		if target == "" {
-			v.Links[i].Detached = true
-			v.Links[i].Gap = nil
+		if a == "" || d.SecondID != "" && b == "" {
+			page.Dimensions[i] = freezeMeasurement(d, find)
+		} else {
+			page.Dimensions[i].EntityID, page.Dimensions[i].SecondID = a, b
+		}
+	}
+	valid := func(key, role string) bool {
+		if key == "" {
+			return false
+		}
+		if role == "" || role == "WHOLE" || anchorPoint(shapes[key], role) != nil {
+			return true
+		}
+		id, _ := supportParts(key)
+		issues = append(issues, DrawingIssue{ViewID: id, SupportID: key, Kind: shapes[key].Kind, Reason: "ANCHOR_INVALID"})
+		return false
+	}
+	for i, l := range page.Links {
+		if l.Detached {
+			continue
+		}
+		key, err := bind(l.SupportID)
+		if err != nil {
+			return nil, err
+		}
+		if !valid(key, l.Anchor) {
+			page.Links[i].Detached = true
+			page.Links[i].Gap = nil
+			key = ""
+		}
+		page.Links[i].SupportID = key
+	}
+	for i, c := range page.Constraints {
+		if c.Detached {
+			continue
+		}
+		for j, r := range c.References {
+			if !projected(r.EntityID) {
+				continue
+			}
+			key, err := bind(r.EntityID)
+			if err != nil {
+				return nil, err
+			}
+			if !valid(key, r.SubElement) {
+				page.Constraints[i].Detached = true
+				continue
+			}
+			page.Constraints[i].References[j].EntityID = key
 		}
 	}
 	return issues, nil
@@ -326,12 +324,12 @@ func freezeMeasurement(d DrawingDimension, source func(string) DrawingEntity) Dr
 // Two supports may still resolve independently while no longer admitting
 // their original measurement (e.g. parallel lines become nonparallel).
 // Evaluate only after linked geometry has reached its new solved position.
-func detachInvalidMeasurements(old DrawingView, v *DrawingView, before, after *PartProjection) []DrawingIssue {
+func detachInvalidMeasurements(old DrawingModel, v *DrawingModel, before, after map[string]DrawingEntity) []DrawingIssue {
 	if len(v.Dimensions) == 0 {
 		return nil
 	}
-	input := drawingInputs(v.Entities, after.shapes)
-	previous := drawingInputs(old.Entities, before.shapes)
+	input := drawingInputs(v.Entities, after)
+	previous := drawingInputs(old.Entities, before)
 	dims := map[string]DrawingDimension{}
 	for _, d := range old.Dimensions {
 		dims[d.ID] = d
@@ -351,7 +349,8 @@ func detachInvalidMeasurements(old DrawingView, v *DrawingView, before, after *P
 				id = prior.SecondID
 			}
 			v.Dimensions[i] = freezeMeasurement(prior, previous)
-			issues = append(issues, DrawingIssue{ViewID: v.ID, SupportID: id, Kind: prior.Kind, Reason: "MEASUREMENT_INVALID"})
+			viewID, _ := supportParts(id)
+			issues = append(issues, DrawingIssue{ViewID: viewID, SupportID: id, Kind: prior.Kind, Reason: "MEASUREMENT_INVALID"})
 		}
 	}
 	return issues
@@ -388,9 +387,9 @@ func anchorPoint(e DrawingEntity, a string) *SketchPoint2 {
 	var delta float64
 	switch a {
 	case "X_MIN", "X_MAX":
-		delta = x.X - y.X
+		delta = (x.X-y.X)*math.Cos(e.Basis) + (x.Y-y.Y)*math.Sin(e.Basis)
 	case "Y_MIN", "Y_MAX":
-		delta = x.Y - y.Y
+		delta = (x.Y-y.Y)*math.Cos(e.Basis) - (x.X-y.X)*math.Sin(e.Basis)
 	default:
 		return nil
 	}
@@ -402,11 +401,11 @@ func anchorPoint(e DrawingEntity, a string) *SketchPoint2 {
 	}
 	return y
 }
-func (s *Service) solveDetail(ctx context.Context, request string, old DrawingView, v *DrawingView, before, next DrawingModel, proj *PartProjection) error {
-	prev, m := old.detail(before), v.detail(next)
-	if reflect.DeepEqual(old.Entities, v.Entities) && reflect.DeepEqual(old.Constraints, v.Constraints) && reflect.DeepEqual(old.Links, v.Links) && old.RevisionID == v.RevisionID {
-		return nil
-	}
+func (s *Service) solvePage(ctx context.Context, request string, prev DrawingModel, v *DrawingModel, shapes map[string]DrawingEntity) error {
+	m := *v
+	// Preserve the requested coordinates separately from solver output. A
+	// retained relation must not silently undo part of a move or rotation.
+	m.Entities = append([]DrawingEntity{}, v.Entities...)
 	// A projected circle is a one-way datum. Concentricity fixes only the
 	// centre. A signed stock allowance also fixes the resulting radius.
 	var fixed []SketchConstraint
@@ -424,7 +423,7 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 	for i := range m.Entities {
 		e := &m.Entities[i]
 		for _, l := range points[e.ID] {
-			target := anchorPoint(proj.shapes[l.SupportID], l.Anchor)
+			target := anchorPoint(shapes[l.SupportID], l.Anchor)
 			if target == nil {
 				return fmt.Errorf("%w: DRAWING_SUPPORT_INVALID", ErrValidation)
 			}
@@ -440,7 +439,7 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 		if !ok {
 			continue
 		}
-		src := proj.shapes[link.SupportID]
+		src := shapes[link.SupportID]
 		if src.Kind != "CIRCLE" {
 			return fmt.Errorf("%w: DRAWING_SUPPORT_INVALID", ErrValidation)
 		}
@@ -448,7 +447,7 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 		e.Center = &center
 		pin := SketchConstraint{ID: link.ID, Kind: "FIXED_POINT", FixedPoint: src.Center, References: []SketchGeometryRef{{Target: "ENTITY", EntityID: e.ID, SubElement: "CENTER"}}}
 		if link.Gap != nil {
-			e.Radius = src.Radius + *link.Gap
+			e.Radius = src.Radius + *link.Gap*src.SourceScale/m.Sheet.Scale
 			if !(e.Radius > 0 && e.Radius <= 1e7) {
 				return fmt.Errorf("%w: DRAWING_GAP_INVALID", ErrValidation)
 			}
@@ -460,7 +459,7 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 	}
 	affected := affectedDrawingGeometry(prev, m)
 	if len(affected) > 0 {
-		if err := m.solve(ctx, s, request, affected, fixed...); err != nil {
+		if err := m.solve(ctx, s, request, affected, shapes, fixed...); err != nil {
 			return err
 		}
 	}
@@ -469,7 +468,7 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 	}
 	for _, e := range m.Entities {
 		for _, l := range points[e.ID] {
-			target := anchorPoint(proj.shapes[l.SupportID], l.Anchor)
+			target := anchorPoint(shapes[l.SupportID], l.Anchor)
 			at := e.Start
 			if l.End == "END" {
 				at = e.End
@@ -479,57 +478,87 @@ func (s *Service) solveDetail(ctx context.Context, request string, old DrawingVi
 			}
 		}
 		if link, ok := linked[e.ID]; ok {
-			src := proj.shapes[link.SupportID]
-			if math.Hypot(e.Center.X-src.Center.X, e.Center.Y-src.Center.Y) > 1e-6 || link.Gap != nil && math.Abs(e.Radius-src.Radius-*link.Gap) > 1e-6 {
+			src := shapes[link.SupportID]
+			if math.Hypot(e.Center.X-src.Center.X, e.Center.Y-src.Center.Y) > 1e-6 || link.Gap != nil && math.Abs(e.Radius-src.Radius-*link.Gap*src.SourceScale/m.Sheet.Scale) > 1e-6 {
 				return fmt.Errorf("%w: DRAWING_LINK_CONFLICT", ErrValidation)
 			}
 		}
 	}
-	v.Entities = m.Entities
-	return nil
-}
-
-// Check both sides of a view addition/removal. Link edits on locked layers
-// are changes even if the resulting circle would have the same coordinates.
-func checkViewLocks(before, next DrawingModel) error {
-	locked := map[string]bool{}
-	for _, l := range before.Layers {
-		if l.Locked {
-			locked[l.ID] = true
-		}
-	}
-	type pair struct{ old, new DrawingView }
-	pairs := map[string]*pair{}
-	for _, v := range before.Views {
-		pairs[v.ID] = &pair{old: v}
-	}
-	for _, v := range next.Views {
-		if pairs[v.ID] == nil {
-			pairs[v.ID] = &pair{}
-		}
-		pairs[v.ID].new = v
-	}
-	links := func(v DrawingView) map[string]DrawingLink {
-		ids := map[string]bool{}
-		for _, e := range v.Entities {
-			ids[e.ID] = locked[e.LayerID]
-		}
-		out := map[string]DrawingLink{}
-		for _, l := range v.Links {
-			if ids[l.EntityID] {
-				out[l.ID] = l
+	if reflect.DeepEqual(prev.Constraints, v.Constraints) && reflect.DeepEqual(prev.Links, v.Links) {
+		before := drawingInputs(prev.Entities, nil)
+		for i, want := range v.Entities {
+			old := before(want.ID)
+			if old.ID != "" && !sameDrawingGeometry(old, want) && !sameDrawingGeometry(m.Entities[i], want) {
+				return fmt.Errorf("%w: DRAWING_TRANSFORM_CONFLICT", ErrValidation)
 			}
 		}
-		return out
 	}
-	for _, p := range pairs {
-		a, b := p.old.detail(before), p.new.detail(next)
-		a.Dimensions, b.Dimensions = p.old.Dimensions, p.new.Dimensions
-		if err := checkDrawingLocks(a, b); err != nil {
-			return err
+	v.Entities = m.Entities
+	return checkFiniteDrawingSupports(m, shapes)
+}
+
+func sameDrawingGeometry(a, b DrawingEntity) bool {
+	const tol = 1e-6
+	near := func(p, q *SketchPoint2) bool {
+		if p == nil || q == nil {
+			return p == q
 		}
-		if len(locked) > 0 && !reflect.DeepEqual(links(p.old), links(p.new)) {
-			return fmt.Errorf("%w: drawing layer locked", ErrValidation)
+		return math.Hypot(p.X-q.X, p.Y-q.Y) <= tol
+	}
+	if a.Kind != b.Kind || !near(a.Point, b.Point) || !near(a.Center, b.Center) || !near(a.Start, b.Start) || !near(a.End, b.End) || math.Abs(a.Radius-b.Radius) > tol {
+		return false
+	}
+	if a.Kind == "ARC" {
+		for _, role := range []string{"ARC_START", "ARC_END"} {
+			if !near(anchorPoint(a, role), anchorPoint(b, role)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// PlaneGCS incidence uses the underlying line or circle. The drawing
+// command promises the visible finite interval, including its endpoints.
+func checkFiniteDrawingSupports(m DrawingModel, shapes map[string]DrawingEntity) error {
+	find := drawingInputs(m.Entities, shapes)
+	for _, c := range m.Constraints {
+		if c.Detached || c.Kind != "POINT_ON_OBJECT" {
+			continue
+		}
+		a, b := c.References[0], c.References[1]
+		local, curve := find(a.EntityID), find(b.EntityID)
+		var point *SketchPoint2
+		switch a.SubElement {
+		case "POINT":
+			point = local.Point
+		case "CENTER":
+			point = local.Center
+		case "START":
+			point = local.Start
+		case "END":
+			point = local.End
+		}
+		if point == nil {
+			return fmt.Errorf("%w: invalid point role", ErrValidation)
+		}
+		const eps = 1e-6
+		valid := false
+		if curve.Kind == "LINE" {
+			x, y := curve.End.X-curve.Start.X, curve.End.Y-curve.Start.Y
+			length := math.Hypot(x, y)
+			d := ((point.X-curve.Start.X)*x + (point.Y-curve.Start.Y)*y) / length
+			valid = d >= -eps && d <= length+eps
+		} else if curve.Center != nil {
+			angle := math.Atan2(point.Y-curve.Center.Y, point.X-curve.Center.X)
+			delta := math.Mod(angle-curve.StartAngle, 2*math.Pi)
+			if delta < 0 {
+				delta += 2 * math.Pi
+			}
+			valid = curve.Kind == "CIRCLE" || delta <= curve.EndAngle-curve.StartAngle+eps/curve.Radius || 2*math.Pi-delta <= eps/curve.Radius
+		}
+		if !valid {
+			return fmt.Errorf("%w: DRAWING_OUTSIDE_SUPPORT", ErrValidation)
 		}
 	}
 	return nil
@@ -537,7 +566,16 @@ func checkViewLocks(before, next DrawingModel) error {
 
 // Ordinary edits may reposition or remove a detached annotation, but cannot
 // manufacture a snapshot or silently convert it back into a live reference.
-func preservesDetached(old, next DrawingView) bool {
+func preservesDetached(old, next DrawingModel) bool {
+	priorConstraints := map[string]DrawingConstraint{}
+	for _, c := range old.Constraints {
+		priorConstraints[c.ID] = c
+	}
+	for _, c := range next.Constraints {
+		if (priorConstraints[c.ID].Detached || c.Detached) && !reflect.DeepEqual(priorConstraints[c.ID], c) {
+			return false
+		}
+	}
 	dims := map[string]DrawingDimension{}
 	for _, d := range old.Dimensions {
 		dims[d.ID] = d

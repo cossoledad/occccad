@@ -38,11 +38,19 @@ func (s *Service) DrawingExport(ctx context.Context, id, revision, format, actor
 	if err != nil {
 		return nil, "", err
 	}
+	projections, err := s.drawingProjections(ctx, m)
+	if err != nil {
+		return nil, "", err
+	}
+	return renderBook(ctx, m, format, projections)
+}
+
+func (s *Service) drawingProjections(ctx context.Context, m DrawingBook) (map[string]*PartProjection, error) {
 	projections := map[string]*PartProjection{}
 	if source := m.source(); source != nil {
 		snap, err := s.ReadModelSnapshot(ctx, source.PartID, source.RevisionID)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		for _, page := range m.Sheets {
 			for _, v := range page.Views {
@@ -51,13 +59,13 @@ func (s *Service) DrawingExport(ctx context.Context, id, revision, format, actor
 				}
 				proj, err := s.drawingProjection(ctx, snap, v.Direction)
 				if err != nil {
-					return nil, "", err
+					return nil, err
 				}
 				projections[v.Direction] = proj
 			}
 		}
 	}
-	return renderBook(ctx, m, format, projections)
+	return projections, nil
 }
 
 func renderBook(ctx context.Context, b DrawingBook, format string, projections map[string]*PartProjection) ([]byte, string, error) {
@@ -181,7 +189,7 @@ func emitProjections(ctx context.Context, w drawingWriter, m DrawingModel, proje
 }
 
 type drawingWriter interface {
-	text(SketchPoint2, string, float64, string) error
+	text(SketchPoint2, string, float64, string, float64) error
 	layer(DrawingLayer) error
 	entity(DrawingEntity) error
 	dimension(DrawingDimension, DrawingEntity, dimensionGraphic) error
@@ -226,23 +234,19 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 			return err
 		}
 	}
-	views := append([]DrawingView{}, m.Views...)
-	views = append(views, DrawingView{Entities: m.Entities, Dimensions: m.Dimensions, Scale: m.Sheet.Scale, Origin: m.Sheet.Center})
-	sources := map[string]map[string]DrawingEntity{}
-	omitted := map[string]map[string]bool{}
-	for _, v := range views {
-		byID := map[string]DrawingEntity{}
-		for _, e := range v.Entities {
-			byID[e.ID] = e
+	find := drawingInputs(m.Entities, m.supports(projections))
+	omitted := map[string]bool{}
+	for _, l := range m.Links {
+		if l.Detached {
+			omitted[l.EntityID] = true
 		}
-		sources[v.ID] = byID
-		// Disconnected geometry and its annotations remain editor-only.
-		for _, link := range v.Links {
-			if link.Detached {
-				if omitted[v.ID] == nil {
-					omitted[v.ID] = map[string]bool{}
+	}
+	for _, c := range m.Constraints {
+		if c.Detached {
+			for _, r := range c.References {
+				if !projected(r.EntityID) {
+					omitted[r.EntityID] = true
 				}
-				omitted[v.ID][link.EntityID] = true
 			}
 		}
 	}
@@ -253,50 +257,37 @@ func emitSheet(ctx context.Context, m DrawingModel, w drawingWriter, projections
 		if err := w.layer(l); err != nil {
 			return err
 		}
-		for _, v := range views {
-			t := sheetTransform{m.Sheet, v}
-			for _, e := range v.Entities {
-				if l.ID != e.LayerID || omitted[v.ID][e.ID] {
-					continue
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if err := w.entity(t.entity(e)); err != nil {
-					return err
-				}
+		for _, e := range m.Entities {
+			if e.LayerID != l.ID || omitted[e.ID] {
+				continue
 			}
-			for _, d := range v.Dimensions {
-				if len(d.Frozen) > 0 || l.ID != d.LayerID || omitted[v.ID][d.EntityID] || omitted[v.ID][d.SecondID] {
-					continue
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				find := func(id string) DrawingEntity {
-					if e, ok := sources[v.ID][id]; ok || v.ID == "" {
-						return e
-					}
-					return projections[v.Direction].shapes[id]
-				}
-				e, err := drawingMeasure(d, find(d.EntityID), find(d.SecondID))
-				if err != nil {
-					return err
-				}
-				g := dimensionLayout(d, e, v.Scale)
-				if d.Kind == "ANGLE" {
-					d.Position = g.label
-				}
-				g.rotation = v.Rotation
-				g.scaled = v.Scale != m.Sheet.Scale
-				for i, line := range g.lines {
-					g.lines[i] = [2]SketchPoint2{t.point(line[0]), t.point(line[1])}
-				}
-				g.rim = t.point(g.rim)
-				d.Position = t.point(d.Position)
-				if err := w.dimension(d, t.entity(e), g); err != nil {
-					return err
-				}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := w.entity(e); err != nil {
+				return err
+			}
+		}
+		for _, d := range m.Dimensions {
+			if len(d.Frozen) > 0 || d.LayerID != l.ID || omitted[d.EntityID] || omitted[d.SecondID] {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			a, b := find(d.EntityID), find(d.SecondID)
+			e, err := drawingMeasure(d, a, b)
+			if err != nil {
+				return err
+			}
+			factor, paper := measurementScale(a, b, m.Sheet.Scale)
+			g := scaledDimensionLayout(d, e, m.Sheet.Scale, factor, paper)
+			if d.Kind == "ANGLE" {
+				d.Position = g.label
+			}
+			g.scaled = factor != 1 || paper
+			if err := w.dimension(d, e, g); err != nil {
+				return err
 			}
 		}
 	}
@@ -312,17 +303,31 @@ func layerRGB(l DrawingLayer) (int, int, int) {
 }
 
 type dimensionGraphic struct {
-	rotation float64
-	label    SketchPoint2
-	scaled   bool
-	text     string
-	lines    [][2]SketchPoint2
-	rim      SketchPoint2
+	label  SketchPoint2
+	scaled bool
+	text   string
+	lines  [][2]SketchPoint2
+	rim    SketchPoint2
 }
 
 // Keep the paper-space line breaks, leaders and text placement in sync with
 // dimensionMark in vectors.ts. Geometry and numeric values are in model mm.
+func measurementScale(a, b DrawingEntity, scale float64) (float64, bool) {
+	if !projected(a.ID) && !projected(b.ID) {
+		return 1, false
+	}
+	va, _ := supportParts(a.ID)
+	vb, _ := supportParts(b.ID)
+	if a.SourceScale > 0 && (b.ID == "" || b.SourceScale > 0 && va == vb) {
+		return scale / a.SourceScale, false
+	}
+	return scale, true
+}
+
 func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensionGraphic {
+	return scaledDimensionLayout(d, e, scale, 1, false)
+}
+func scaledDimensionLayout(d DrawingDimension, e DrawingEntity, scale, factor float64, paper bool) dimensionGraphic {
 	var g dimensionGraphic
 	u := 1 / scale
 	plus := func(a, b SketchPoint2) SketchPoint2 { return SketchPoint2{a.X + b.X, a.Y + b.Y} }
@@ -355,6 +360,9 @@ func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensi
 		center := *e.Center
 		sweep := e.EndAngle - e.StartAngle
 		g.text = number(sweep*180/math.Pi) + "°"
+		if paper {
+			g.text += " (P)"
+		}
 		r := math.Max(6*u, length(minus(d.Position, center)))
 		at := func(t float64, rad float64) SketchPoint2 {
 			return plus(center, SketchPoint2{rad * math.Cos(t), rad * math.Sin(t)})
@@ -391,7 +399,10 @@ func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensi
 		shift := mul(n, off)
 		a, b := plus(*e.Start, shift), plus(*e.End, shift)
 		size := length(delta)
-		g.text = number(size)
+		g.text = number(size * factor)
+		if paper {
+			g.text += " (P)"
+		}
 		along := dot(minus(d.Position, a), axis)
 		gap := u * (1.1*float64(len(g.text)) + 1.1)
 		for i, tip := range []SketchPoint2{a, b} {
@@ -436,9 +447,9 @@ func dimensionLayout(d DrawingDimension, e DrawingEntity, scale float64) dimensi
 		delta := minus(d.Position, g.rim)
 		leader := unit(delta)
 		arrow(g.rim, leader)
-		g.text = "R" + number(e.Radius)
+		g.text = "R" + number(e.Radius*factor)
 		if d.Kind == "DIAMETER" {
-			g.text = "Ø" + number(2*e.Radius)
+			g.text = "Ø" + number(2*e.Radius*factor)
 		}
 		gap := u * (1.1*float64(len([]rune(g.text))) + 1)
 		if length(delta) > gap {

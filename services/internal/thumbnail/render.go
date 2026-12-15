@@ -28,6 +28,13 @@ const (
 	maxInstances = 10_000
 )
 
+func VersionFor(documentType string) string {
+	if documentType == "DRAWING" {
+		return workspace.DrawingCoverVersion()
+	}
+	return RendererVersion
+}
+
 var errSceneBudget = errors.New("thumbnail scene exceeds render budget")
 
 func Render(view workspace.DocumentView) ([]byte, error) { return render(context.Background(), view) }

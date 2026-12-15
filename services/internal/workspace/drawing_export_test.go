@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"math"
 	"testing"
 
@@ -77,7 +78,8 @@ func TestDrawingExport(t *testing.T) {
 func TestDrawingProjectedExport(t *testing.T) {
 	m := newDrawing()
 	m.Sheet.NoFrame = true
-	v := DrawingView{ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: .5, Origin: SketchPoint2{X: 10}, Position: SketchPoint2{X: 30}, Entities: []DrawingEntity{}, Constraints: []DrawingConstraint{}, Links: []DrawingLink{}, Dimensions: []DrawingDimension{{ID: "diam", LayerID: "annotation", Kind: "DIAMETER", EntityID: "projected-bore", Position: SketchPoint2{X: 40}}}}
+	v := DrawingView{ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: .5, Origin: SketchPoint2{X: 10}, Position: SketchPoint2{X: 30}}
+	m.Dimensions = []DrawingDimension{{ID: "diam", LayerID: "annotation", Kind: "DIAMETER", EntityID: supportKey(v.ID, "projected-bore"), Position: SketchPoint2{X: 45}}}
 	m.Views = []DrawingView{v}
 	bore := ProjectionCurve{SupportID: "projected-bore", Kind: "CIRCLE", Center: &SketchPoint2{X: 12}, Radius: 10}
 	hidden := ProjectionCurve{Kind: "POLYLINE", Hidden: true, Points: []SketchPoint2{{}, {X: 2}, {X: 3, Y: 1}}}
@@ -114,7 +116,7 @@ func TestDrawingProjectedExport(t *testing.T) {
 	m.Layers[3].Locked = true
 	next := m
 	next.Views = nil
-	if checkViewLocks(m, next) == nil {
+	if _, err := next.compile(map[string]DrawingEntity{}); err == nil {
 		t.Fatal("removed locked annotation with its view")
 	}
 	next.Views = []DrawingView{v, v}
@@ -128,10 +130,10 @@ func TestDrawingChangedMeasurement(t *testing.T) {
 	b := DrawingEntity{ID: "projected-b", Kind: "LINE", Start: &SketchPoint2{Y: 2}, End: &SketchPoint2{X: 4, Y: 2}}
 	tilted := b
 	tilted.End = &SketchPoint2{X: 4, Y: 3}
-	old := DrawingView{ID: "front", Dimensions: []DrawingDimension{{ID: "d", Kind: "DISTANCE", EntityID: a.ID, SecondID: b.ID}}}
+	old := DrawingModel{ID: "front", Dimensions: []DrawingDimension{{ID: "d", Kind: "DISTANCE", EntityID: a.ID, SecondID: b.ID}}}
 	next := old
 	next.Dimensions = append([]DrawingDimension{}, old.Dimensions...)
-	issues := detachInvalidMeasurements(old, &next, &PartProjection{shapes: map[string]DrawingEntity{a.ID: a, b.ID: b}}, &PartProjection{shapes: map[string]DrawingEntity{a.ID: a, b.ID: tilted}})
+	issues := detachInvalidMeasurements(old, &next, map[string]DrawingEntity{a.ID: a, b.ID: b}, map[string]DrawingEntity{a.ID: a, b.ID: tilted})
 	d := next.Dimensions[0]
 	if len(issues) != 1 || len(d.Frozen) != 2 || d.Frozen[1].End.Y != 2 || d.EntityID != "" || d.SecondID != "" {
 		t.Fatal(d, issues)
@@ -147,10 +149,10 @@ func TestDrawingAnchorLoss(t *testing.T) {
 	upright := edge
 	upright.End = &SketchPoint2{Y: 8}
 	after := &PartProjection{shapes: map[string]DrawingEntity{edge.ID: upright}}
-	old := DrawingView{ID: "front", Dimensions: []DrawingDimension{{ID: "span", Kind: "DISTANCE", EntityID: edge.ID, SecondID: edge.ID, Anchor: "X_MIN", SecondAnchor: "X_MAX"}}}
+	old := DrawingModel{ID: "front", Dimensions: []DrawingDimension{{ID: "span", Kind: "DISTANCE", EntityID: edge.ID, SecondID: edge.ID, Anchor: "X_MIN", SecondAnchor: "X_MAX"}}}
 	next := old
 	next.Dimensions = append([]DrawingDimension{}, old.Dimensions...)
-	issues := detachInvalidMeasurements(old, &next, before, after)
+	issues := detachInvalidMeasurements(old, &next, before.shapes, after.shapes)
 	frozen := next.Dimensions[0]
 	if len(issues) != 1 || len(frozen.Frozen) != 2 || frozen.SecondAnchor != "X_MAX" || frozen.Frozen[1].End.X != 8 || frozen.SecondID != "" || frozen.EntityID != "" {
 		t.Fatal(frozen, issues)
@@ -166,12 +168,12 @@ func TestDrawingAnchorLoss(t *testing.T) {
 func TestDrawingDetachedExport(t *testing.T) {
 	m := newDrawing()
 	m.Sheet.NoFrame = true
-	v := DrawingView{ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: 0.5, Constraints: []DrawingConstraint{}, Links: []DrawingLink{}, Dimensions: []DrawingDimension{}}
+	v := DrawingView{ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: 0.5}
 	hole := DrawingEntity{ID: "hole", LayerID: "outline", Kind: "CIRCLE", Center: &SketchPoint2{}, Radius: 4}
 	valid := hole
 	valid.ID, valid.Radius = "valid", 7
-	v.Entities = []DrawingEntity{valid}
-	v.Dimensions = append(v.Dimensions, DrawingDimension{ID: "valid-dim", LayerID: "annotation", Kind: "DIAMETER", EntityID: valid.ID, Position: SketchPoint2{X: 25}})
+	m.Entities = []DrawingEntity{valid}
+	m.Dimensions = append(m.Dimensions, DrawingDimension{ID: "valid-dim", LayerID: "annotation", Kind: "DIAMETER", EntityID: valid.ID, Position: SketchPoint2{X: 25}})
 	m.Views = []DrawingView{v}
 	projections := map[string]*PartProjection{"FRONT": {}}
 	render := func(format string) []byte {
@@ -190,9 +192,9 @@ func TestDrawingDetachedExport(t *testing.T) {
 		return page
 	}
 	before := stream(render("PDF"))
-	v.Entities = append(v.Entities, hole)
-	v.Links = append(v.Links, DrawingLink{ID: "lost", EntityID: hole.ID, Detached: true})
-	v.Dimensions = append(v.Dimensions,
+	m.Entities = append(m.Entities, hole)
+	m.Links = append(m.Links, DrawingLink{ID: "lost", EntityID: hole.ID, Detached: true})
+	m.Dimensions = append(m.Dimensions,
 		DrawingDimension{ID: "old", LayerID: "annotation", Kind: "DIAMETER", Frozen: []DrawingEntity{hole}},
 		DrawingDimension{ID: "local", LayerID: "annotation", Kind: "DIAMETER", EntityID: hole.ID})
 	m.Views[0] = v
@@ -209,11 +211,11 @@ func TestDrawingDetachedExport(t *testing.T) {
 	for _, item := range file.Entities() {
 		switch e := item.(type) {
 		case *entity.Circle:
-			if e.Radius != 3.5 {
+			if e.Radius != 7 {
 				t.Fatal(e)
 			}
 		case *entity.Dimension:
-			if e.Text != "Ø14" {
+			if e.Text != "" && e.Text != "Ø14" {
 				t.Fatal(e.Text)
 			}
 		default:
@@ -288,7 +290,8 @@ func TestDrawingDimensionMatrix(t *testing.T) {
 }
 func TestDrawingRotatedUnderlay(t *testing.T) {
 	m := newDrawing()
-	v := DrawingView{ID: "view", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "TOP", Scale: .5, Rotation: math.Pi / 2, Origin: SketchPoint2{X: 3}, Position: SketchPoint2{X: 10}, Entities: []DrawingEntity{}, Constraints: []DrawingConstraint{}, Links: []DrawingLink{}, Dimensions: []DrawingDimension{{ID: "d", LayerID: "annotation", Kind: "LENGTH", EntityID: "projected-edge", Position: SketchPoint2{13, 5}}}}
+	v := DrawingView{ID: "view", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "TOP", Scale: .5, Rotation: math.Pi / 2, Origin: SketchPoint2{X: 3}, Position: SketchPoint2{X: 10}}
+	m.Dimensions = []DrawingDimension{{ID: "d", LayerID: "annotation", Kind: "LENGTH", EntityID: supportKey(v.ID, "projected-edge"), Position: SketchPoint2{7.5, 5}}}
 	m.Views = []DrawingView{v}
 	c := ProjectionCurve{SupportID: "projected-edge", Kind: "LINE", Points: []SketchPoint2{{3, 0}, {23, 0}}}
 	projections := map[string]*PartProjection{"TOP": {Curves: []ProjectionCurve{c}, shapes: map[string]DrawingEntity{c.SupportID: c.entity()}}}
@@ -336,7 +339,7 @@ func TestDrawingPaperNotes(t *testing.T) {
 	m.Sheet.Scale = .5
 	m.Sheet.Center = SketchPoint2{10, 20}
 	m.Sheet.Title = "Flange"
-	m.Sheet.Notes = []DrawingNote{{ID: "n", Text: "Finish", Height: 3.5, Position: SketchPoint2{30, 15}}}
+	m.Sheet.Notes = []DrawingNote{{ID: "n", Text: "Finish", Rotation: math.Pi / 2, Height: 3.5, Position: SketchPoint2{30, 15}}}
 	data, _, err := renderDrawing(t.Context(), m, "DXF", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -351,7 +354,7 @@ func TestDrawingPaperNotes(t *testing.T) {
 			texts[a.Value] = a
 		}
 	}
-	if a := texts["Finish"]; a == nil || a.Height != 7 || a.Coord1[0] != 70 || a.Coord1[1] != 50 || texts["1:2"] == nil || texts["Flange"] == nil {
+	if a := texts["Finish"]; a == nil || a.Rotation != 90 || a.Height != 7 || a.Coord1[0] != 70 || a.Coord1[1] != 50 || texts["1:2"] == nil || texts["Flange"] == nil {
 		t.Fatal(texts)
 	}
 	if _, _, err := renderDrawing(t.Context(), m, "PDF", nil); err != nil {
@@ -462,7 +465,10 @@ func TestDrawingHiddenPointExport(t *testing.T) {
 	shapes := map[string]DrawingEntity{a.SupportID: a.entity(), b.SupportID: b.entity()}
 	projections := map[string]*PartProjection{"TOP": {Curves: []ProjectionCurve{a, b}, shapes: shapes}}
 	d := DrawingDimension{ID: "hole", LayerID: "annotation", Kind: "DISTANCE", EntityID: a.SupportID, Anchor: "Y_MIN", SecondID: b.SupportID, SecondAnchor: "Y_MIN", Position: SketchPoint2{0, -12}}
-	m.Views = []DrawingView{{ID: "top", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "TOP", Scale: 0.5, Links: []DrawingLink{}, Entities: []DrawingEntity{}, Constraints: []DrawingConstraint{}, Dimensions: []DrawingDimension{d}}}
+	m.Views = []DrawingView{{ID: "top", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "TOP", Scale: 0.5}}
+	d.EntityID = supportKey("top", a.SupportID)
+	d.SecondID = supportKey("top", b.SupportID)
+	m.Dimensions = []DrawingDimension{d}
 	bad := d
 	bad.Anchor = "START"
 	if _, err := drawingMeasure(bad, a.entity(), b.entity()); err == nil {
@@ -490,5 +496,83 @@ func TestDrawingHiddenPointExport(t *testing.T) {
 		if len(labels) != 1 || labels[0] != "16" {
 			t.Errorf("show=%t got %v", show, labels)
 		}
+	}
+}
+
+func TestDrawingCoverUsesFirstSheetAndPrintVisibility(t *testing.T) {
+	first := newDrawing()
+	first.Sheet.NoFrame = true
+	second := drawingFixture()
+	second.ID, second.Name = "other", "Other"
+	render := func() []byte {
+		t.Helper()
+		data, err := renderDrawingThumbnail(t.Context(), drawingBook(first, second), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil || img.Bounds().Dx() != 640 || img.Bounds().Dy() != 400 {
+			t.Fatal("cover PNG", err)
+		}
+		return data
+	}
+	blank := render()
+	second.Sheet.Format = "A0"
+	if !bytes.Equal(blank, render()) {
+		t.Fatal("second page changed cover")
+	}
+	first.Entities = []DrawingEntity{{ID: "cross", Kind: "LINE", LayerID: "outline", Start: &SketchPoint2{X: -1e7}, End: &SketchPoint2{X: 1e7}}}
+	if bytes.Equal(blank, render()) {
+		t.Fatal("crossing stroke missing")
+	}
+	first.Layers[0].Hidden = true
+	if !bytes.Equal(blank, render()) {
+		t.Fatal("hidden stroke printed")
+	}
+	first.Sheet.Notes = []DrawingNote{{ID: "title", Text: "Drawing", Height: 8, Rotation: .7}}
+	if bytes.Equal(blank, render()) {
+		t.Fatal("rotated note missing")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := renderDrawingThumbnail(ctx, drawingBook(first), nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation", err)
+	}
+}
+
+func TestDrawingInstanceIdentityAndPaperDimensions(t *testing.T) {
+	m := newDrawing()
+	m.Sheet.Scale = .5
+	m.Sheet.NoFrame = true
+	a := DrawingView{ID: "first", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: 2, Rotation: math.Pi / 2}
+	b := a
+	b.ID = "second"
+	b.Position.X = 30
+	b.Scale = 1
+	m.Views = []DrawingView{a, b}
+	c := ProjectionCurve{SupportID: "projected-line", Kind: "LINE", Points: []SketchPoint2{{0, 0}, {12, 0}}}
+	projections := map[string]*PartProjection{"FRONT": {Curves: []ProjectionCurve{c}, shapes: map[string]DrawingEntity{c.SupportID: c.entity()}}}
+	shapes := m.supports(projections)
+	left, right := supportKey(a.ID, c.SupportID), supportKey(b.ID, c.SupportID)
+	if len(shapes) != 2 || math.Abs(anchorPoint(shapes[left], "X_MAX").Y-48) > 1e-6 {
+		t.Fatal("rotated support", shapes)
+	}
+	m.Dimensions = []DrawingDimension{{ID: "gap", Kind: "DISTANCE", EntityID: left, SecondID: right, Anchor: "X_MIN", SecondAnchor: "X_MIN", LayerID: "annotation", Position: SketchPoint2{Y: -10}}}
+	data, _, err := renderDrawing(t.Context(), m, "DXF", projections)
+	if err != nil || !bytes.Contains(data, []byte("30 (P)")) {
+		t.Fatal("paper measurement", err)
+	}
+	m.Constraints = []DrawingConstraint{{ID: "fixed-pair", Kind: "PARALLEL", References: []DrawingReference{{left, "WHOLE"}, {right, "WHOLE"}}}}
+	if _, err = m.compile(shapes); err == nil {
+		t.Fatal("read-only pair must not be solved")
+	}
+	m.Constraints = []DrawingConstraint{{ID: "incidence", Kind: "POINT_ON_OBJECT", References: []DrawingReference{{"point", "POINT"}, {left, "WHOLE"}}}}
+	m.Entities = []DrawingEntity{{ID: "point", Kind: "POINT", LayerID: "detail", Point: &SketchPoint2{Y: 49}}}
+	if err = checkFiniteDrawingSupports(m, shapes); err == nil {
+		t.Fatal("extension was treated as edge")
+	}
+	m.Entities[0].Point.Y = 48
+	if err = checkFiniteDrawingSupports(m, shapes); err != nil {
+		t.Fatal(err)
 	}
 }

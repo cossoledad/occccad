@@ -81,7 +81,7 @@ func drawingAdapter() DocumentAdapter {
 			return drawingEvaluation(h.modelJSON, h.changes, revisionID)
 		},
 		Preview: func(ctx context.Context, s *Service, in documentPreviewInput) (CommandPreview, *PartModel, error) {
-			doc, err := solveDrawing(ctx, s, in.prepared, in.nextJSON)
+			doc, err := decodeDrawing(in.nextJSON)
 			if err != nil {
 				return CommandPreview{}, nil, err
 			}
@@ -92,7 +92,7 @@ func drawingAdapter() DocumentAdapter {
 			return CommandPreview{BaseVersionID: in.prepared.headRevision, BaseSequence: in.prepared.headSequence, Drawing: &doc.Drawing, DrawingIssues: issues, DrawingDigest: digest}, nil, nil
 		},
 		Evaluate: func(ctx context.Context, s *Service, in documentEvaluationInput) (documentEvaluationResult, error) {
-			doc, err := solveDrawing(ctx, s, in.prepared, in.nextJSON)
+			doc, err := decodeDrawing(in.nextJSON)
 			if err != nil {
 				return documentEvaluationResult{}, err
 			}
@@ -122,27 +122,10 @@ func (s *Service) evaluateDrawingViews(ctx context.Context, p preparedDomainMuta
 	}
 	return s.updateBook(ctx, p, old.Drawing, next, update)
 }
-func solveDrawing(ctx context.Context, s *Service, prepared preparedDomainMutation, next json.RawMessage) (drawingDocument, error) {
-	var doc, old drawingDocument
+func decodeDrawing(next json.RawMessage) (drawingDocument, error) {
+	var doc drawingDocument
 	if err := json.Unmarshal(next, &doc); err != nil {
 		return doc, err
-	}
-	if err := json.Unmarshal(prepared.modelJSON, &old); err != nil {
-		return doc, err
-	}
-	for i := range doc.Drawing.Sheets {
-		page := &doc.Drawing.Sheets[i]
-		before := old.Drawing.page(page.ID)
-		affected := affectedDrawingGeometry(before, *page)
-		if len(affected) == 0 {
-			continue
-		}
-		if err := page.solve(ctx, s, prepared.requestID, affected); err != nil {
-			return doc, err
-		}
-		if err := checkDrawingLocks(before, *page); err != nil {
-			return doc, err
-		}
 	}
 	return doc, nil
 }

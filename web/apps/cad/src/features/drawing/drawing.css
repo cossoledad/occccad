@@ -203,7 +203,7 @@
 }
 
 .drawing-inspector {
-  background: #fbfcfe;
+  background: transparent;
 }
 .drawing-inspector h3 .anticon {
   color: #5a7696;
@@ -525,17 +525,11 @@
 .drawing-workbench .drawing-inspector {
   border: 0;
 }
-.drawing-workbench .workbench-content .workbench-stage {
-  grid-column: 2;
+ .drawing-workbench .workbench-inspector {
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent);
 }
-.drawing-workbench .workbench-content.with-inspector {
-  padding-right: min(326px, 30%);
-}
-.drawing-workbench .workbench-content.with-inspector .workbench-inspector {
-  width: min(304px, 28%);
-}
-.drawing-workbench .workbench-structure .specification-tree {
-  pointer-events: auto;
+.drawing-plane:has([data-crosshair]), .drawing-plane:has([data-crosshair]) [data-item] {
+  cursor: none;
 }
 .drawing-layer-select,
 .drawing-sheet-form .ant-select {

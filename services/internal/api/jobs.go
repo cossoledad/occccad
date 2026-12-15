@@ -346,7 +346,10 @@ func (server *Server) downloadJob(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	var export struct{ Format string }
-	if job.Type == "EXCHANGE_EXPORT" && json.Unmarshal(job.Payload, &export) == nil && (export.Format == "PDF" || export.Format == "DXF") {
+	var preview struct{ RendererVersion string }
+	drawingExport := job.Type == "EXCHANGE_EXPORT" && json.Unmarshal(job.Payload, &export) == nil && (export.Format == "PDF" || export.Format == "DXF")
+	drawingCover := job.Type == "THUMBNAIL_RENDER" && json.Unmarshal(job.Payload, &preview) == nil && strings.HasPrefix(preview.RendererVersion, "png-drawing-")
+	if drawingExport || drawingCover {
 		if job.DocumentID == nil || job.VersionID == nil {
 			writeError(writer, http.StatusConflict, "missing drawing revision")
 			return
@@ -390,12 +393,18 @@ func (server *Server) documentPreview(writer http.ResponseWriter, request *http.
 		writeThumbnail(writer, thumbnail.DefaultForType(documentType), "default")
 		return
 	}
+	if documentType == "DRAWING" {
+		if _, err := server.workspace.DrawingForExport(request.Context(), request.PathValue("documentID"), versionID, principal(request).ID); err != nil {
+			writeAccessError(writer, err)
+			return
+		}
+	}
 	var objectID string
 	err := server.database.QueryRow(request.Context(), `SELECT p.object_id::text
 		FROM occccad.document_previews p
 		JOIN occccad.documents d ON d.id=p.document_id AND d.head_version_id=p.version_id
-		WHERE p.document_id=$1 AND p.state='READY' AND p.object_id IS NOT NULL AND p.renderer_version=$2
-		ORDER BY p.updated_at DESC LIMIT 1`, request.PathValue("documentID"), thumbnail.RendererVersion).Scan(&objectID)
+		WHERE p.document_id=$1 AND p.state='READY' AND p.object_id IS NOT NULL AND p.renderer_version=$2 AND p.version_id=$3
+		ORDER BY p.updated_at DESC LIMIT 1`, request.PathValue("documentID"), thumbnail.VersionFor(documentType), versionID).Scan(&objectID)
 	if err != nil {
 		if !errors.Is(err, database.ErrNoRows) {
 			writeError(writer, http.StatusInternalServerError, "thumbnail lookup failed")
@@ -427,7 +436,7 @@ func (server *Server) documentPreview(writer http.ResponseWriter, request *http.
 // Reading a missing derived preview repairs only the artifact queue, never the document Revision.
 func (server *Server) writePendingThumbnail(writer http.ResponseWriter, request *http.Request, documentType, versionID string) {
 	documentID := request.PathValue("documentID")
-	job, err := server.ensurePreview(request.Context(), documentID, versionID, principal(request).ID)
+	job, err := server.ensurePreview(request.Context(), documentID, versionID, principal(request).ID, documentType)
 	state := "pending"
 	if err != nil {
 		slog.ErrorContext(request.Context(), "schedule missing document preview", "error", err)
@@ -442,15 +451,12 @@ func (server *Server) writePendingThumbnail(writer http.ResponseWriter, request 
 	writeThumbnail(writer, thumbnail.DefaultForType(documentType), state)
 }
 
-func (server *Server) enqueuePreview(ctx context.Context, documentID, versionID, actorID string) error {
-	_, err := server.ensurePreview(ctx, documentID, versionID, actorID)
-	return err
-}
-func (server *Server) ensurePreview(ctx context.Context, documentID, versionID, actorID string) (jobs.Job, error) {
-	digest := sha256.Sum256([]byte(documentID + ":" + versionID + ":" + thumbnail.RendererVersion))
+func (server *Server) ensurePreview(ctx context.Context, documentID, versionID, actorID, documentType string) (jobs.Job, error) {
+	version := thumbnail.VersionFor(documentType)
+	digest := sha256.Sum256([]byte(documentID + ":" + versionID + ":" + version))
 	identity := hex.EncodeToString(digest[:])
 	return server.jobs.EnsureThumbnail(ctx, jobs.EnqueueRequest{Type: "THUMBNAIL_RENDER", DocumentID: documentID, VersionID: &versionID, RequestedBy: actorID, IdempotencyKey: identity,
-		Payload: map[string]any{"previewIdentity": identity, "rendererVersion": thumbnail.RendererVersion}})
+		Payload: map[string]any{"previewIdentity": identity, "rendererVersion": version}})
 }
 
 func writeThumbnail(writer http.ResponseWriter, payload []byte, state string) {

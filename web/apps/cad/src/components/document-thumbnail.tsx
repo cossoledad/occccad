@@ -16,7 +16,7 @@ function ThumbnailImageView({ document, source }: { document: DocumentSummary; s
       return { ...image, attempts: image.pending ? (previous?.attempts ?? 0) + 1 : 0 };
     },
     // FOLLOW_HEAD can change Product geometry without changing its own Revision.
-    // Show cached blobs immediately and revalidate on every visible mount.
+    // A drawing can include a second protected document. Revalidate before showing it.
     staleTime: 0, gcTime: 120_000, retry: 1,
     refetchInterval: query => {
       const image = query.state.data;
@@ -24,7 +24,7 @@ function ThumbnailImageView({ document, source }: { document: DocumentSummary; s
     },
   });
   const [image, setImage] = useState<{ blob: Blob; url: string }>();
-  const blob = resource.data?.blob;
+  const blob = document.type==="DRAWING" && (resource.isError || !resource.isFetchedAfterMount || resource.data?.pending) ? undefined : resource.data?.blob;
   useEffect(() => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -32,7 +32,7 @@ function ThumbnailImageView({ document, source }: { document: DocumentSummary; s
     return () => URL.revokeObjectURL(url);
   }, [blob]);
   if (resource.data?.failed) return <span className="thumbnail-failed" role="img" aria-label="缩略图生成失败" title="缩略图生成失败"><FileImageOutlined/> 缩略图生成失败</span>;
-  return image
+  return image && blob && image.blob===blob
     ? <img decoding="async" src={image.url} alt={`${document.name} 缩略图`} onError={() => setImage(undefined)} />
     : <span className="empty-scene-preview" aria-label="空场景" />;
 }
@@ -41,7 +41,7 @@ function ThumbnailImageView({ document, source }: { document: DocumentSummary; s
 export const DocumentThumbnail = memo(function DocumentThumbnail({ document }: { document: DocumentSummary }) {
   const host = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
-  const source = document.type==="DRAWING" ? undefined : previewURL(document.id, document.versionId);
+  const source = previewURL(document.id, document.versionId);
   useEffect(() => {
     if (isMockMode || !source || !host.current) return;
     const observer = new IntersectionObserver(entries => {
@@ -51,6 +51,6 @@ export const DocumentThumbnail = memo(function DocumentThumbnail({ document }: {
     return () => observer.disconnect();
   }, [source]);
   return <span ref={host} className="document-thumbnail">
-    {document.type==="DRAWING" ? <FileImageOutlined aria-label="工程图" style={{fontSize:36,color:"#457098"}}/> : visible && source ? <ThumbnailImageView key={source} document={document} source={source} /> : <span className="empty-scene-preview" aria-label="空场景" />}
+    {visible && source ? <ThumbnailImageView key={source} document={document} source={source} /> : <span className="empty-scene-preview" aria-label="空场景" />}
   </span>;
 });

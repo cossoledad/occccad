@@ -66,7 +66,7 @@ func (s *Service) updateBook(ctx context.Context, p preparedDomainMutation, old 
 	var digests []string
 	for i := range next.Sheets {
 		page := &next.Sheets[i]
-		if len(page.Views) == 0 {
+		if len(page.Views) == 0 && len(old.page(page.ID).Views) == 0 && update != nil {
 			continue
 		}
 		changes, digest, err := s.updateDrawingViews(ctx, p, old.page(page.ID), page, update)

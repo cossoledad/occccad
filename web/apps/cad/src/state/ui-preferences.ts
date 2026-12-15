@@ -39,6 +39,7 @@ type UIPreferences = {
   toolbarLayouts: Record<string, ToolbarLayout>;
   treeVisibilityOverrides: TreeVisibilityOverrides;
   structureTreeWidth: number;
+  drawingCrosshair: number;
   navigationProfile: NavigationProfileID;
   catiaRotationSphereVisible: boolean;
   setCatiaRotationSphereVisible: (visible: boolean) => void;
@@ -134,6 +135,7 @@ export function migrateUIPreferences(persisted:unknown,version:number) {
     }
     return { ...value, sceneSettings,creationDefaults, showAllSketchConstraints: version < 17 || value.showAllSketchConstraints !== false, sketchLabelPositions: version>=13?(value.sketchLabelPositions??{}):{}, gridVisibility, referenceVisibility: normalizeReferenceVisibility(value.referenceVisibility), solidDisplay: normalizeSolidDisplaySettings(value.solidDisplay ?? value.renderMode), commandDialogPositions, treeVisibilityOverrides: migrateTreeVisibilityOverrides(value),
       structureTreeWidth: clampStructureTreeWidth(value.structureTreeWidth),
+      drawingCrosshair:typeof value.drawingCrosshair==="number"?Math.min(100,Math.max(1,value.drawingCrosshair)):5,
       navigationProfile: value.navigationProfile === "catia" || value.navigationProfile === "solidworks" ? value.navigationProfile : "default",
       catiaRotationSphereVisible: value.catiaRotationSphereVisible === true,
       captureSettings,
@@ -169,6 +171,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   })),
   treeVisibilityOverrides: {},
   structureTreeWidth: DEFAULT_STRUCTURE_TREE_WIDTH,
+  drawingCrosshair: 5,
   navigationProfile: "default",
   catiaRotationSphereVisible: false,
   setCatiaRotationSphereVisible: (catiaRotationSphereVisible) => set({ catiaRotationSphereVisible }),
@@ -205,7 +208,7 @@ export const useUIPreferences = create<UIPreferences>()(persist((set) => ({
   migrate: migrateUIPreferences,
   partialize: (state) => ({ sceneSettings:state.sceneSettings,creationDefaults:state.creationDefaults, sketchLabelPositions:state.sketchLabelPositions, gridVisibility:state.gridVisibility, referenceVisibility: state.referenceVisibility, solidDisplay: state.solidDisplay, commandDialogPositions: state.commandDialogPositions, inspectorOpen: state.inspectorOpen, toolbarLayouts: state.toolbarLayouts,
     treeVisibilityOverrides: state.treeVisibilityOverrides, structureTreeWidth: state.structureTreeWidth,
-    navigationProfile: state.navigationProfile, catiaRotationSphereVisible: state.catiaRotationSphereVisible, captureSettings: state.captureSettings,
+    drawingCrosshair:state.drawingCrosshair, navigationProfile: state.navigationProfile, catiaRotationSphereVisible: state.catiaRotationSphereVisible, captureSettings: state.captureSettings,
     displayLengthUnit: state.displayLengthUnit, documentLengthUnits: state.documentLengthUnits, visualPrecision: state.visualPrecision,
     showAllSketchConstraints: state.showAllSketchConstraints }),
 }));

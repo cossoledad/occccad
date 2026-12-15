@@ -18,6 +18,7 @@ type DrawingBook struct {
 	Sheets []DrawingModel `json:"sheets"`
 }
 type DrawingModel struct {
+	Links            []DrawingLink       `json:"links,omitempty"`
 	ID               string              `json:"id"`
 	Name             string              `json:"name"`
 	ProjectionLayers []DrawingLayer      `json:"projectionLayers,omitempty"`
@@ -30,6 +31,7 @@ type DrawingModel struct {
 	Constraints      []DrawingConstraint `json:"constraints"`
 }
 type DrawingNote struct {
+	Rotation float64      `json:"rotation,omitempty"`
 	ScaleFor string       `json:"scaleFor,omitempty"`
 	Align    string       `json:"align,omitempty"`
 	ID       string       `json:"id"`
@@ -60,16 +62,19 @@ type DrawingLayer struct {
 	NoSnap bool    `json:"noSnap"`
 }
 type DrawingEntity struct {
-	ID         string        `json:"id"`
-	LayerID    string        `json:"layerId"`
-	Kind       string        `json:"kind"`
-	Start      *SketchPoint2 `json:"start,omitempty"`
-	End        *SketchPoint2 `json:"end,omitempty"`
-	Center     *SketchPoint2 `json:"center,omitempty"`
-	Point      *SketchPoint2 `json:"point,omitempty"`
-	Radius     float64       `json:"radius,omitempty"`
-	StartAngle float64       `json:"startAngle"`
-	EndAngle   float64       `json:"endAngle"`
+	// Only reconstructed supports and frozen operands carry their original basis.
+	Basis       float64       `json:"basis,omitempty"`
+	SourceScale float64       `json:"sourceScale,omitempty"`
+	ID          string        `json:"id"`
+	LayerID     string        `json:"layerId"`
+	Kind        string        `json:"kind"`
+	Start       *SketchPoint2 `json:"start,omitempty"`
+	End         *SketchPoint2 `json:"end,omitempty"`
+	Center      *SketchPoint2 `json:"center,omitempty"`
+	Point       *SketchPoint2 `json:"point,omitempty"`
+	Radius      float64       `json:"radius,omitempty"`
+	StartAngle  float64       `json:"startAngle"`
+	EndAngle    float64       `json:"endAngle"`
 }
 type DrawingDimension struct {
 	// Detached inputs are editor-only snapshots, never live geometry or printable dimensions.
@@ -84,6 +89,7 @@ type DrawingDimension struct {
 	Position     SketchPoint2    `json:"position"`
 }
 type DrawingConstraint struct {
+	Detached   bool               `json:"detached,omitempty"`
 	ID         string             `json:"id"`
 	Kind       string             `json:"kind"`
 	References []DrawingReference `json:"references"`
@@ -106,7 +112,7 @@ func (m DrawingModel) projectionLayers() []DrawingLayer {
 }
 
 func newDrawing() DrawingModel {
-	return DrawingModel{ID: "sheet-main", Name: "图页 1", SchemaVersion: 1, Sheet: DrawingSheet{Format: "A4", Scale: 1},
+	return DrawingModel{ID: "sheet-main", Name: "图页 1", SchemaVersion: 2, Sheet: DrawingSheet{Format: "A4", Scale: 1},
 		Layers:   []DrawingLayer{{ID: "outline", Name: "轮廓线", Color: "#20364c", Width: .5}, {ID: "detail", Name: "细实线", Color: "#18699b", Width: .25}, {ID: "hidden", Name: "虚线", Color: "#63788e", Width: .25, Dashed: true}, {ID: "annotation", Name: "标注", Color: "#076f63", Width: .25}},
 		Entities: []DrawingEntity{}, Dimensions: []DrawingDimension{}, Constraints: []DrawingConstraint{}}
 }
@@ -114,8 +120,11 @@ func newDrawing() DrawingModel {
 var drawingID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
 var drawingColor = regexp.MustCompile("^#[0-9a-fA-F]{6}$")
 
-func validDrawingPoint(p SketchPoint2) bool { return math.Abs(p.X) <= 1e7 && math.Abs(p.Y) <= 1e7 }
-func (m DrawingModel) planarInput() (SketchFeature, error) {
+func validDrawingPoint(p SketchPoint2) bool                { return math.Abs(p.X) <= 1e7 && math.Abs(p.Y) <= 1e7 }
+func (m DrawingModel) planarInput() (SketchFeature, error) { return m.compile(nil) }
+
+// nil supports performs structural validation before projection evaluation.
+func (m DrawingModel) compile(supports map[string]DrawingEntity) (SketchFeature, error) {
 	var empty SketchFeature
 	invalid := func(reason string) (SketchFeature, error) {
 		return empty, fmt.Errorf("%w: drawing %s", ErrValidation, reason)
@@ -123,7 +132,7 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 	if err := m.validateViews(); err != nil {
 		return empty, err
 	}
-	if m.SchemaVersion != 1 || len(m.Layers) < 1 || len(m.Layers) > 128 || len(m.Entities) > 10000 || len(m.Dimensions) > 5000 || len(m.Constraints) > 512 || m.Entities == nil || m.Constraints == nil || m.Dimensions == nil {
+	if m.SchemaVersion != 2 || len(m.Layers) < 1 || len(m.Layers) > 128 || len(m.Entities) > 10000 || len(m.Dimensions) > 5000 || len(m.Constraints) > 512 || m.Entities == nil || m.Constraints == nil || m.Dimensions == nil {
 		return invalid("definition or size")
 	}
 	switch m.Sheet.Format {
@@ -160,7 +169,7 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		return invalid("title or note count")
 	}
 	for _, n := range m.Sheet.Notes {
-		if n.ScaleFor != "" && !drawingID.MatchString(n.ScaleFor) {
+		if !(math.Abs(n.Rotation) <= 2*math.Pi) || n.ScaleFor != "" && !m.hasView(n.ScaleFor) {
 			return invalid("scale note")
 		}
 		if (n.Align != "" && n.Align != "left" && n.Align != "center" && n.Align != "right") || !claim(n.ID) || !validDrawingPoint(n.Position) || !(n.Height >= 1 && n.Height <= 50) || strings.TrimSpace(n.Text) == "" || !validPaperText(n.Text, 200) {
@@ -196,7 +205,7 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 	kinds := map[string]string{}
 
 	for _, e := range m.Entities {
-		if !claim(e.ID) || !layers[e.LayerID] {
+		if projected(e.ID) || e.Basis != 0 || e.SourceScale != 0 || !claim(e.ID) || !layers[e.LayerID] {
 			return invalid("entity identity or layer")
 		}
 
@@ -220,20 +229,33 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		sketch.Entities = append(sketch.Entities, SketchEntity{ID: e.ID, Kind: e.Kind, Role: "PROFILE", Point: e.Point, Start: e.Start, End: e.End, Center: e.Center, Radius: e.Radius, StartAngle: e.StartAngle, EndAngle: e.EndAngle})
 	}
 	for _, d := range m.Dimensions {
-		if len(d.Frozen) > 0 || !claim(d.ID) || !layers[d.LayerID] || !validDrawingPoint(d.Position) {
+		if !claim(d.ID) || !layers[d.LayerID] || !validDrawingPoint(d.Position) || len(d.Frozen) > 2 || len(d.Frozen) > 0 && (d.EntityID != "" || d.SecondID != "") {
 			return invalid("dimension identity or placement")
 		}
 	}
-	if err := checkDrawingDimensions(m.Dimensions, m.Entities, nil); err != nil {
+	if err := checkDrawingDimensions(m.Dimensions, m.Entities, supports); err != nil {
 		return empty, err
 	}
+	linked := map[string]bool{}
+	for _, l := range m.Links {
+		key := l.EntityID + ":" + l.End
+		circle := kinds[l.EntityID] == "CIRCLE" && l.End == "" && l.Anchor == ""
+		line := kinds[l.EntityID] == "LINE" && (l.End == "START" || l.End == "END") && validAnchor(l.Anchor) && l.Gap == nil
+		if !claim(l.ID) || linked[key] || (!circle && !line) || l.Detached && (l.SupportID != "" || l.Gap != nil) || !l.Detached && !projected(l.SupportID) || l.Gap != nil && !(math.Abs(*l.Gap) <= 1e7) {
+			return invalid("projection link")
+		}
+		linked[key] = true
+	}
+	if len(m.Links) > 20000 {
+		return invalid("projection links")
+	}
 	for _, c := range m.Constraints {
-		if !claim(c.ID) || len(c.References) > 2 {
+		if !claim(c.ID) || len(c.References) == 0 || len(c.References) > 2 {
 			return invalid("constraint identity or references")
 		}
 		sc := SketchConstraint{ID: c.ID, Kind: c.Kind}
 		switch c.Kind {
-		case "HORIZONTAL", "VERTICAL", "COINCIDENT", "PARALLEL", "PERPENDICULAR", "EQUAL", "CONCENTRIC", "TANGENT", "FIXED":
+		case "POINT_ON_OBJECT", "MIDPOINT", "HORIZONTAL", "VERTICAL", "COINCIDENT", "PARALLEL", "PERPENDICULAR", "EQUAL", "CONCENTRIC", "TANGENT", "FIXED":
 			if c.Value != nil {
 				return invalid("unexpected constraint value")
 			}
@@ -247,11 +269,77 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 		default:
 			return invalid("constraint kind")
 		}
-		for _, r := range c.References {
-			if kinds[r.EntityID] == "" {
+		external := 0
+		for index, r := range c.References {
+			role := r.SubElement
+			if projected(r.EntityID) {
+				external++
+				if supports == nil || c.Detached {
+					continue
+				}
+				e, ok := supports[r.EntityID]
+				if !ok {
+					return invalid("DRAWING_SUPPORT_INVALID")
+				}
+				// A point on a rigid instance has a known position. Compile this
+				// directly, avoiding extra unknowns and a redundant midpoint solve.
+				if c.Kind == "COINCIDENT" || c.Kind == "MIDPOINT" || c.Kind == "CONCENTRIC" {
+					if c.Kind != "COINCIDENT" {
+						if role != "WHOLE" {
+							return invalid("projected curve role")
+						}
+						if c.Kind == "MIDPOINT" {
+							if index != 1 || e.Kind != "LINE" {
+								return invalid("midpoint support")
+							}
+							role = "MID"
+						} else {
+							if e.Kind != "ARC" && e.Kind != "CIRCLE" {
+								return invalid("concentric support")
+							}
+							role = "CENTER"
+						}
+					}
+					if !validAnchor(role) {
+						return invalid("projected point role")
+					}
+					sc.FixedPoint = anchorPoint(e, role)
+					if sc.FixedPoint == nil {
+						return invalid("DRAWING_SUPPORT_INVALID")
+					}
+					sc.Kind = "FIXED_POINT"
+					continue
+				}
+				if role != "WHOLE" {
+					return invalid("projected curve role")
+				}
+				if kinds[e.ID] == "" {
+					kinds[e.ID] = e.Kind
+					sketch.Entities = append(sketch.Entities, SketchEntity{ID: e.ID, Kind: e.Kind, Role: "CONSTRUCTION", Point: e.Point, Start: e.Start, End: e.End, Center: e.Center, Radius: e.Radius, StartAngle: e.StartAngle, EndAngle: e.EndAngle})
+					sketch.Constraints = append(sketch.Constraints, SketchConstraint{ID: "fixed:" + e.ID, Kind: "FIXED", Internal: true, References: []SketchGeometryRef{{Target: "ENTITY", EntityID: e.ID, SubElement: "WHOLE"}}})
+				}
+				r.EntityID = e.ID
+			} else if kinds[r.EntityID] == "" {
 				return invalid("missing constraint geometry")
 			}
-			sc.References = append(sc.References, SketchGeometryRef{Target: "ENTITY", EntityID: r.EntityID, SubElement: r.SubElement})
+			sc.References = append(sc.References, SketchGeometryRef{Target: "ENTITY", EntityID: r.EntityID, SubElement: role})
+		}
+		if external > 0 {
+			if external != 1 || len(c.References) != 2 {
+				return invalid("constraint requires editable geometry")
+			}
+			if c.Detached || supports == nil {
+				continue
+			}
+			if c.Kind == "CONCENTRIC" {
+				ref := &sc.References[0]
+				if ref.SubElement != "WHOLE" || (kinds[ref.EntityID] != "ARC" && kinds[ref.EntityID] != "CIRCLE") {
+					return invalid("concentric reference")
+				}
+				ref.SubElement = "CENTER"
+			}
+		} else if c.Detached {
+			return invalid("detached local constraint")
 		}
 		sketch.Constraints = append(sketch.Constraints, sc)
 	}
@@ -263,8 +351,11 @@ func (m DrawingModel) planarInput() (SketchFeature, error) {
 
 // Only send constrained entities to PlaneGCS. Paper, dimensions and other
 // unconstrained geometry must never be changed by numerical round trips.
-func (m *DrawingModel) solve(ctx context.Context, s *Service, requestID string, involved map[string]bool, pins ...SketchConstraint) error {
-	input, err := m.planarInput()
+func (m *DrawingModel) solve(ctx context.Context, s *Service, requestID string, involved map[string]bool, supports map[string]DrawingEntity, pins ...SketchConstraint) error {
+	// A moved support may invalidate an old measurement until after the solve.
+	candidate := *m
+	candidate.Dimensions = []DrawingDimension{}
+	input, err := candidate.compile(supports)
 	if err != nil || len(input.Constraints) == 0 {
 		return err
 	}
@@ -304,6 +395,36 @@ func (m *DrawingModel) solve(ctx context.Context, s *Service, requestID string, 
 		}
 	}
 	input.Entities = active
+	if len(input.Constraints) == 0 {
+		return nil
+	}
+	for _, c := range input.Constraints {
+		if c.Kind != "FIXED_POINT" {
+			continue
+		}
+		ref := c.References[0]
+		for i := range input.Entities {
+			e := &input.Entities[i]
+			if e.ID != ref.EntityID {
+				continue
+			}
+			at := *c.FixedPoint
+			switch ref.SubElement {
+			case "POINT":
+				e.Point = &at
+			case "START":
+				if e.Kind == "LINE" {
+					e.Start = &at
+				}
+			case "END":
+				if e.Kind == "LINE" {
+					e.End = &at
+				}
+			case "CENTER":
+				e.Center = &at
+			}
+		}
+	}
 	if err = s.solvePlanarGeometry(ctx, requestID, "drawing", &input, nil); err != nil {
 		return err
 	}
@@ -383,6 +504,11 @@ func checkDrawingLocks(old, next DrawingModel) error {
 				entries[d.ID] = d
 			}
 		}
+		for _, l := range m.Links {
+			if entries[l.EntityID] != nil {
+				entries[l.ID] = l
+			}
+		}
 		for _, c := range m.Constraints {
 			for _, r := range c.References {
 				if entries[r.EntityID] != nil {
@@ -420,13 +546,19 @@ func applyDrawing(raw, payload json.RawMessage) (json.RawMessage, modelcore.Chan
 	if err := next.validate(); err != nil {
 		return nil, changes, err
 	}
+	for _, page := range next.Sheets {
+		// Newly added pages have no prior snapshots to detach.
+		if doc.Drawing.page(page.ID).ID == "" && !preservesDetached(DrawingModel{}, page) {
+			return nil, changes, fmt.Errorf("%w: drawing detached input", ErrValidation)
+		}
+	}
 	for _, old := range doc.Drawing.Sheets {
 		page := next.page(old.ID)
 		if err := checkDrawingLocks(old, page); err != nil {
 			return nil, changes, err
 		}
-		if err := checkViewLocks(old, page); err != nil {
-			return nil, changes, err
+		if !preservesDetached(old, page) {
+			return nil, changes, fmt.Errorf("%w: drawing detached input", ErrValidation)
 		}
 	}
 	change, err := modelcore.NewChange(modelcore.ChangeUpdate, drawingAddress, doc.Drawing, next)
@@ -453,12 +585,15 @@ func affectedDrawingGeometry(before, after DrawingModel) map[string]bool {
 	links := map[string][]string{}
 	var queue []string
 	for _, c := range after.Constraints {
+		if c.Detached {
+			continue
+		}
 		a := c.References[0].EntityID
 		for _, r := range c.References {
 			links[a] = append(links[a], r.EntityID)
 			links[r.EntityID] = append(links[r.EntityID], a)
 		}
-		if !reflect.DeepEqual(c, prev[c.ID]) {
+		if !reflect.DeepEqual(c, prev[c.ID]) || (hasProjectionRef(c) && (!reflect.DeepEqual(before.Views, after.Views) || before.Sheet.Scale != after.Sheet.Scale || before.Sheet.Center != after.Sheet.Center)) {
 			queue = append(queue, a)
 		}
 	}

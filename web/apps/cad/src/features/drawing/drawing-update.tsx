@@ -3,10 +3,10 @@ import { useOperationFailureNotification } from "../../cad/command/operation-fee
 import { useQuery } from "@tanstack/react-query";
 import { Select, Modal, Button, Spin } from "antd";
 import { api } from "../../api/client";
-import { type DrawingView, type Drawing, type DrawingUpdate, paper } from "./model";
-import { useProjections, Views, supportsFor } from "./view-scene";
-import { directions } from "./projection";
-import { dimensionMark } from "./vectors";
+import { type Drawing, type DrawingUpdate, paper } from "./model";
+import { useProjections, Views } from "./view-scene";
+import { sheetGeometry } from "./sheet-geometry";
+import { graphics } from "./vectors";
 function changedMeasurements(
   root: Drawing,
   next: Drawing,
@@ -14,26 +14,14 @@ function changedMeasurements(
   current: ReturnType<typeof useProjections>,
 ) {
   const changes: string[] = [];
-  const values = (v: DrawingView, scene: typeof old) => {
-    const sources = new Map(
-      [...v.entities, ...supportsFor(scene.projections.get(v.direction))].map((e) => [e.id, e]),
+  const values = (page: Drawing, scene: typeof old) =>
+    new Map(
+      graphics(page, sheetGeometry(page, scene.projections).supports).map((g) => [g.id, g.mark.text?.value]),
     );
-    return new Map(
-      v.dimensions.map((d) => {
-        const e = sources.get(d.entityId);
-        return [d.id, e && dimensionMark(e, d, v.scale, sources.get(d.secondId ?? "")).text?.value];
-      }),
-    );
-  };
-  for (const v of root.views ?? []) {
-    const after = next.views?.find((a) => a.id === v.id);
-    if (!after) continue;
-    const updated = values(after, current);
-    for (const [id, a] of values(v, old)) {
-      const b = updated.get(id);
-      if (a && b && a !== b)
-        changes.push(directions[v.direction] + "图　" + a + " → " + b + (b.endsWith("°") ? "" : " mm"));
-    }
+  const updated = values(next, current);
+  for (const [id, a] of values(root, old)) {
+    const b = updated.get(id);
+    if (a && b && a !== b) changes.push(a + " → " + b + (b.endsWith("°") ? "" : " mm"));
   }
   return changes;
 }
@@ -100,7 +88,9 @@ export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, bus
           </span>
         </div>
         {failed ? (
-          <Button onClick={() => void (old.error?.refetch() ?? current.error?.refetch() ?? preview.refetch())}>
+          <Button
+            onClick={() => void (old.error?.refetch() ?? current.error?.refetch() ?? preview.refetch())}
+          >
             重试
           </Button>
         ) : loading ? (
@@ -108,15 +98,17 @@ export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, bus
         ) : (
           <>
             {data?.drawingIssues?.length ? (
-              <div className="measurement-changes">{data.drawingIssues.length} 处引用断连 · 断连对象不出图</div>
+              <div className="measurement-changes">
+                {data.drawingIssues.length} 处引用断连 · 断连对象不出图
+              </div>
             ) : null}
             {changes.length > 0 && <div className="measurement-changes">{changes.join("　·　")}</div>}
             <svg data-testid="update-comparison" viewBox={`0 0 ${width} ${height}`}>
               <g transform={`translate(${width / 2} ${height / 2}) scale(1 -1)`} fill="none">
                 <g className="previous-view" opacity=".55">
-                  <Views root={root} projections={old.projections} ink="#cd6826" />
+                  <Views showPaper root={root} projections={old.projections} ink="#cd6826" />
                 </g>
-                {after && <Views root={after} projections={current.projections} ink="#006e75" />}
+                {after && <Views showPaper root={after} projections={current.projections} ink="#006e75" />}
               </g>
             </svg>
           </>

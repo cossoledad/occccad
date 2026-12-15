@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// Both references are scoped to the same sheet or view. For angles the
+// Both references are resolved in the sheet plane. For angles the
 // order identifies the CCW sector modulo pi, independent of edge reversal.
 func drawingMeasure(d DrawingDimension, a, b DrawingEntity) (DrawingEntity, error) {
 	invalid := func() (DrawingEntity, error) {
@@ -114,7 +114,7 @@ func drawingMeasure(d DrawingDimension, a, b DrawingEntity) (DrawingEntity, erro
 	return DrawingEntity{Kind: "LINE", Start: &x, End: &y, Point: &original}, nil
 }
 
-// A point operand is resolved in the view's own coordinates before measuring.
+// A point operand resolves on sheet geometry with the source instance basis.
 // A local sketch line has ordered ends. HLR may reverse an edge, so projected
 // ends must use an explicit min/max branch instead.
 func measurementInput(e DrawingEntity, role string) (DrawingEntity, bool) {
@@ -136,6 +136,7 @@ func measurementInput(e DrawingEntity, role string) (DrawingEntity, bool) {
 			return DrawingEntity{}, false
 		}
 		angle := map[string]float64{"QUAD_E": 0, "QUAD_N": math.Pi / 2, "QUAD_W": math.Pi, "QUAD_S": -math.Pi / 2}[role]
+		angle += e.Basis
 		if e.Kind == "ARC" {
 			sweep := e.EndAngle - e.StartAngle
 			delta := math.Mod(math.Copysign(1, sweep)*(angle-e.StartAngle), 2*math.Pi)
@@ -176,6 +177,9 @@ func checkDrawingDimensions(dims []DrawingDimension, entities []DrawingEntity, s
 	find := drawingInputs(entities, supports)
 	for _, d := range dims {
 		if len(d.Frozen) > 0 {
+			continue
+		}
+		if supports == nil && (projected(d.EntityID) || projected(d.SecondID)) {
 			continue
 		}
 		if _, err := drawingMeasure(d, find(d.EntityID), find(d.SecondID)); err != nil {

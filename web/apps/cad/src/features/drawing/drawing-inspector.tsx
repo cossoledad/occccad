@@ -22,6 +22,7 @@ import {
   type Sheet,
   type Constraint,
   measure,
+  projectionOwner,
   dimKind,
   newId,
   fmt,
@@ -323,8 +324,8 @@ export function DrawingInspector({
       ? model.layers.find((l) => l.id === first.layerId)
       : undefined;
   const scale = active?.scale ?? s.scale;
-  const links = active?.links.filter((l) => selected.has(l.entityId)) ?? [];
-  const detached = active ? detachedItems(active).size : 0;
+  const links = model.links?.filter((l) => selected.has(l.entityId)) ?? [];
+  const detached = detachedItems(model).size;
   return (
     <aside className="drawing-inspector" aria-label="制图属性">
       {selected.size > 0 && (
@@ -358,7 +359,7 @@ export function DrawingInspector({
                 {target.kind !== "POINT" && (
                   <>
                     <dt>{relations[dimKind(target)]}</dt>
-                    <dd>{fmt(measure(target))} mm</dd>
+                    <dd>{fmt((measure(target) * s.scale) / (target.sourceScale ?? s.scale))} mm</dd>
                   </>
                 )}
               </>
@@ -367,6 +368,14 @@ export function DrawingInspector({
               <>
                 <dt>标注</dt>
                 <dd>{dimensions.length} 项</dd>
+                {dimensions.some(
+                  (d) => d.secondId && projectionOwner(d.entityId) !== projectionOwner(d.secondId),
+                ) && (
+                  <>
+                    <dt>测量</dt>
+                    <dd>纸面 (P)</dd>
+                  </>
+                )}
               </>
             )}
             {!!constraints.length && (
@@ -387,7 +396,11 @@ export function DrawingInspector({
                     .map(
                       (l) =>
                         (l.end === "START" ? "起点" : l.end === "END" ? "终点" : "圆心") +
-                        (l.detached ? "已断连" : l.gap !== undefined ? "余量 " + fmt(l.gap) + " mm" : "已关联"),
+                        (l.detached
+                          ? "已断连"
+                          : l.gap !== undefined
+                            ? "余量 " + fmt(l.gap) + " mm"
+                            : "已关联"),
                     )
                     .join("、")}
                 </dd>
@@ -565,7 +578,11 @@ export function SheetProperties({
                 </h3>
                 <label className="full">
                   图名
-                  <input value={s.title ?? ""} maxLength={40} onChange={(e) => patch({ title: e.target.value })} />
+                  <input
+                    value={s.title ?? ""}
+                    maxLength={40}
+                    onChange={(e) => patch({ title: e.target.value })}
+                  />
                 </label>
                 {titleFields.map(([key, label, max]) => (
                   <label key={key}>
@@ -622,11 +639,7 @@ export function DrawingLayers({
     setActive(layer.id);
     save({ ...m, layers: [...m.layers, layer] });
   }
-  const used = [
-    ...root.entities,
-    ...root.dimensions,
-    ...(root.views ?? []).flatMap((v) => [...v.entities, ...v.dimensions]),
-  ].some((e) => e.layerId === l.id);
+  const used = [...root.entities, ...root.dimensions].some((e) => e.layerId === l.id);
 
   return (
     <CommandDialog

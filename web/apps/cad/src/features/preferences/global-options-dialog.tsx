@@ -20,7 +20,7 @@ export function GlobalOptionsDialog({draft,patch,close,activeDocumentID,metrics}
   case "scene":patch({sceneSettings:{...DEFAULT_SCENE_SETTINGS}});break;
   case "display":patch({visualPrecision:DEFAULT_VISUAL_PRECISION,solidDisplay:{...DEFAULT_SOLID_DISPLAY},referenceVisibility:{...DEFAULT_REFERENCE_VISIBILITY},gridVisibility:{...DEFAULT_GRID_VISIBILITY}});break;
   case "creation":patch({creationDefaults:structuredClone(DEFAULT_CREATION_DEFAULTS)});break;
-  case "navigation":patch({navigationProfile:"default",catiaRotationSphereVisible:false,captureSettings:structuredClone(DEFAULT_CAPTURE_SETTINGS)});break;
+  case "navigation":patch({drawingCrosshair:5,navigationProfile:"default",catiaRotationSphereVisible:false,captureSettings:structuredClone(DEFAULT_CAPTURE_SETTINGS)});break;
   case "units":{const documentLengthUnits={...draft.documentLengthUnits};if(activeDocumentID)delete documentLengthUnits[activeDocumentID];patch({displayLengthUnit:"mm",documentLengthUnits});break}
  }};
  const contents=draft&&<>
@@ -49,6 +49,8 @@ export function GlobalOptionsDialog({draft,patch,close,activeDocumentID,metrics}
    <Typography.Title level={5}>鼠标操作</Typography.Title>
    <Select aria-label="鼠标操作模式" value={draft.navigationProfile} onChange={navigationProfile=>patch({navigationProfile})} options={[{value:"default",label:"occccad"},{value:"catia",label:"3DEXPERIENCE CATIA"},{value:"solidworks",label:"SOLIDWORKS"}]}/>
    {draft.navigationProfile==="catia"&&<Checkbox checked={draft.catiaRotationSphereVisible} onChange={e=>patch({catiaRotationSphereVisible:e.target.checked})}>显示旋转球</Checkbox>}
+   <CommandField label="工程图十字线" width="number"><InputNumber aria-label="工程图十字线" min={1} max={100} suffix="%" value={draft.drawingCrosshair} onChange={v=>v!==null&&patch({drawingCrosshair:v})}/></CommandField>
+   <Checkbox checked={draft.drawingCrosshair===100} onChange={e=>patch({drawingCrosshair:e.target.checked?100:5})}>延伸至画板边界</Checkbox>
    <CaptureSettingsPanel settings={draft.captureSettings} onEnabledChange={enabled=>patch({captureSettings:{...draft.captureSettings,enabled}})} onSelectionToggle={kind=>patch({captureSettings:{...draft.captureSettings,selection:draft.captureSettings.selection.includes(kind)?draft.captureSettings.selection.filter(k=>k!==kind):[...draft.captureSettings.selection,kind]}})} onSketchToggle={kind=>patch({captureSettings:{...draft.captureSettings,sketch:draft.captureSettings.sketch.includes(kind)?draft.captureSettings.sketch.filter(k=>k!==kind):[...draft.captureSettings.sketch,kind]}})} onAll={()=>patch({captureSettings:structuredClone(ALL_CAPTURE_SETTINGS)})} onPointsOnly={()=>patch({captureSettings:structuredClone(POINT_CAPTURE_SETTINGS)})}/>
   </Space>}
   {page==="units"&&<Space orientation="vertical" className="global-options-fields">

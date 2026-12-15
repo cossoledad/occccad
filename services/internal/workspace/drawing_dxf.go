@@ -105,9 +105,9 @@ func (w *sheetDXF) dimension(d DrawingDimension, e DrawingEntity, g dimensionGra
 		dim, err = w.drawing.AngularDimension(xyz(*e.Center), at(e.StartAngle), at(e.EndAngle), xyz(d.Position))
 	case "X", "Y":
 		if d.Kind == "Y" {
-			dim, err = w.drawing.LinearDimension(xyz(*e.Start), xyz(*e.Point), xyz(d.Position), 90+g.rotation*180/math.Pi)
+			dim, err = w.drawing.LinearDimension(xyz(*e.Start), xyz(*e.Point), xyz(d.Position), 90)
 		} else {
-			dim, err = w.drawing.LinearDimension(xyz(*e.Start), xyz(*e.Point), xyz(d.Position), g.rotation*180/math.Pi)
+			dim, err = w.drawing.LinearDimension(xyz(*e.Start), xyz(*e.Point), xyz(d.Position), 0)
 		}
 	case "LENGTH", "DISTANCE":
 		dim, err = w.drawing.AlignedDimension(xyz(*e.Start), xyz(*e.End), xyz(d.Position))
@@ -155,9 +155,10 @@ func (w *sheetDXF) finish() ([]byte, error) {
 	return b.Bytes(), err
 }
 
-func (w *sheetDXF) text(p SketchPoint2, value string, h float64, align string) error {
+func (w *sheetDXF) text(p SketchPoint2, value string, h float64, align string, rotation float64) error {
 	t, err := w.drawing.Text(value, p.X, p.Y, 0, h/w.scale)
 	if err == nil {
+		t.Rotation = rotation * 180 / math.Pi
 		switch align {
 		case "center":
 			t.Anchor(entity.CENTER_BASE)

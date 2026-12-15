@@ -278,7 +278,7 @@ export function SpecificationTree(props: {
           onDoubleClick={(event) => { event.stopPropagation(); invokeDefault(node); }}
           onContextMenu={(event) => contextSelection(event, node)}
           onMouseEnter={() => onHover?.(node)} onMouseLeave={() => onHover?.()}
-          onKeyDown={(event) => {if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();event.stopPropagation();const r=event.currentTarget.getBoundingClientRect();event.currentTarget.dispatchEvent(new globalThis.MouseEvent('contextmenu',{bubbles:true,clientX:r.left+24,clientY:r.bottom}));}else if(event.altKey&&event.key==="Enter"&&onProperties){event.preventDefault();event.stopPropagation();onProperties(node)}else keyboardSelect(event, entry)}}>
+          onKeyDown={(event) => {if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();event.stopPropagation();const r=event.currentTarget.getBoundingClientRect();event.currentTarget.dispatchEvent(new globalThis.MouseEvent('contextmenu',{bubbles:true,clientX:r.left+24,clientY:r.bottom}));}else if(event.altKey&&event.key==="Enter"&&onProperties&&!node.hideProperties){event.preventDefault();event.stopPropagation();onProperties(node)}else keyboardSelect(event, entry)}}>
           {depth === 0 ? <span className="specification-tree-root-anchor" /> : hasChildren
             ? <button className={`specification-tree-junction branch ${isExpanded ? "expanded" : "collapsed"}`}
               tabIndex={-1} aria-label={isExpanded ? "折叠" : "展开"}
@@ -299,16 +299,7 @@ export function SpecificationTree(props: {
             disabled={!!registry&&!registry.state('tree.visibility',{payload:{node}}).enabled} onDoubleClick={event=>event.stopPropagation()}
             onClick={event=>{event.stopPropagation();onToggleVisibility(node,visibility.scope,visibility.mode)}}>{visibility.label==='show'?<EyeInvisibleOutlined/>:<EyeOutlined/>}</button>}
         </div>;
-        return <div key={node.key} className={`specification-tree-virtual-row ${depth > 0 ? "nested" : "root"}`} style={rowStyle}>
-          <svg className="specification-tree-connectors" width={depth * 22 + 18} height={TREE_ROW_HEIGHT} aria-hidden="true">
-            {entry.continuationLevels.map(level => <path key={level} d={`M${level * 22 + 9} 0v${TREE_ROW_HEIGHT}`} />)}
-            {depth > 0 && <path className="specification-tree-elbow" d={`M${(depth - 1) * 22 + 9} 0v11q0 4 4 4h9${entry.lastSibling ? '' : `M${(depth - 1) * 22 + 9} 11v${TREE_ROW_HEIGHT-11}`}`} />}
-            {isExpanded && <path d={`M${depth * 22 + 9} 23v${TREE_ROW_HEIGHT-23}`} />}
-          </svg>
-          <Dropdown trigger={["contextMenu"]} placement="bottomLeft" classNames={{ root: "specification-tree-context-menu" }}
-            open={contextMenu?.nodeKey === node.key}
-            onOpenChange={(open) => { if (!open) setContextMenu(undefined); }}
-            menu={{ expandIcon:<RightOutlined aria-hidden/>,items: contextMenu?.nodeKey===node.key?structureMenu([
+        const items=contextMenu?.nodeKey===node.key?structureMenu([
             node.openDocument?{key:"open-document-tab",icon:menuIcon("tree.open-document"),label:menuLabel("tree.open-document"),onClick:()=>invokeDefault(node)}:null,
             node.detachDocument?{key:"detach",icon:menuIcon("tree.detach"),label:"取消挂载",onClick:()=>{setContextMenu(undefined);node.detachDocument?.()}}:null,
             node.onEditNode?{key:"edit",icon:menuIcon("tree.edit"),label:menuLabel("tree.edit"),onClick:()=>invokeDefault(node)}:null,
@@ -363,7 +354,17 @@ export function SpecificationTree(props: {
             { key: "delete", icon: menuIcon('edit.delete'), danger: node.kind!=="CONTEXT_BINDING",
             label: node.kind==="CONTEXT_BINDING"&&deletable.length===1?"恢复零件默认":menuLabel('edit.delete',deletable.length>1?'many':'default',deletable.length), disabled: deletable.length === 0,
             onClick: () => { setContextMenu(undefined); onDelete?.(deletable); } },
-            ...(onProperties&&!node.hideProperties?[{type:"divider" as const},{key:"properties",icon:menuIcon("tree.properties"),label:menuLabel("tree.properties"),onClick:()=>{setContextMenu(undefined);onProperties(node)}}]:[])],titleText(node.title),selectedNodes.filter(candidate=>candidate.presentationRole!=="INPUT_REFERENCE").length>1):[] }}>{row}</Dropdown>
+            ...(onProperties&&!node.hideProperties?[{type:"divider" as const},{key:"properties",icon:menuIcon("tree.properties"),label:menuLabel("tree.properties"),onClick:()=>{setContextMenu(undefined);onProperties(node)}}]:[])],titleText(node.title),selectedNodes.filter(candidate=>candidate.presentationRole!=="INPUT_REFERENCE").length>1):[];
+        return <div key={node.key} className={`specification-tree-virtual-row ${depth > 0 ? "nested" : "root"}`} style={rowStyle}>
+          <svg className="specification-tree-connectors" width={depth * 22 + 18} height={TREE_ROW_HEIGHT} aria-hidden="true">
+            {entry.continuationLevels.map(level => <path key={level} d={`M${level * 22 + 9} 0v${TREE_ROW_HEIGHT}`} />)}
+            {depth > 0 && <path className="specification-tree-elbow" d={`M${(depth - 1) * 22 + 9} 0v11q0 4 4 4h9${entry.lastSibling ? '' : `M${(depth - 1) * 22 + 9} 11v${TREE_ROW_HEIGHT-11}`}`} />}
+            {isExpanded && <path d={`M${depth * 22 + 9} 23v${TREE_ROW_HEIGHT-23}`} />}
+          </svg>
+          <Dropdown trigger={["contextMenu"]} placement="bottomLeft" classNames={{ root: "specification-tree-context-menu" }}
+            open={contextMenu?.nodeKey === node.key && items.length>0}
+            onOpenChange={(open) => { if (!open) setContextMenu(undefined); }}
+            menu={{ expandIcon:<RightOutlined aria-hidden/>,items: items }}>{row}</Dropdown>
         </div>;
       }}/>;
       })}

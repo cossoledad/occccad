@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"github.com/occccad/occccad/internal/access"
 	"github.com/occccad/occccad/internal/artifact"
 	"github.com/occccad/occccad/internal/database"
@@ -47,7 +48,7 @@ func TestMissingThumbnailRepairsWithoutOpeningDocument(t *testing.T) {
 	artifacts := artifact.NewService(db, local)
 	domain := workspace.NewWithArtifacts(db, nil, artifacts)
 	server := &Server{database: db, workspace: domain, access: access.New(db), artifacts: artifacts, jobs: jobs.New(db)}
-	for _, kind := range []string{"PART", "PRODUCT"} {
+	for _, kind := range []string{"PART", "PRODUCT", "DRAWING"} {
 		t.Run(kind, func(t *testing.T) {
 			view, err := domain.CreateDocument(t.Context(), workspace.CreateDocumentRequest{ActorID: access.DefaultUserID, Type: kind, Name: "preview repair"})
 			if err != nil {
@@ -108,13 +109,37 @@ func TestMissingThumbnailRepairsWithoutOpeningDocument(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = db.Exec(t.Context(), `INSERT INTO occccad.document_previews(document_id,version_id,preview_identity,renderer_version,object_id,state) VALUES($1,$2,$3,$4,$5,'READY')`, view.Document.ID, view.Document.VersionID, "test-ready", thumbnail.RendererVersion, object.ID)
+			_, err = db.Exec(t.Context(), `INSERT INTO occccad.document_previews(document_id,version_id,preview_identity,renderer_version,object_id,state) VALUES($1,$2,$3,$4,$5,'READY')`, view.Document.ID, view.Document.VersionID, "test-ready", thumbnail.VersionFor(kind), object.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			w := get()
 			if w.Header().Get("X-OCCCCAD-Thumbnail-State") != "ready" || w.Header().Get("ETag") == "" {
 				t.Fatal("completed preview not served", w.Header())
+			}
+			if kind == "DRAWING" {
+				// In this isolated database, simulate an inaccessible source on
+				// an already cached head. An ETag must not bypass the check.
+				view.Drawing.Sheets[0].Views = []workspace.DrawingView{{
+					ID: "front", PartID: "00000000-0000-7000-8000-000000000001", RevisionID: "00000000-0000-7000-8000-000000000002", Direction: "FRONT", Scale: 1,
+				}}
+				raw, err := json.Marshal(map[string]any{"drawing": view.Drawing})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = db.Exec(t.Context(), `UPDATE occccad.document_versions SET model_json=$2 WHERE id=$1`, view.Document.VersionID, raw); err != nil {
+					t.Fatal(err)
+				}
+				r := httptest.NewRequest("GET", "/preview", nil)
+				r.SetPathValue("documentID", view.Document.ID)
+				r.Header.Set("If-None-Match", w.Header().Get("ETag"))
+				r = r.WithContext(access.WithPrincipal(r.Context(), access.User{ID: access.DefaultUserID}))
+				rejected := httptest.NewRecorder()
+				server.documentPreview(rejected, r)
+				if rejected.Code != 403 && rejected.Code != 404 {
+					t.Fatalf("source check %d, %s", rejected.Code, rejected.Header())
+				}
+				return
 			}
 			current, err := domain.GetDocument(t.Context(), view.Document.ID)
 			if err != nil || current.Document.VersionID != view.Document.VersionID {

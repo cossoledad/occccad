@@ -100,20 +100,12 @@ func (w *sheetPDF) finish() ([]byte, error) {
 	return b.Bytes(), err
 }
 
-func (w *sheetPDF) text(p SketchPoint2, value string, h float64, align string) error {
+func (w *sheetPDF) text(p SketchPoint2, value string, h float64, align string, rotation float64) error {
 	font := "Helvetica"
 	if strings.IndexFunc(value, func(r rune) bool { return r > 126 }) >= 0 {
 		font = "SheetUnicode"
 		if !w.unicodeReady {
-			path := os.Getenv("OCCCCAD_DRAWING_FONT")
-			if path == "" {
-				for _, candidate := range []string{"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf", "/mnt/c/Windows/Fonts/NotoSansSC-VF.ttf"} {
-					if _, err := os.Stat(candidate); err == nil {
-						path = candidate
-						break
-					}
-				}
-			}
+			path := drawingFontPath()
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return fmt.Errorf("PDF: configure OCCCCAD_DRAWING_FONT with a Unicode TrueType font")
@@ -130,6 +122,11 @@ func (w *sheetPDF) text(p SketchPoint2, value string, h float64, align string) e
 		return fmt.Errorf("PDF: unsupported text")
 	}
 	x, y := w.paper(p)
+	if rotation != 0 {
+		w.pdf.TransformBegin()
+		w.pdf.TransformRotate(rotation*180/math.Pi, x, y)
+		defer w.pdf.TransformEnd()
+	}
 	switch align {
 	case "center":
 		x -= w.pdf.GetStringWidth(value) / 2
@@ -138,4 +135,17 @@ func (w *sheetPDF) text(p SketchPoint2, value string, h float64, align string) e
 	}
 	w.pdf.Text(x, y, value)
 	return w.pdf.Error()
+}
+
+func drawingFontPath() string {
+	path := os.Getenv("OCCCCAD_DRAWING_FONT")
+	if path == "" {
+		for _, candidate := range []string{"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf", "/mnt/c/Windows/Fonts/NotoSansSC-VF.ttf"} {
+			if _, err := os.Stat(candidate); err == nil {
+				path = candidate
+				break
+			}
+		}
+	}
+	return path
 }

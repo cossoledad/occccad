@@ -44,7 +44,7 @@ func emitPaper(w drawingWriter, s DrawingSheet) error {
 			return err
 		}
 		for _, n := range frame.Text {
-			if err := w.text(point(n.Position.X, n.Position.Y), n.Text, n.Height, n.Align); err != nil {
+			if err := w.text(point(n.Position.X, n.Position.Y), n.Text, n.Height, n.Align, n.Rotation); err != nil {
 				return err
 			}
 		}
@@ -54,7 +54,7 @@ func emitPaper(w drawingWriter, s DrawingSheet) error {
 			return err
 		}
 		for _, n := range s.Notes {
-			if err := w.text(point(n.Position.X, n.Position.Y), n.Text, n.Height, n.Align); err != nil {
+			if err := w.text(point(n.Position.X, n.Position.Y), n.Text, n.Height, n.Align, n.Rotation); err != nil {
 				return err
 			}
 		}

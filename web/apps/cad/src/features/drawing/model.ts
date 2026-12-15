@@ -12,6 +12,7 @@ export type Layer = {
   noSnap?: boolean;
 };
 export type PaperNote = {
+  rotation?: number;
   scaleFor?: string;
   align?: "left" | "center" | "right";
   id: string;
@@ -30,7 +31,7 @@ export type Sheet = {
   scale: number;
   center: Point;
 };
-type Item = { id: string; layerId: string };
+type Item = { basis?: number; sourceScale?: number; id: string; layerId: string };
 export type Line = Item & { kind: "LINE"; start: Point; end: Point };
 export type Round = Item & {
   kind: "CIRCLE" | "ARC";
@@ -40,8 +41,17 @@ export type Round = Item & {
   endAngle: number;
 };
 export type Entity = Line | Round | (Item & { kind: "POINT"; point: Point });
-// Selection only. Persisted IDs cannot contain a colon.
-export const scopedDimension = (view: string, id: string) => "dimension:" + view + ":" + id;
+// Only stable source references cross the command boundary. ink: is for unbound display strokes.
+export const viewKey = (id: string) => "view:" + id;
+export const supportKey = (view: string, raw: string) => "projected-" + view + ":" + raw;
+export function projectionOwner(id: string) {
+  if (id.startsWith("view:") || id.startsWith("ink:")) return id.split(":")[1];
+  if (id.startsWith("projected-") && id.includes(":")) return id.slice(10, id.indexOf(":"));
+}
+export const objectKey = (id: string) => {
+  const owner = projectionOwner(id);
+  return owner ? viewKey(owner) : id;
+};
 export type AnchorRole =
   | "CENTER"
   | "MID"
@@ -67,6 +77,7 @@ export type Dimension = Item & {
   position: Point;
 };
 export type Constraint = {
+  detached?: boolean;
   id: string;
   kind: string;
   references: { entityId: string; subElement: string }[];
@@ -92,10 +103,6 @@ export type DrawingView = {
   scale: number;
   rotation?: number;
   showHidden: boolean;
-  entities: Entity[];
-  dimensions: Dimension[];
-  constraints: Constraint[];
-  links: Link[];
 };
 export type Frame = { lines: Line[]; text: PaperNote[] };
 export type DrawingBook = { sheets: Drawing[] };
@@ -105,16 +112,21 @@ export type Drawing = {
   projectionLayers?: Layer[];
   views?: DrawingView[];
   links?: Link[];
-  schemaVersion: 1;
+  schemaVersion: 2;
   sheet: Sheet;
   entities: Entity[];
   dimensions: Dimension[];
   layers: Layer[];
   constraints: Constraint[];
 };
-export function detachedItems(scope: Pick<Drawing, "dimensions" | "links">) {
+export function detachedItems(scope: Pick<Drawing, "dimensions" | "links" | "constraints">) {
   const circles = new Set(scope.links?.filter((l) => l.detached).map((l) => l.entityId));
   const ids = new Set(circles);
+  for (const c of scope.constraints ?? [])
+    if (c.detached) {
+      ids.add(c.id);
+      for (const r of c.references) if (!projectionOwner(r.entityId)) ids.add(r.entityId);
+    }
   for (const dim of scope.dimensions) {
     if (dim.frozen || circles.has(dim.entityId) || circles.has(dim.secondId ?? "")) ids.add(dim.id);
   }
@@ -168,7 +180,11 @@ export const onCircle = (c: Round, t: number) => add(c.center, polar(c.radius, t
 export const anchor = (e: Entity) =>
   e.kind === "LINE" ? mid(e.start, e.end) : e.kind === "POINT" ? e.point : e.center;
 export const measure = (e: Entity) =>
-  e.kind === "LINE" ? distance(e.start, e.end) : e.kind === "POINT" ? 0 : e.radius * (e.kind === "CIRCLE" ? 2 : 1);
+  e.kind === "LINE"
+    ? distance(e.start, e.end)
+    : e.kind === "POINT"
+      ? 0
+      : e.radius * (e.kind === "CIRCLE" ? 2 : 1);
 export const dimKind = (e: Entity): Dimension["kind"] =>
   e.kind === "LINE" ? "LENGTH" : e.kind === "CIRCLE" ? "DIAMETER" : "RADIUS";
 export const newId = randomUUID;
@@ -264,8 +280,11 @@ export function translate(e: Entity, offset: Point): Entity {
   return { ...e, center: add(e.center, offset) };
 }
 export function removeItems(m: Drawing, ids: Set<string>): Drawing {
+  const removed = (id: string) => ids.has(objectKey(id));
   return {
     ...m,
+    views: m.views?.filter((v) => !ids.has(viewKey(v.id))),
+    links: m.links?.filter((l) => !ids.has(l.entityId) && !removed(l.supportId)),
     sheet: {
       ...m.sheet,
       omit: [
@@ -274,13 +293,17 @@ export function removeItems(m: Drawing, ids: Set<string>): Drawing {
           ...[...ids].filter((id) => id.startsWith("frame:")).map((id) => id.slice(6)),
         ]),
       ],
-      notes: m.sheet.notes?.filter((n) => !ids.has("note:" + n.id)),
+      notes: m.sheet.notes?.filter(
+        (n) => !ids.has("note:" + n.id) && !(n.scaleFor && ids.has(viewKey(n.scaleFor))),
+      ),
     },
     entities: m.entities.filter((e) => !ids.has(e.id)),
     dimensions: m.dimensions.filter(
-      (d) => !ids.has(d.id) && !ids.has(d.entityId) && (!d.secondId || !ids.has(d.secondId)),
+      (d) => !ids.has(d.id) && !removed(d.entityId) && (!d.secondId || !removed(d.secondId)),
     ),
-    constraints: m.constraints.filter((c) => !ids.has(c.id) && !c.references.some((r) => ids.has(r.entityId))),
+    constraints: m.constraints.filter(
+      (c) => !ids.has(c.id) && !c.references.some((r) => removed(r.entityId)),
+    ),
   };
 }
 
@@ -305,7 +328,8 @@ export function chainConstraints(items: Entity[], pinned: boolean[] = []): Const
   const out: Constraint[] = [];
   for (const [i, line] of items.entries()) {
     if (line.kind !== "LINE") continue;
-    const kind = line.start.x === line.end.x ? "VERTICAL" : line.start.y === line.end.y ? "HORIZONTAL" : undefined;
+    const kind =
+      line.start.x === line.end.x ? "VERTICAL" : line.start.y === line.end.y ? "HORIZONTAL" : undefined;
     if (kind && (!pinned.length || independent(kind, i)))
       out.push({ id: newId(), kind, references: [{ entityId: line.id, subElement: "WHOLE" }] });
     const prev = items[(i + items.length - 1) % items.length];

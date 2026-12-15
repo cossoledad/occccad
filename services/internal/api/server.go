@@ -180,7 +180,7 @@ func (server *Server) enqueueDocumentPreviews(ctx context.Context, changed works
 	for _, item := range affected {
 		documentID, versionID := item[0], item[1]
 		if documentID == changed.Document.ID {
-			if err := server.enqueuePreview(ctx, documentID, versionID, requestedBy); err != nil {
+			if _, err := server.ensurePreview(ctx, documentID, versionID, requestedBy, changed.Document.Type); err != nil {
 				return err
 			}
 			continue

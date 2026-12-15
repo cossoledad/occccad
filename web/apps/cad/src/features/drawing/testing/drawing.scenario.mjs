@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createServer } from "vite";
 
-const server = await createServer({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } });
+const server = await createServer({
+  appType: "custom",
+  logLevel: "silent",
+  server: { middlewareMode: true },
+});
 try {
   const load = (name) => server.ssrLoadModule("/src/features/drawing/" + name + ".ts");
   const { parsePoint, origin, geometry, dimKind, removeItems } = await load("model");
@@ -67,7 +71,7 @@ try {
     [cut.id, relationPoint(cut, cut.start)],
   ]);
   assert.equal(planRelation(pair, "PARALLEL", [line.id], ends).waiting, true);
-  assert.equal(planRelation(pair, "COINCIDENT", [line.id, cut.id], new Map()).error, "请直接点击要重合的端点");
+  assert.equal(planRelation(pair, "COINCIDENT", [line.id, cut.id], new Map()).error, "请选择端点");
   const joined = planRelation(pair, "COINCIDENT", [line.id, cut.id], ends).model;
   assert.deepEqual(
     joined.constraints.at(-1).references.map((r) => r.subElement),
@@ -123,7 +127,10 @@ try {
   const incline = { ...line, id: "incline", end: { x: 20, y: 20 } };
   assert.equal(label([line, incline], { x: 12, y: 4 }), "45°");
   assert.equal(label([incline, line], { x: -8, y: 5 }), "135°");
-  assert.equal(label([line, { ...line, id: "parallel", start: { x: 4, y: 6 }, end: { x: 18, y: 6 } }], a), "6");
+  assert.equal(
+    label([line, { ...line, id: "parallel", start: { x: 4, y: 6 }, end: { x: 18, y: 6 } }], a),
+    "6",
+  );
   assert.equal(label([line, { ...circle, center: a }], b), "4");
   assert.equal(
     label(
@@ -144,7 +151,8 @@ try {
     const mark = dimensionMark(left, dimensionFor([left, right], { x: 0, y }), 2, right);
     assert.equal(mark.text.value, "26");
     for (const stroke of mark.strokes) {
-      if (y > 0) assert(stroke.start.y >= 0 && stroke.end.y >= 0, "upper extensions must not retrace the sides");
+      if (y > 0)
+        assert(stroke.start.y >= 0 && stroke.end.y >= 0, "upper extensions must not retrace the sides");
       if (y < -45)
         assert(stroke.start.y <= -45 && stroke.end.y <= -45, "lower extensions must not retrace the sides");
     }
@@ -206,7 +214,10 @@ try {
   assert.equal(offsetEntity(circle, origin, -2).radius, 3);
   assert.equal(trimLine(m, line, { x: 1, y: 0 }, false).entities.at(-1).start.x, 5);
   const short = { ...line, end: { x: 2, y: 0 } };
-  assert.equal(trimLine({ ...m, entities: [short, circle] }, short, short.end, true).entities.at(-1).end.x, 5);
+  assert.equal(
+    trimLine({ ...m, entities: [short, circle] }, short, short.end, true).entities.at(-1).end.x,
+    5,
+  );
   assert.equal(copy.dimensions[1].entityId, copy.entities[2].id);
   assert.equal(copy.constraints[1].references[0].entityId, copy.entities[2].id);
   assert.notEqual(copy.entities[2].id, "line");
@@ -218,6 +229,99 @@ try {
   assert.equal(dimensionMark(line, d, 0.5).text.value, "20");
   assert.equal(graphics(m).length, 3);
   assert.equal(graphics({ ...m, layers: [{ ...m.layers[0], hidden: true }] }).length, 0);
+
+  {
+    const { sheetGeometry, annotationTargets } = await load("sheet-geometry");
+    const { projectionOwner, viewKey } = await load("model");
+    const { lineTracking } = await load("precision");
+    assert.equal(
+      builtinCatalog.commands.some((c) => c.id === "drawing.layout"),
+      false,
+    );
+    const front = { id: "a", direction: "FRONT", origin, position: origin, scale: 1, showHidden: true };
+    const page = {
+      ...m,
+      views: [front, { ...front, id: "b", position: { x: 40, y: 0 }, rotation: Math.PI / 2, scale: 0.5 }],
+      sheet: { ...m.sheet, notes: [{ id: "n", position: { x: 3, y: 1 }, text: "B", height: 3 }] },
+      entities: [line, cut, { ...line, id: "more", start: { x: 1, y: 2 }, end: { x: 8, y: 2 } }],
+    };
+    const projections = new Map([
+      ["FRONT", { curves: [{ kind: "LINE", points: [origin, b], supportId: "projected-edge" }] }],
+    ]);
+    const { pickable, supports } = sheetGeometry(page, projections);
+    const [one, two] = supports;
+    assert.equal(projectionOwner(one.id), "a");
+    assert.equal(projectionOwner(two.id), "b");
+    assert.notEqual(one.id, two.id);
+    assert.deepEqual(anchorPosition(two, "X_MAX"), { x: 40, y: 10 });
+    const pairDim = {
+      ...d,
+      entityId: one.id,
+      secondId: two.id,
+      anchor: "X_MIN",
+      secondAnchor: "X_MIN",
+      kind: "DISTANCE",
+    };
+    assert.equal(dimensionMark(one, pairDim, 1, two).text.value, "40 (P)");
+    assert.equal(dimensionMark(two, { ...d, entityId: two.id }, 1).text.value, "20");
+    const five = [...page.entities, ...pickable];
+    for (const [low, high] of [
+      [-2, 10],
+      [10, -2],
+    ]) {
+      const left = { x: 0, y: low },
+        right = { x: 40, y: high };
+      const all = ["line", "cut", "more", "view:a", "view:b"];
+      assert.deepEqual(windowSelection(five, left, right), all);
+      assert.deepEqual(windowSelection(five, right, left), all);
+    }
+    const partly = [...pickable, { ...one, id: "projected-a:projected-other", end: { x: 50, y: 0 } }];
+    assert.deepEqual(windowSelection(partly, { x: -1, y: -1 }, { x: 21, y: 5 }), []);
+    assert.deepEqual(windowSelection(partly, { x: 21, y: 5 }, { x: -1, y: -1 }), ["view:a"]);
+    assert.deepEqual(windowSelection([circle], { x: 1, y: 1 }, { x: -1, y: -1 }), []);
+    assert.deepEqual(windowSelection([circle], { x: 1, y: 6 }, { x: -1, y: 5 }), [circle.id]);
+    assert.equal(snapPoint([line], { x: 2, y: 0.04 }, 0.1).label, "最近点");
+    assert.equal(snapPoint([line], { x: 2, y: 0.04 }, 0.1, [{ x: 2, y: 3 }]).label, "垂足");
+    assert.equal(snapPoint([line], { x: -1, y: 0.01 }, 0.1, [{ x: -1, y: 2 }]), undefined);
+    assert.equal(snapPoint([arc], { x: -5, y: 0 }, 0.1), undefined);
+    assert.equal(snapPoint([circle], { x: 3, y: 4 }, 0.1, [{ x: 3 - 4, y: 4 + 3 }]).label, "切点");
+    assert.equal(lineTracking({ x: -2, y: 2.01 }, origin, [{ x: 1, y: 1 }], 0.1).label, "垂直");
+    const marks = annotationTargets(page, supports);
+    assert.ok(marks.some((e) => e.id === d.id && e.kind === "LINE" && e.start.y === 8 && e.end.y === 8));
+    assert.equal(snapPoint(marks, d.position, 0.2).label, "点");
+    assert.equal(
+      planRelation(page, "MIDPOINT", [line.id, two.id], ends, supports).model.constraints.at(-1).references[1]
+        .entityId,
+      two.id,
+    );
+    assert.ok(planRelation(page, "PARALLEL", [one.id, two.id], ends, supports).error);
+    const changed = transformDrawing(
+      { ...page, dimensions: [pairDim] },
+      new Set([one.id, "note:n", "line"]),
+      "rotate",
+      [{ x: 1, y: 0 }],
+      { x: 1, y: 1 },
+    );
+    assert.ok(Math.abs(changed.views[0].position.y + 1) < 1e-9);
+    assert.ok(Math.abs(changed.sheet.notes[0].position.y - 2) < 1e-9);
+    assert.equal(changed.sheet.notes[0].rotation, Math.PI / 2);
+    assert.deepEqual(changed.dimensions[0].position, pairDim.position);
+    assert.equal(changed.views[1], page.views[1]);
+    const cloned = transformDrawing(
+      { ...page, dimensions: [pairDim] },
+      new Set([viewKey("a"), two.id]),
+      "copy",
+      [origin],
+      b,
+    );
+    assert.equal(cloned.views.length, 4);
+    assert.equal(projectionOwner(cloned.dimensions[1].entityId), cloned.views[1].id);
+    assert.equal(projectionOwner(cloned.dimensions[1].secondId), cloned.views[3].id);
+    const remaining = removeItems({ ...page, dimensions: [pairDim] }, new Set(["view:a"]));
+    assert.equal(remaining.entities.length, 3);
+    assert.equal(remaining.dimensions.length, 0);
+    assert.equal(remaining.views.length, 1);
+  }
 } finally {
   await server.close();
 }

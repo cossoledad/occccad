@@ -12,6 +12,8 @@ import {
   add,
   cross,
   unit,
+  normal,
+  mul,
 } from "./model";
 
 export type Guide = { from: Point; to: Point };
@@ -37,6 +39,25 @@ export function alignPoint(raw: Point, anchors: Point[], tolerance: number): Ali
     }
   }
   return { point, guides };
+}
+// Directional tracking uses a line direction, never a fabricated point on its extension.
+export function lineTracking(raw: Point, base: Point, directions: Point[], tolerance: number) {
+  if (distance(raw, base) < tolerance * 3) return;
+  let best: { label: string; point: Point } | undefined;
+  for (const direction of directions) {
+    const u = unit(direction);
+    for (const [label, v] of [
+      ["垂直", normal(u)],
+      ["平行", u],
+    ] as const) {
+      const off = cross(v, sub(raw, base));
+      if (Math.abs(off) < tolerance) {
+        tolerance = Math.abs(off);
+        best = { label, point: sub(raw, mul(normal(v), off)) };
+      }
+    }
+  }
+  return best;
 }
 export function track(
   raw: Point,
@@ -104,7 +125,8 @@ function strokeHits(s: Stroke, m: DOMMatrix, box: DOMRect) {
       len = distance(a, b);
     if (
       !depth ||
-      (len > 0 && Math.max(Math.abs(cross(chord, sub(c, a))), Math.abs(cross(chord, sub(d, a)))) <= len * 0.25)
+      (len > 0 &&
+        Math.max(Math.abs(cross(chord, sub(c, a))), Math.abs(cross(chord, sub(d, a)))) <= len * 0.25)
     )
       return segmentHits(a, b, box);
     const ac = mid(a, c),
@@ -119,17 +141,22 @@ function strokeHits(s: Stroke, m: DOMMatrix, box: DOMRect) {
 }
 export function annotationWindow(svg: SVGSVGElement, a: Point, b: Point) {
   const base = svg.getBoundingClientRect();
-  const l = base.left + Math.min(a.x, b.x),
-    r = base.left + Math.max(a.x, b.x),
-    t = base.top + Math.min(a.y, b.y),
-    bottom = base.top + Math.max(a.y, b.y);
+  const l = base.left + Math.min(a.x, b.x) - 0.5,
+    r = base.left + Math.max(a.x, b.x) + 0.5,
+    t = base.top + Math.min(a.y, b.y) - 0.5,
+    bottom = base.top + Math.max(a.y, b.y) + 0.5;
   const hits: string[] = [];
-  for (const node of svg.querySelectorAll<SVGGraphicsElement>("[data-note], [data-dimension], [data-border]")) {
+  for (const node of svg.querySelectorAll<SVGGraphicsElement>(
+    "[data-note], [data-dimension], [data-border]",
+  )) {
     const rect = node.getBoundingClientRect();
     if (!rect.width && !rect.height) continue;
     if (node.dataset.border) {
       const inside = rect.left >= l && rect.right <= r && rect.top >= t && rect.bottom <= bottom;
-      if (inside || (b.x < a.x && rect.right >= l && rect.left <= r && rect.bottom >= t && rect.top <= bottom))
+      if (
+        inside ||
+        (b.x < a.x && rect.right >= l && rect.left <= r && rect.bottom >= t && rect.top <= bottom)
+      )
         hits.push("frame:" + node.dataset.border);
       continue;
     }
@@ -137,15 +164,39 @@ export function annotationWindow(svg: SVGSVGElement, a: Point, b: Point) {
     if (!hit && b.x < a.x) {
       const intersects = (q: DOMRect) => q.right >= l && q.left <= r && q.bottom >= t && q.top <= bottom;
       if (!intersects(rect)) continue;
-      const text = node.querySelector("text");
-      hit = node.hasAttribute("data-note") || (!!text && intersects(text.getBoundingClientRect()));
+      const text = node.hasAttribute("data-note") ? node : node.querySelector("text");
+      if (text) {
+        const transform = text.getScreenCTM();
+        if (transform && intersects(text.getBoundingClientRect())) {
+          const bounds = text.getBBox();
+          const corners = [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ].map(([x, y]) =>
+            new DOMPoint(bounds.x + x * bounds.width, bounds.y + y * bounds.height).matrixTransform(
+              transform,
+            ),
+          );
+          const box = new DOMRect(l, t, r - l, bottom - t);
+          const q = new DOMPoint(l, t).matrixTransform(transform.inverse());
+          hit =
+            corners.some((p, i) => segmentHits(p, corners[(i + 1) % 4], box)) ||
+            (q.x >= bounds.x &&
+              q.x <= bounds.x + bounds.width &&
+              q.y >= bounds.y &&
+              q.y <= bounds.y + bounds.height);
+        }
+      }
       if (!hit) {
         const matrix = node.getScreenCTM();
         const box = new DOMRect(l, t, r - l, bottom - t);
         hit = !!matrix && !!leaders.get(node as SVGGElement)?.some((s) => strokeHits(s, matrix, box));
       }
     }
-    if (hit) hits.push(node.hasAttribute("data-note") ? "note:" + node.dataset.note : node.dataset.dimension!);
+    if (hit)
+      hits.push(node.hasAttribute("data-note") ? "note:" + node.dataset.note : node.dataset.dimension!);
   }
   return hits;
 }

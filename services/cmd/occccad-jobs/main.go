@@ -297,11 +297,19 @@ func (h handler) execute(ctx context.Context, job jobs.Job) error {
 		if err := json.Unmarshal(job.Payload, &preview); err != nil {
 			return err
 		}
-		if preview.RendererVersion != thumbnail.RendererVersion {
+		if preview.RendererVersion != thumbnail.VersionFor(current.Document.Type) {
 			return h.queue.Succeed(ctx, job.ID, h.workerID, "")
 		}
 		started := time.Now()
-		payload, overview, err := thumbnail.RenderDisplay(ctx, current, h.thumbnailRenderTimeout, h.workspace.HydrateArtifact)
+		var payload []byte
+		var overview bool
+		if current.Document.Type == "DRAWING" {
+			bounded, cancel := context.WithTimeout(ctx, h.thumbnailRenderTimeout)
+			defer cancel()
+			payload, err = h.workspace.DrawingThumbnail(bounded, current.Document.ID, current.Document.VersionID, job.RequestedBy)
+		} else {
+			payload, overview, err = thumbnail.RenderDisplay(ctx, current, h.thumbnailRenderTimeout, h.workspace.HydrateArtifact)
+		}
 		if err != nil {
 			return err
 		}
@@ -325,11 +333,11 @@ func (h handler) execute(ctx context.Context, job jobs.Job) error {
 }
 
 func (h handler) enqueuePreview(ctx context.Context, requestedBy string, view workspace.DocumentView) error {
-	digest := sha256.Sum256([]byte(view.Document.ID + ":" + view.Document.VersionID + ":" + thumbnail.RendererVersion))
+	digest := sha256.Sum256([]byte(view.Document.ID + ":" + view.Document.VersionID + ":" + thumbnail.VersionFor(view.Document.Type)))
 	identity := hex.EncodeToString(digest[:])
 	_, err := h.queue.Enqueue(ctx, jobs.EnqueueRequest{Type: "THUMBNAIL_RENDER",
 		DocumentID: view.Document.ID, VersionID: &view.Document.VersionID, RequestedBy: requestedBy,
 		IdempotencyKey: identity, Payload: map[string]any{"previewIdentity": identity,
-			"rendererVersion": thumbnail.RendererVersion}})
+			"rendererVersion": thumbnail.VersionFor(view.Document.Type)}})
 	return err
 }

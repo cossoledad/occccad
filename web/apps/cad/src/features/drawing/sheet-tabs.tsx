@@ -18,7 +18,9 @@ export function SheetTabs({ sheet, sheets, choose, configure, save, busy, readOn
   const active = useRef<HTMLButtonElement>(null);
   const [rename, setRename] = useState<Drawing>();
   const [name, setName] = useState("");
-  const duplicate = sheets.some((s) => s.id !== rename?.id && s.name.toLowerCase() === name.trim().toLowerCase());
+  const duplicate = sheets.some(
+    (s) => s.id !== rename?.id && s.name.toLowerCase() === name.trim().toLowerCase(),
+  );
   useEffect(() => {
     active.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [sheet.id, sheets]);
@@ -30,7 +32,7 @@ export function SheetTabs({ sheet, sheets, choose, configure, save, busy, readOn
     const next: Drawing = {
       id,
       name: "图页 " + index,
-      schemaVersion: 1,
+      schemaVersion: 2,
       sheet: { ...paper, center: { x: 0, y: 0 } },
       layers: sheet.layers,
       projectionLayers: sheet.projectionLayers,

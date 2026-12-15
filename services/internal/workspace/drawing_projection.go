@@ -115,10 +115,12 @@ func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direc
 	return *projection, nil
 }
 
+const drawingProjectionPolicy = "drawing-hlr-v5"
+
 // The cache belongs to the running evaluator. It only holds immutable
 // revision-scoped geometry. Callers check source access on every request.
 func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, direction string) (*PartProjection, error) {
-	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/drawing-hlr-v5"
+	key := snap.DocumentID + "/" + snap.RevisionID + "/" + snap.ModelHash + "/" + direction + "/" + modelcore.TopologyNamingPolicyDigest + "/" + evaluatorVersion + "/" + drawingProjectionPolicy
 	return s.drawingViews.read(ctx, key, 64<<20, func() (*PartProjection, int64, error) {
 		inputs, err := s.drawingBodies(ctx, snap)
 		if err != nil {
