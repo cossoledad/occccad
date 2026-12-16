@@ -7,12 +7,19 @@ import (
 )
 
 type DrawingDimensionSource struct {
-	SketchID     string `json:"sketchId"`
-	ConstraintID string `json:"constraintId"`
-	ParameterID  string `json:"parameterId,omitempty"`
+	FeatureID         string `json:"featureId,omitempty"`
+	SecondParameterID string `json:"secondParameterId,omitempty"`
+	SketchID          string `json:"sketchId,omitempty"`
+	ConstraintID      string `json:"constraintId,omitempty"`
+	ParameterID       string `json:"parameterId,omitempty"`
 }
 type DrawingSuggestion struct {
-	SketchName   string                 `json:"sketchName"`
+	FeatureName  string                 `json:"featureName,omitempty"`
+	Unit         string                 `json:"unit,omitempty"`
+	Expression   string                 `json:"expression,omitempty"`
+	Unavailable  bool                   `json:"unavailable,omitempty"`
+	Hidden       bool                   `json:"hidden,omitempty"`
+	SketchName   string                 `json:"sketchName,omitempty"`
 	Source       DrawingDimensionSource `json:"source"`
 	Name         string                 `json:"name"`
 	Value        float64                `json:"value"`
@@ -28,7 +35,7 @@ type DrawingSuggestion struct {
 
 // Only use history-backed profile boundaries in a true-size orthographic view.
 // Never reverse-lookup an entity by radius, length or proximity.
-func dimensionSuggestions(part PartModel, p *PartProjection) []DrawingSuggestion {
+func sketchSuggestions(part PartModel, p *PartProjection) []DrawingSuggestion {
 	var normal [3]float64
 	project := func(v [3]float64) SketchPoint2 {
 		switch p.Direction {
@@ -172,13 +179,10 @@ func dimensionSuggestions(part PartModel, p *PartProjection) []DrawingSuggestion
 			}
 		}
 		for _, c := range sk.Constraints {
-			if len(result) >= 512 {
-				return result
-			}
 			if c.Internal || c.Suppressed || c.Reference || c.Value == nil || c.Unit != "mm" || *c.Value <= 0 || len(c.References) == 0 {
 				continue
 			}
-			s := DrawingSuggestion{SketchName: f.Name, Source: DrawingDimensionSource{f.ID, c.ID, c.ParameterID}, Kind: c.Kind, Value: *c.Value, Name: strings.TrimSpace(f.Name + " · " + c.Name)}
+			s := DrawingSuggestion{SketchName: f.Name, Source: DrawingDimensionSource{SketchID: f.ID, ConstraintID: c.ID, ParameterID: c.ParameterID}, Kind: c.Kind, Value: *c.Value, Name: strings.TrimSpace(f.Name + " · " + c.Name)}
 			a := c.References[0]
 			s.EntityID = edge(a.EntityID)
 			switch c.Kind {
@@ -269,15 +273,18 @@ func dimensionSuggestions(part PartModel, p *PartProjection) []DrawingSuggestion
 
 // Source annotations record import provenance. Measurements always come from
 // the live operands. A client cannot attach arbitrary source keys to a new one.
-func validateSuggestionSources(before, next DrawingModel, projections map[string]*PartProjection) error {
+func validateSuggestionSources(before, next DrawingModel, load func(string) ([]DrawingSuggestion, error)) error {
 	old := map[string]DrawingDimension{}
 	for _, d := range before.Dimensions {
 		old[d.ID] = d
 	}
 	dirs := map[string]string{}
+	hidden := map[string]bool{}
 	for _, v := range next.Views {
 		dirs[v.ID] = v.Direction
+		hidden[v.ID] = v.ShowHidden
 	}
+	indices := map[string]map[DrawingDimensionSource][]DrawingSuggestion{}
 	for _, d := range next.Dimensions {
 		if d.Source == nil {
 			continue
@@ -289,9 +296,24 @@ func validateSuggestionSources(before, next DrawingModel, projections map[string
 		ok := false
 		if projected(d.EntityID) {
 			id, raw := supportParts(d.EntityID)
-			if p := projections[dirs[id]]; p != nil {
-				for _, s := range p.Suggestions {
-					if s.Reason == "" && s.Source == *d.Source && s.Kind == d.Kind && s.EntityID == raw && s.Anchor == d.Anchor && s.SecondAnchor == d.SecondAnchor &&
+			if dir := dirs[id]; dir != "" {
+				if indices[dir] == nil {
+					rows, err := load(dir)
+					if err != nil {
+						return err
+					}
+					indices[dir] = map[DrawingDimensionSource][]DrawingSuggestion{}
+					for _, s := range rows {
+						if s.Reason == "" && s.EntityID != "" {
+							indices[dir][s.Source] = append(indices[dir][s.Source], s)
+						}
+					}
+				}
+				for _, s := range indices[dir][*d.Source] {
+					if s.Hidden && !hidden[id] {
+						continue
+					}
+					if s.Kind == d.Kind && s.EntityID == raw && s.Anchor == d.Anchor && s.SecondAnchor == d.SecondAnchor &&
 						((s.SecondID == "" && d.SecondID == "") || (s.SecondID != "" && d.SecondID == supportKey(id, s.SecondID))) {
 						ok = true
 						break

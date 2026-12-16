@@ -12,10 +12,21 @@ func (s *Server) previewPartProjection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		RevisionID string `json:"revisionId"`
-		Direction  string `json:"direction"`
+		RevisionID  string `json:"revisionId"`
+		Direction   string `json:"direction"`
+		Suggestions *int   `json:"suggestions,omitempty"`
 	}
 	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Suggestions != nil {
+		page, err := s.workspace.PreviewDrawingSuggestions(r.Context(), r.PathValue("documentID"), in.RevisionID, in.Direction, *in.Suggestions)
+		if err != nil {
+			writeTopologySelectionError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		writeJSON(w, http.StatusOK, page)
 		return
 	}
 	out, err := s.workspace.PreviewPartProjection(r.Context(), r.PathValue("documentID"), in.RevisionID, in.Direction)

@@ -623,9 +623,6 @@ function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDoc
         if(group.diagnostic!==old.diagnostic)message.warning(title+" 无法更新，请在草图分析中检查来源或重选");
         continue;
       }
-      const added=group.ids?.filter(id=>!old.ids?.includes(id)).length??0;
-      const removed=old.ids?.filter(id=>!group.ids?.includes(id)).length??0;
-      if(old.diagnostic||added||removed)message.info(title+(old.diagnostic?" 已恢复":(added?" 新增 "+added:"")+(removed?" 移除 "+removed:""))+"，共 "+(group.ids?.length??0)+" 项");
     }
   },[editingView,store.activeSketchID,documentID,activeID,activeInstancePath]);
   const sketchCreationContext=JSON.stringify([documentID,activeID,activeInstancePath]);
@@ -1460,7 +1457,7 @@ function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDoc
     command.mutate(() => api.createPartComponent(view.document.id, { name: values.name?.trim() || undefined,
       description: values.description?.trim() || undefined,
       targetProductInstancePath: newPartTarget.instancePath }), {
-      onSuccess: () => { setNewPartTarget(undefined); newPartForm.resetFields(); message.success("零件已创建并插入 Product"); },
+      onSuccess: () => { setNewPartTarget(undefined); newPartForm.resetFields(); },
     });
   };
   const deleteTreeNodes = (nodes: SpecificationTreeNode[]) => {
@@ -1531,7 +1528,7 @@ function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDoc
   };
   const createVersion = async (values: { name: string; description: string }) => {
     if (!editingView) return; await api.createVersion(editingView.document.id, values.name, values.description); setVersionOpen(false);
-    await client.invalidateQueries({ queryKey: queryKeys.history(editingView.document.id) }); message.success("版本已创建");
+    await client.invalidateQueries({ queryKey: queryKeys.history(editingView.document.id) });
   };
 
   const currentAssemblyCandidate = async (target:{id:string;versionId:string}, key:string, sequence:number, force=false) => {
@@ -1766,7 +1763,6 @@ onReferenceMode:async(node, mode, operation) => {
 			    onSuccess: async (updated) => {
 			      client.setQueryData(queryKeys.document(updated.document.id), updated);
 			      await client.invalidateQueries({ queryKey: queryKeys.document(documentID) });
-			      message.success(mode === "PINNED" ? "已固定当前引用版本" : "已恢复跟随最新版本");
 			    },
 			  });
 			},
@@ -1997,8 +1993,7 @@ onToggleConstruction:(node)=>{
   const assemblyPreviewFeedback=<AssemblyDialogStatus
     pending={assemblyPreviewPending||assemblySupportQuery.isFetching||assemblyCapabilityQuery.isFetching||angleAxisQuery.isFetching}
     error={assemblyDialogError}
-    warning={assemblyPreviewSnapshot.matches('definitionReady')?'计算未完成，可保存为待更新':undefined}
-    summary={assemblyPreviewSnapshot.matches('succeeded')?'约束已满足':undefined}
+    warning={assemblyPreviewSnapshot.matches('definitionReady')?'计算未完成':undefined}
     onRetry={()=>{if(supportQueryError){void assemblySupportQuery.refetch();void assemblyCapabilityQuery.refetch();if(angleAxis)void angleAxisQuery.refetch()}else invalidateAssemblyDefinition()}}/>;
 
 
@@ -2149,10 +2144,10 @@ onToggleConstruction:(node)=>{
             <Button disabled={command.isPending} onClick={()=>{setPosition(undefined);store.setSelection(null);}}>返回最终结果</Button>
           </Space>}/>}
         {historyResult&&<Alert style={{position:'absolute',zIndex:12,top:12,left:12}} type="info" title="正在查看历史步骤结果" action={<Button onClick={endHistoryResult}>恢复当前结果</Button>}/>}
-        {view.document.type==="PRODUCT"&&productUpdatePlan.data?.parameterUpdates?.some(node=>node.needsUpdate)&&!productUpdateFailure&&<Alert
-          style={{position:"absolute",zIndex:12,top:12,left:"50%",transform:"translateX(-50%)"}}
-          type="info" showIcon message="共享参数有待接受的更新"
-          action={<Button size="small" disabled={!canEditRoot||command.isPending||!productUpdatePlan.data.canAccept} onClick={()=>command.mutate(()=>api.acceptProductUpdatePlan(documentID,productUpdatePlan.data!.digest))}>更新关联零件</Button>}/>}
+        {view.document.type==="PRODUCT"&&productUpdatePlan.data?.parameterUpdates?.some(node=>node.needsUpdate)&&!productUpdateFailure&&
+          <Button size="small" style={{position:"absolute",zIndex:12,top:12,left:"50%",transform:"translateX(-50%)"}}
+            title="共享参数有待接受的更新" disabled={!canEditRoot||command.isPending||!productUpdatePlan.data.canAccept}
+            onClick={()=>command.mutate(()=>api.acceptProductUpdatePlan(documentID,productUpdatePlan.data!.digest))}>更新关联零件</Button>}
         {(selectedNamingIssue ?? activeNamingIssue) && <Alert
           style={{position:"absolute",zIndex:12,bottom:12,left:12,maxWidth:520}}
           type="warning" showIcon message="当前几何暂不能用于关联建模"
@@ -2266,7 +2261,7 @@ onToggleConstruction:(node)=>{
     {publicationChoice&&<CommandDialog id="assembly-publication-choice" onConfirm={()=>{}} open title="选择发布接口" size="S" footer={false} onClose={()=>{publicationChoice.cancel();setPublicationChoice(undefined);store.setPreselection(null)}}>
       <Space orientation="vertical" style={{width:'100%'}}>{publicationChoice.choices.map(s=><Button key={s.id} block onMouseEnter={()=>store.setPreselection(s)} onMouseLeave={()=>store.setPreselection(null)} onClick={()=>{const pending=publicationChoice;setPublicationChoice(undefined);store.setPreselection(null);pending.choose(s)}}>{s.documentId===view.document.id?view.document.name:s.instancePath?.display} : {s.productPublication?.name??s.publication?.name}</Button>)}</Space>
     </CommandDialog>}
-    <CommandDialog commandStatus={assemblyPreviewFeedback} id="assembly-constraint-edit" open={Boolean(editingAssemblyConstraint)} title="约束定义" size="M"
+    <CommandDialog commandStatus={assemblyPreviewFeedback} confirmText={assemblyPreviewSnapshot.matches("definitionReady")?"保存为待更新":"确定"} id="assembly-constraint-edit" open={Boolean(editingAssemblyConstraint)} title="约束定义" size="M"
       secondaryActions={editingAssemblyConstraint && <Space className="assembly-constraint-actions">
           <Button disabled={command.isPending} onClick={() => {
             if (!editingView) return;
@@ -2292,7 +2287,7 @@ onToggleConstruction:(node)=>{
         if(!input){invalidateAssemblyDefinition();return;}
         if(sequence!==assemblyPreviewSequence.current || !(assemblyPreviewActor.current?.getSnapshot().matches("succeeded") || assemblyPreviewActor.current?.getSnapshot().matches("definitionReady")))return;
 		assemblyPreviewActor.current?.send({type:"CONFIRM"});
-        command.mutate(()=>commitAssemblyCandidate(target,key,input,sequence),assemblyDialogLifecycle.current.bindCallbacks<DocumentView>(dialogGeneration,{onSuccess:(updated)=>{assemblyPreviewActor.current?.send({type:"COMMIT_SUCCESS"});if(updated.product?.constraints?.find(c=>c.id === constraint.id)?.evaluationStatus === "NOT_UPDATED")message.info("约束已保存，等待更新");viewport.current?.clearCommandPreview(false);assemblyPreviewID.current=undefined;setAssemblyDefinitionDirty(false);setReconnectError(undefined);setEditingAssemblyConstraint(undefined);store.setSelection({kind:"assembly-constraint",id:constraint.id,constraintId:constraint.id,constraintType:constraint.kind,documentId:updated.document.id,
+        command.mutate(()=>commitAssemblyCandidate(target,key,input,sequence),assemblyDialogLifecycle.current.bindCallbacks<DocumentView>(dialogGeneration,{onSuccess:(updated)=>{assemblyPreviewActor.current?.send({type:"COMMIT_SUCCESS"});viewport.current?.clearCommandPreview(false);assemblyPreviewID.current=undefined;setAssemblyDefinitionDirty(false);setReconnectError(undefined);setEditingAssemblyConstraint(undefined);store.setSelection({kind:"assembly-constraint",id:constraint.id,constraintId:constraint.id,constraintType:constraint.kind,documentId:updated.document.id,
           occurrencePath:activeInstancePath??"",instancePath:editSession?.editTarget.instancePath,rootDocumentId:activeInstancePath?view?.document.id:undefined,
           treeNodeId:`${view?.constraintDisplayScopes?.find(scope=>scope.documentId===target.id && scope.instancePath.canonical===activeInstancePath)?.treeNodeId??`document:${updated.document.id}`}/assembly-constraints/constraint:${constraint.id}`});},
 		  onError:(cause)=>{assemblyPreviewActor.current?.send({type:"COMMIT_FAILURE",error:String(cause)});}}));
@@ -2318,7 +2313,7 @@ onToggleConstruction:(node)=>{
 
       </Form>
     </CommandDialog>
-    <CommandDialog commandStatus={assemblyPreviewFeedback} id="assembly-constraint-value" open={Boolean(pendingAssemblyConstraint)} title="约束定义" size="M"
+    <CommandDialog commandStatus={assemblyPreviewFeedback} confirmText={assemblyPreviewSnapshot.matches("definitionReady")?"保存为待更新":"确定"} id="assembly-constraint-value" open={Boolean(pendingAssemblyConstraint)} title="约束定义" size="M"
       onClose={closeAssemblyCandidate}
       onCancelPick={()=>{if(replacingAssemblyReference===undefined&&!replacingGroupMember&&!(editingGroup&&groupPicking))return false;setGroupPicking(false);setReplacingAssemblyReference(undefined);setReplacingGroupMember(undefined);setReconnectError(undefined);return true}} confirmLoading={command.isPending || assemblyPreviewPending} confirmDisabled={!assemblySupportsReady || !(assemblyPreviewSnapshot.matches("succeeded") || assemblyPreviewSnapshot.matches("definitionReady")) || replacingAssemblyReference !== undefined || !!replacingGroupMember ||
         Boolean(pendingAssemblyConstraint?.kind === "angle" && pendingAssemblyConstraint.angleRelation === "DIRECTED" && !pendingAssemblyConstraint.angleAxis)}
@@ -2336,7 +2331,7 @@ onToggleConstruction:(node)=>{
         if(!input){invalidateAssemblyDefinition();return;}
         if(sequence!==assemblyPreviewSequence.current || !(assemblyPreviewActor.current?.getSnapshot().matches("succeeded") || assemblyPreviewActor.current?.getSnapshot().matches("definitionReady")))return;
 		assemblyPreviewActor.current?.send({type:"CONFIRM"});
-        command.mutate(() => commitAssemblyCandidate(target,key,input,sequence), assemblyDialogLifecycle.current.bindCallbacks<DocumentView>(dialogGeneration,{ onSuccess: (updated) => { assemblyPreviewActor.current?.send({type:"COMMIT_SUCCESS"});if(updated.product?.constraints?.at(-1)?.evaluationStatus === "NOT_UPDATED")message.info("约束已保存，等待更新");viewport.current?.clearCommandPreview(false); assemblyPreviewID.current=undefined; setReconnectError(undefined); setAssemblyDefinitionDirty(false); setPendingAssemblyConstraint(undefined); },
+        command.mutate(() => commitAssemblyCandidate(target,key,input,sequence), assemblyDialogLifecycle.current.bindCallbacks<DocumentView>(dialogGeneration,{ onSuccess: (updated) => { assemblyPreviewActor.current?.send({type:"COMMIT_SUCCESS"});viewport.current?.clearCommandPreview(false); assemblyPreviewID.current=undefined; setReconnectError(undefined); setAssemblyDefinitionDirty(false); setPendingAssemblyConstraint(undefined); },
 		  onError:(cause)=>{assemblyPreviewActor.current?.send({type:"COMMIT_FAILURE",error:String(cause)});} }));
       }}>
       <Form className="assembly-constraint-form" form={assemblyConstraintForm} layout="vertical" onValuesChange={changed=>invalidateAssemblyDefinition(!Object.keys(changed).some(key=>["quantityInput","fixedTranslation","fixedAngles"].includes(key)))}>

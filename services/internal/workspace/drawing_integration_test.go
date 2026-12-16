@@ -420,7 +420,11 @@ func TestDrawingProjectionFromPart(t *testing.T) {
 	second.Links = []DrawingLink{{ID: "pin", EntityID: "leader", SupportID: ref, Anchor: "CENTER", End: "START"}}
 	// Import a real sketch dimension and attach a centre mark on the other
 	// page. Both must update from the same pinned edge, including after undo.
-	for _, candidate := range projection.Suggestions {
+	suggestions, err := s.PreviewDrawingSuggestions(ctx, f.documentID, snap.RevisionID, "FRONT", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range suggestions.Items {
 		if candidate.Source.ConstraintID != driver {
 			continue
 		}

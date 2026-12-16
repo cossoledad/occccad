@@ -16,31 +16,52 @@ import {
   angle,
   newId,
   translate,
-  rotated,
   projectionOwner,
   viewKey,
   supportKey,
 } from "./model";
 import { fromPaper, toPaper, objectSelection } from "./sheet-geometry";
-import { intersections } from "./picking";
+import { intersections, windowSelection } from "./picking";
 
-export const groupTools: Tool[] = ["move", "copy", "rotate", "mirror"];
-export const inside = (a: Point, b: Point, p: Point, rotation = 0): boolean => {
-  if (rotation) return inside(rotated(a, rotation), rotated(b, rotation), rotated(p, rotation));
-  return (
-    p.x >= Math.min(a.x, b.x) &&
-    p.x <= Math.max(a.x, b.x) &&
-    p.y >= Math.min(a.y, b.y) &&
-    p.y <= Math.max(a.y, b.y)
-  );
-};
+export const groupTools: Tool[] = ["move", "copy", "rotate", "mirror", "stretch"];
+export type EndMask = Map<string, "START" | "END">;
+export type StretchSelection = { ids: string[]; ends: EndMask };
+export function stretchSelection(
+  m: Drawing,
+  projection: Entity[],
+  a: Point,
+  b: Point,
+  tol = 1e-8,
+  annotations: string[] = [],
+): StretchSelection {
+  const editable = new Set(m.layers.filter((l) => !l.hidden && !l.locked).map((l) => l.id));
+  const entities = m.entities.filter((e) => editable.has(e.layerId) && !e.construction);
+  const left = { x: Math.min(a.x, b.x), y: a.y },
+    right = { x: Math.max(a.x, b.x), y: b.y };
+  const ids = windowSelection([...entities, ...projection], left, right, tol);
+  const ends: EndMask = new Map();
+  if (a.x > b.x) {
+    const within = (p: Point) =>
+      p.x >= b.x - tol &&
+      p.x <= a.x + tol &&
+      p.y >= Math.min(a.y, b.y) - tol &&
+      p.y <= Math.max(a.y, b.y) + tol;
+    for (const e of entities)
+      if (e.kind === "LINE" && within(e.start) !== within(e.end)) {
+        ends.set(e.id, within(e.start) ? "START" : "END");
+        ids.push(e.id);
+      }
+  }
+  const allowed = new Set(m.dimensions.filter((d) => editable.has(d.layerId)).map((d) => d.id));
+  for (const key of annotations) if (key.startsWith("note:") || allowed.has(key)) ids.push(key);
+  return { ids, ends };
+}
 
-export function transformPoint(tool: Tool, points: Point[], to: Point, rotation = 0) {
+export function transformPoint(tool: Tool, points: Point[], to: Point) {
   const base = points.at(-1)!;
   const v = sub(to, base),
     t = angle(v);
   return (p: Point) => {
-    if (tool === "stretch" && !inside(points[0], points[1], p, rotation)) return p;
     if (tool === "mirror" || tool === "rotate") {
       const dir = angle(sub(p, base));
       return add(base, polar(distance(p, base), tool === "rotate" ? dir + t : 2 * t - dir));
@@ -48,10 +69,21 @@ export function transformPoint(tool: Tool, points: Point[], to: Point, rotation 
     return add(p, v);
   };
 }
-export function transformEntity(tool: Tool, points: Point[], to: Point, e: Entity, rotation = 0): Entity {
-  const change = transformPoint(tool, points, to, rotation);
+export function transformEntity(
+  tool: Tool,
+  points: Point[],
+  to: Point,
+  e: Entity,
+  end?: "START" | "END",
+): Entity {
+  const change = transformPoint(tool, points, to);
   if (e.kind === "POINT") return { ...e, point: change(e.point) };
-  if (e.kind === "LINE") return { ...e, start: change(e.start), end: change(e.end) };
+  if (e.kind === "LINE")
+    return {
+      ...e,
+      start: end === "END" ? e.start : change(e.start),
+      end: end === "START" ? e.end : change(e.end),
+    };
   const result = { ...e, center: change(e.center) };
   if (e.kind === "ARC" && (tool === "mirror" || tool === "rotate")) {
     const t = angle(sub(to, points[0])),
@@ -68,12 +100,12 @@ export function transformDrawing(
   tool: Tool,
   points: Point[],
   to: Point,
-  rotation = 0,
+  ends: EndMask = new Map(),
 ): Drawing {
   ids = objectSelection(ids);
   const copy = tool === "copy" || tool === "mirror";
   const mapping = new Map(m.entities.filter((e) => ids.has(e.id)).map((e) => [e.id, copy ? newId() : e.id]));
-  const change = transformPoint(tool, points, to, rotation);
+  const change = transformPoint(tool, points, to);
   const onPaper = (p: Point) => toPaper(m.sheet, change(fromPaper(m.sheet, p)));
   const turn = tool === "rotate" ? angle(sub(to, points[0])) : 0;
   const views = m.views?.flatMap((v) => {
@@ -132,7 +164,10 @@ export function transformDrawing(
   const entities = m.entities
     .filter((e) => mapping.has(e.id))
     .map((e) => {
-      const result = { ...transformEntity(tool, points, to, e, rotation), id: mapping.get(e.id)! };
+      const result = {
+        ...transformEntity(tool, points, to, e, tool === "stretch" ? ends.get(e.id) : undefined),
+        id: mapping.get(e.id)!,
+      };
       if (e.construction)
         result.construction = {
           ...e.construction,
@@ -163,7 +198,10 @@ export function transformDrawing(
         secondAnchor: mirrored(d.secondAnchor),
         entityId: mapping.get(first) ?? first,
         secondId: second ? (mapping.get(second) ?? second) : undefined,
-        position: change(d.position),
+        position:
+          tool === "stretch" && !ids.has(d.id) && (ends.has(d.entityId) || ends.has(d.secondId ?? ""))
+            ? d.position
+            : change(d.position),
       };
     });
   // A mirrored copy is independent. Directional relations such as horizontal
@@ -189,8 +227,21 @@ export function transformDrawing(
     constraints: [...m.constraints, ...constraints],
   };
 }
-export function offsetEntity(e: Entity, p: Point, signedDistance?: number): Entity | undefined {
+export function offsetEntity(
+  e: Entity,
+  p: Point,
+  signedDistance?: number,
+  magnitude?: number,
+): Entity | undefined {
   if (e.kind === "POINT") return;
+  if (magnitude !== undefined) {
+    const side =
+      e.kind === "LINE"
+        ? cross(unit(sub(e.end, e.start)), sub(p, e.start))
+        : distance(e.center, p) - e.radius;
+    if (Math.abs(side) < 1e-7) return;
+    signedDistance = Math.sign(side) * magnitude;
+  }
   if (e.kind === "LINE") {
     const dir = unit(sub(e.end, e.start)),
       offset = signedDistance ?? cross(dir, sub(p, e.start));

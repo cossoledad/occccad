@@ -1,0 +1,30 @@
+.comparison-modes {
+  display: inline-flex;
+  justify-self: center;
+  padding: 3px;
+  background: #edf2f7;
+  border-radius: 6px;
+  gap: 1px;
+}
+.comparison-modes button {
+  cursor: pointer;
+  background: transparent;
+  color: #476077;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.comparison-modes button:hover {
+  color: #0759c6;
+  background: #f8fbff;
+}
+.comparison-modes button[aria-pressed="true"] {
+  color: #145ab2;
+  background: white;
+  box-shadow: 0 1px 3px #152f5017;
+}
+.comparison-modes button:focus-visible {
+  outline: 1px solid #145ab2;
+  outline-offset: -1px;
+}

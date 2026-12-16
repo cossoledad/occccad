@@ -32,7 +32,7 @@ import { useUIPreferences } from "../../state/ui-preferences";
 import type { Placement } from "./sheet-geometry";
 import { objectKey, projectionOwner, pointConstruction, constructionTool } from "./model";
 import { dimensionMark, entityMark, graphics, path, type Mark } from "./vectors";
-import { groupTools, transformEntity, offsetEntity } from "./modify";
+import { groupTools, stretchSelection, type StretchSelection, offsetEntity } from "./modify";
 import {
   type SnapHit,
   closestEdge,
@@ -53,6 +53,7 @@ type Props = {
   placingDimension: boolean;
   extra: Entity[];
   collecting: boolean;
+  attention?: Set<string>;
   preview?: Drawing;
   previewSupports?: Entity[];
   batch: Float32Array;
@@ -81,7 +82,9 @@ type Props = {
   cursor: Point;
   onCursor: (p: Point) => void;
   pick: (point: Point, id?: string, extend?: boolean, scalar?: number, hit?: SnapHit) => void;
-  select: (ids: string[], extend: boolean) => void;
+  select: (ids: string[], extend: boolean, stretch?: StretchSelection) => void;
+  corner?: Point;
+  offsetDistance?: number;
   finish: () => void;
   pendingDimension?: DimensionPlacement;
   moveDimension?: (id: string, position: Point) => void;
@@ -131,6 +134,7 @@ const DrawingObjects = memo(function DrawingObjects({
   model,
   showRelations,
   selected,
+  attention,
   zoom,
   placement,
   supports,
@@ -140,6 +144,7 @@ const DrawingObjects = memo(function DrawingObjects({
   placement?: DimensionPlacement;
   model: Drawing;
   selected: Set<string>;
+  attention?: Set<string>;
   zoom: number;
 }) {
   const items = useMemo(() => graphics(model, supports), [model, supports]);
@@ -165,7 +170,7 @@ const DrawingObjects = memo(function DrawingObjects({
             model.sheet.scale,
             dim.frozen?.[1] ?? entities.get(dim.secondId ?? ""),
           );
-        const chosen = moving || selected.has(id) || focus.has(id);
+        const chosen = attention?.has(id) || moving || selected.has(id) || focus.has(id);
         return (
           <g
             key={id}
@@ -175,7 +180,7 @@ const DrawingObjects = memo(function DrawingObjects({
             ref={mark.text ? dimensionHitTarget(mark.strokes) : undefined}
             className={chosen ? "chosen" : "item"}
             style={mark.text ? { cursor: "move" } : undefined}
-            color={chosen ? "#1269ef" : detached ? "#bc4924" : layer.color}
+            color={attention?.has(id) ? "#008474" : chosen ? "#1269ef" : detached ? "#bc4924" : layer.color}
             stroke="currentColor"
             strokeWidth={Math.max(chosen ? 2 : 1, pixels(layer.width))}
             strokeDasharray={
@@ -246,11 +251,13 @@ const SupportTargets = memo(function SupportTargets({
   views,
   supports,
   selected,
+  attention,
   scale,
 }: {
   views: Drawing["views"];
   supports: Entity[];
   selected: Set<string>;
+  attention?: Set<string>;
   scale: number;
 }) {
   return (
@@ -264,9 +271,15 @@ const SupportTargets = memo(function SupportTargets({
           data-ink-stroke={e.id.startsWith("ink:") ? e.kind : undefined}
           data-hidden={e.layerId === "projection-hidden" || undefined}
           className={selected.has(e.id) || selected.has(objectKey(e.id)) ? "chosen" : "item"}
-          color={selected.has(e.id) || selected.has(objectKey(e.id)) ? "#1269ef" : "transparent"}
+          color={
+            attention?.has(e.id)
+              ? "#008474"
+              : selected.has(e.id) || selected.has(objectKey(e.id))
+                ? "#1269ef"
+                : "transparent"
+          }
           stroke="currentColor"
-          strokeWidth={2}
+          strokeWidth={attention?.has(e.id) ? 3 : 2}
         >
           <MarkView mark={entityMark(e, scale)} hit={11} />
         </g>
@@ -281,6 +294,7 @@ export function DrawingPlane({
   extra,
   collecting,
   preview,
+  attention,
   previewSupports,
   precisePoints,
   pickedPoints,
@@ -312,6 +326,8 @@ export function DrawingPlane({
   onCursor,
   pick,
   select,
+  corner,
+  offsetDistance,
   finish,
   pendingDimension,
   moveDimension,
@@ -661,13 +677,23 @@ export function DrawingPlane({
     const at = xy(e);
     if (d.dimension && d.id && distance(at, d.at) > 3) {
       moveDimension?.(d.id, movedDimension(d, at));
-    } else if ((tool === "select" || collecting) && distance(at, d.at) > 3) {
+    } else if (corner || ((tool === "select" || collecting) && distance(at, d.at) > 3)) {
+      const a = corner ?? d.start,
+        b = world(at),
+        pa = corner ? pixel(a) : d.at;
+      const full = annotationWindow(
+        e.currentTarget,
+        { x: Math.min(at.x, pa.x), y: pa.y },
+        { x: Math.max(at.x, pa.x), y: at.y },
+      );
+      const stretch = stretchSelection(model, pickable, a, b, 0.5 / zoom, full);
       select(
         [
           ...annotationWindow(e.currentTarget, d.at, at),
           ...windowSelection([...visible, ...pickable], d.start, world(at), 0.5 / zoom),
         ],
         d.extend,
+        stretch,
       );
     } else {
       const p = locate(at, d.id);
@@ -699,13 +725,11 @@ export function DrawingPlane({
   const drafts: Entity[] = geometry(tool, [...points, cursor], "preview");
   if (constructionPreview) drafts.push(constructionPreview);
   const drafting = tool === "line" || tool === "arc" || tool === "circle" || tool === "rectangle";
-  if (tool === "stretch" && points.length === 3)
-    for (const e of visible) if (selected.has(e.id)) drafts.push(transformEntity(tool, points, cursor, e));
   if (tool === "offset" && target) {
-    const offset = offsetEntity(target, cursor);
+    const offset = offsetEntity(target, cursor, undefined, offsetDistance);
     if (offset) drafts.push(offset);
   }
-  const windowBox = tool === "stretch" && points.length === 1 ? [pixel(points[0]), pixel(cursor)] : box;
+  const windowBox = corner ? [pixel(corner), pixel(cursor)] : box;
   const readout =
     viewBase && hover
       ? dynamicReadout("move", [viewBase], cursor)
@@ -780,8 +804,15 @@ export function DrawingPlane({
         {underlay(zoom / s.scale)}
         {!placingViews && (
           <>
-            <SupportTargets views={model.views} supports={pickable} selected={selected} scale={s.scale} />
+            <SupportTargets
+              attention={attention}
+              views={model.views}
+              supports={pickable}
+              selected={selected}
+              scale={s.scale}
+            />
             <DrawingObjects
+              attention={attention}
               showRelations={showRelations}
               supports={previewSupports ?? supports}
               model={preview ?? model}

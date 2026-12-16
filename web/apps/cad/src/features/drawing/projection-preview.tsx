@@ -1,5 +1,6 @@
 import { fromPaper, toPaper, moveViewTo, sheetGeometry, type Placement } from "./sheet-geometry";
-import { type PaperNote, type Entity, fmt, parsePoint } from "./model";
+import { type PaperNote, type Entity, fmt } from "./model";
+import { coordinate } from "./command-session";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import { CommandDialog } from "../../cad/overlay/floating-panel";
 import { Button, Checkbox, InputNumber, Radio, Spin } from "antd";
@@ -17,6 +18,7 @@ import {
 import { paper, newId, rotated, add, sub, mul, type DrawingView, type Drawing, type Point } from "./model";
 
 type Props = {
+  dynamic: boolean;
   model: Drawing;
   sourceRevision?: string;
   placement: RefObject<Placement | null>;
@@ -45,6 +47,7 @@ function bounds(v: DrawingView, p: Projection) {
 }
 
 export function ProjectionPreview({
+  dynamic,
   model,
   sourceRevision,
   placement,
@@ -113,14 +116,14 @@ export function ProjectionPreview({
   const views = drafts.map((v) => ({ ...v, ...patches[v.id] }));
   const active = views.find((v) => v.id === selected) ?? views[0];
   const moving = (v: DrawingView) => group || v === active;
-  const positioned = (to?: Point) =>
-    base && to
+  const positioned = (to?: Point, pivot = base) =>
+    pivot && to
       ? views.map((v) =>
-          moving(v) ? moveViewTo(v, toPaper(model.sheet, base), toPaper(model.sheet, to)) : v,
+          moving(v) ? moveViewTo(v, toPaper(model.sheet, pivot), toPaper(model.sheet, to)) : v,
         )
       : views;
-  function layout(to?: Point) {
-    const placed = positioned(to);
+  function layout(to?: Point, pivot = base) {
+    const placed = positioned(to, pivot);
     const boxes = placed.map((v) => ({ v, ...bounds(v, projections.get(v.direction)!) }));
     const labels = boxes.map(({ v, center, h }, i) => ({
       id: noteIDs[i],
@@ -135,9 +138,9 @@ export function ProjectionPreview({
   const { boxes, labels, all } = layout(target);
   const position = boxes.find(({ v }) => v.id === active?.id)?.v.position;
   const canPlace = ready && !!active && all.length <= 12 && !busy;
-  function commit(to?: Point) {
+  function commit(to?: Point, pivot = base) {
     if (!canPlace) return;
-    const result = layout(to);
+    const result = layout(to, pivot);
     place(result.all, active.id, [...(model.sheet.notes ?? []), ...result.labels]);
   }
   function patch(v: DrawingView, fields: Partial<Draft>) {
@@ -157,9 +160,12 @@ export function ProjectionPreview({
       if (viewID) select(viewID);
       setBase(p);
       aim(p);
-    } else if (views.length === 1) commit(p);
+    } else applyTarget(p, base);
+  }
+  function applyTarget(p: Point, pivot: Point) {
+    if (views.length === 1) commit(p, pivot);
     else {
-      update(Object.fromEntries(positioned(p).map((v) => [v.id, draftFields(v)])));
+      update(Object.fromEntries(positioned(p, pivot).map((v) => [v.id, draftFields(v)])));
       resetPick();
     }
   }
@@ -181,8 +187,15 @@ export function ProjectionPreview({
     },
     enter(text, cursor) {
       if (!canPlace) return false;
+      if (!base && text.startsWith("@")) {
+        const center = fromPaper(model.sheet, active.position);
+        const p = coordinate(text, center);
+        if (!p) return false;
+        applyTarget(p, center);
+        return true;
+      }
       const p = text
-        ? parsePoint(text, base, cursor)
+        ? coordinate(text, base, cursor, dynamic)
         : base
           ? target
           : fromPaper(model.sheet, active.position);

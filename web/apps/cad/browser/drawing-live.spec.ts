@@ -430,7 +430,11 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await run("@20<45");
   await edit(() => button("完成").click());
   await expect(plane.locator("[data-item]")).toHaveCount(5);
-  await edit(() => run("S", "70,40", "80,50", "0,0", "@10,0"));
+  const beforeStretch = await root.getAttribute("data-version");
+  await run("S", "70,40", "80,50");
+  await expect(root.getByText("框内没有可拉伸的对象")).toBeVisible();
+  await expect(root).toHaveAttribute("data-version", beforeStretch!);
+  await edit(() => run("80,50", "70,40", "D", "10,0"));
   const view = await page.evaluate(async () => {
     const { restApi } = await import("/src/api.ts");
     return (await restApi.getDocument(location.pathname.split("/").at(-1)!)).drawing!.sheets[0];
@@ -494,6 +498,12 @@ test("从文档中心创建工程图，鼠标捕捉、图层和修改工具", as
   await expect(input).toHaveCount(0);
   const textX = (await text.boundingBox())!.x;
   await edit(() => run("M", "0,0", "@12,0"));
+  expect((await text.boundingBox())!.x).toBeCloseTo(textX + 12 * z, 0);
+  await text.click();
+  await edit(() => run("M", "D", "-12,0"));
+  expect((await text.boundingBox())!.x).toBeCloseTo(textX, 0);
+  await text.click();
+  await edit(() => run("M", "12,0", ""));
   expect((await text.boundingBox())!.x).toBeCloseTo(textX + 12 * z, 0);
   await text.dblclick();
   await expect(input).toBeFocused();
@@ -771,6 +781,31 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(plane.locator("[data-projection]")).toHaveCount(0);
   await root.getByRole("button", { name: "重做", exact: true }).click();
   await expect(plane.locator("[data-projection]")).toHaveCount(3);
+  await root.getByRole("button", { name: "从模型提取尺寸" }).click();
+  const extract = page.locator('[data-command-panel="drawing-extract"]');
+  const length = extract.locator(".extract-row").filter({ hasText: "长度" }).first();
+  await expect(length).toContainText("20");
+  await length.hover();
+  await expect(plane.locator('[data-dimension][color="#008474"]')).toHaveCount(1);
+  await length.click();
+  await extract.getByRole("button", { name: "已选", exact: true }).click();
+  await expect(extract.locator(".extract-row")).toHaveCount(1);
+  await expect(plane.locator('[data-dimension][color="#1269ef"]')).toHaveCount(1);
+  await extract.getByRole("button", { name: "全部", exact: true }).click();
+  await extract.getByLabel("搜索尺寸").fill("Radius");
+  await expect(extract.getByRole("button", { name: "添加 (1)" })).toBeEnabled();
+  await extract.getByRole("button", { name: "添加 (1)" }).click();
+  await expect(extract).toBeHidden();
+  await expect(plane.locator("[data-dimension]")).toHaveCount(1);
+  const source = await page.evaluate(
+    async (id) =>
+      (await (await import("/src/api.ts")).restApi.getDocument(id)).drawing!.sheets[0].dimensions[0].source,
+    id,
+  );
+  expect(source?.featureId).toBeTruthy();
+  expect(source?.parameterId).toBeTruthy();
+  await root.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(plane.locator("[data-dimension]")).toHaveCount(0);
   // Sustained pointer updates used to re-register the toolbar and unmount the entire React root.
   const bounds = (await plane.boundingBox())!;
   const initialVersion = await root.getAttribute("data-version");
@@ -1055,7 +1090,17 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await expect(tree.getByLabel("待更新")).toBeVisible();
   await updateMenu.click();
   await expect(dialog.getByText("Ø24", { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/Ø20 → Ø24 mm/)).toBeVisible();
+  await expect(dialog.getByText(/Ø20 → Ø24 mm|个视图/)).toHaveCount(0);
+  const comparison = dialog.getByTestId("update-comparison");
+  const camera = await comparison.getAttribute("viewBox");
+  await dialog.getByRole("button", { name: "更新前", exact: true }).click();
+  await expect(comparison.getByText("Ø20", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "接受更新" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "更新后", exact: true }).click();
+  await expect(comparison.getByText("Ø24", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "整合对比" }).click();
+  await expect(comparison).toHaveAttribute("viewBox", camera!);
+  await expect(comparison.getByText("Ø20", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("update.png") });
   await dialog.getByText("接受更新").click();
   await expect(dialog).toBeHidden();
@@ -1068,7 +1113,18 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
   await sourceNode.click({ button: "right" });
   await expect(tree.getByLabel("待更新")).toBeVisible();
   await updateMenu.click();
-  await expect(dialog.getByText(/断连对象不出图/)).toBeVisible();
+  const locate = dialog.getByRole("button", { name: /断连对象不出图/ });
+  await expect(locate).toBeVisible();
+  await expect(comparison).toBeVisible();
+  const width = () => comparison.evaluate((el) => (el as SVGSVGElement).viewBox.baseVal.width);
+  const whole = await width();
+  await locate.click();
+  await expect.poll(width).toBeLessThan(whole / 2);
+  await dialog.getByRole("button", { name: "适合图形", exact: true }).click();
+  // SVG text bounds can vary slightly between zoom levels when fitting again.
+  await expect.poll(async () => (await width()) / whole).toBeCloseTo(1, 2);
+  await locate.click();
+  await expect.poll(width).toBeLessThan(whole / 2);
   await expect(dialog.getByRole("button", { name: /选择替代边/ })).toHaveCount(0);
   await dialog.getByText("接受更新").click();
   await expect(dialog).toBeHidden();

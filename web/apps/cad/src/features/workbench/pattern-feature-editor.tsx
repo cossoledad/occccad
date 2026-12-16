@@ -257,7 +257,8 @@ export function PatternFeatureEditor({ view, feature, digest, insertion, unit, o
       {([pattern.kind==="REFERENCE"||pattern.kind==="FOLLOW"?null:"count",pattern.kind==="GRID"?"secondCount":null,pattern.kind==="GRID"?"secondSpacing":null,pattern.kind==="LINEAR"||pattern.kind==="GRID"?"spacing":layout||pattern.distribution==="FULL_CIRCLE"?null:"angle",(internal||draft.type==="SKETCH_PATTERN")&&pattern.kind==="CIRCULAR"?"phase":null] as const).filter(x=>x!==null).map(slot=><CommandField actions={<ContextInputSource view={view} binding={boundSlot(slot)}/>} key={slot} label={<>{({count:"数量",secondCount:"第二方向数量",secondSpacing:`第二方向间距 (${unit})`,spacing:`间距 / 跨度 (${unit})`,angle:"角度 (deg)",phase:"相位 (deg)"})[slot]}</>} width="expression"><ParameterReferenceInput disabled={!!boundSlot(slot)} value={text[slot]} onChange={value=>setText(t=>({...t,[slot]:value}))} parameters={view.part?.parameters??[]} excludeId={view.part?.parameters?.find(p=>p.ownerFeatureId===feature.id&&p.propertySlot===`pattern:${slot}`)?.parameterId} unit={slot==='spacing'||slot==='secondSpacing'?unit:undefined}/></CommandField>)}
       <CommandField  label={<>跳过槽位（从 0 开始）</>} width="expression"><Input placeholder="如 2, 5-8" allowClear value={skipped} onChange={e=>setSkipped(e.target.value)}/></CommandField>
       {pattern.kind!=="REFERENCE"&&pattern.kind!=="FOLLOW"&&<CommandField label="反向" width="option"><Switch aria-label="反向" checked={!!pattern.reversed} onChange={reversed=>update({reversed})}/></CommandField>}</>}
-    </fieldset>
+    {feedback.localMessage&&<div className="command-field-error" role="alert">{feedback.localMessage}</div>}
+  </fieldset>
 
 
 </CommandDialog>;

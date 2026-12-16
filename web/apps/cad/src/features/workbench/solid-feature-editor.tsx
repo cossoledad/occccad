@@ -800,10 +800,8 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
     const hasPath=!!(draft.sweep?.path.geometry||draft.sweep?.path.entityIds.length);
     const createPath=onSketch&&<Button size="small" disabled={committing} onClick={()=>onSketch({...sketchDraft(),inputRole:'SWEEP_PATH'})}>创建路径草图</Button>;
     const previewStatus=binding||loadingInput||preview.pending ? <CommandStatus pending/> :
-      preview.result?.artifact&&<div className="solid-preview-summary" role="status">
-        <span>{preview.repairRequired?.length?"当前步骤":({NEW_BODY:"新实体",ADD:"加料",REMOVE:"切除",INTERSECT:"交集"} as Record<string,string>)[draft.operation??""]??"预览"}</span>
-        <span title={preview.result.resultBodyName}>{preview.result.resultBodyName} · {preview.result.artifact.topology.solids} 个实体</span>
-        {!!preview.repairRequired?.length&&<span>下游需要修复</span>}
+      preview.result?.artifact&&preview.result.artifact.topology.solids!==1&&<div className="solid-preview-summary" role="status">
+        <span title={preview.result.resultBodyName}>{preview.result.artifact.topology.solids} 个实体</span>
       </div>;
     return <DimensionSources.Provider value={upstream}><CommandDialog setPreviewField={preview.setPreviewField} id="solid-feature-editor" open title={`${feature.id ? "编辑" : "创建"} ${rib?"加强筋":solidFeatureNames[feature.type] ?? feature.type}`} size="S" confirmText={feature.id?"保存":"创建"} onClose={onClose} onCancelPick={cancelPick} headerStatus={previewStatus}
     secondaryActions={onCreated&&<><label className="solid-continuous"><input type="checkbox" disabled={committing} checked={keepCreating} onChange={event=>setKeepCreating(event.target.checked)}/>连续创建</label>{inherited&&<small>已沿用尺寸</small>}</>}
@@ -1165,6 +1163,7 @@ function SolidFeatureDefinitionEditor({ initialFace=false, continuous=false, inh
    </>}
    </details>}
    {feature.id && <CommandField  label={<>抑制</>} width="option"><Switch aria-label="抑制" checked={!!feature.suppressed} disabled={committing||!digest} onChange={toggleSuppression}/></CommandField>}
+  {feedback.localMessage&&<div className="command-field-error" role="alert">{feedback.localMessage}</div>}
   </fieldset>
  </CommandDialog></DimensionSources.Provider>;
 }

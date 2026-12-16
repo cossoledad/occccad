@@ -191,6 +191,7 @@ export function BooleanFeatureDialog({ view, initial, digest, suggestion, bodyId
 
 
 
+  {feedback.localMessage&&<div className="command-field-error" role="alert">{feedback.localMessage}</div>}
   </fieldset>
 
 </CommandDialog>;

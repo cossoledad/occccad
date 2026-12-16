@@ -59,7 +59,7 @@ try {
   };
   {
     const { makeConstruction, resolveConstructions } = await load("construction");
-    const { dimensionCandidates } = await load("suggestions");
+    const { dimensionCandidates, layoutCandidates } = await load("suggestions");
     const { projectionPaths } = await load("projection");
     const lookup = (id) => m.entities.find((e) => e.id === id);
     const base = {
@@ -100,6 +100,18 @@ try {
     const rows = dimensionCandidates(model, projections, "l");
     assert.equal(rows[0].status, "需确认");
     const saved = rows[0].dim;
+    const slots = [
+      { x: 0, y: 10 },
+      { x: 0, y: 28 },
+    ];
+    const choices = ["a", "b"].map((key) => ({ ...rows[0], key, options: slots }));
+    const sheetModel = { ...model, sheet: { ...model.sheet, noFrame: true } };
+    assert.deepEqual(layoutCandidates(sheetModel, choices, new Set(["b"]))[1].dim.position, slots[0]);
+    const placed = layoutCandidates(sheetModel, choices, new Set(["b", "a"]));
+    assert.deepEqual(
+      placed.map((row) => row.dim.position),
+      [slots[1], slots[0]],
+    );
     assert.equal(saved.entityId, "projected-v:rim");
     assert.equal(saved.secondId, "projected-v:base");
     assert.equal(dimensionCandidates({ ...model, dimensions: [saved] }, projections, "l")[0].status, "已有");
@@ -280,9 +292,70 @@ try {
   assert.ok(projectionLayout(views, m.sheet, 10).some((v) => v.overflow));
   const { transformDrawing, trimLine, offsetEntity } = await load("modify");
   const ids = new Set(["line"]);
+  {
+    const { transition, coordinate, commandAlias, interpret } = await load("command-session");
+    const { stretchSelection } = await load("modify");
+    const start = { step: { kind: "base" } };
+    const key = (state, value, tool = "move", cursor = origin) =>
+      transition(tool, state, { type: "text", value, cursor, dynamic: false });
+    assert.equal(commandAlias("D"), "dimension");
+    const command = (tool, input, context = {}) =>
+      interpret(
+        {
+          tool,
+          points: [],
+          cursor: origin,
+          dynamic: false,
+          dimensionInputs: 0,
+          relation: false,
+          project: false,
+          offset: { hasTarget: false, distanceMode: false },
+          ...context,
+        },
+        input,
+      );
+    assert.deepEqual(command("select", "d"), { type: "start", tool: "dimension" });
+    assert.deepEqual(command("dimension", "d", { dimensionInputs: 1 }), { type: "mode", mode: "D" });
+    assert.equal(command("move", "d", { motion: start }).type, "motion");
+    assert.deepEqual(command("offset", "D"), { type: "distance" });
+    assert.deepEqual(command("offset", "5"), { type: "distance", value: 5 });
+    assert.deepEqual(command("offset", "T"), { type: "back" });
+    assert.deepEqual(command("line", "C", { points: [origin, a, b] }), { type: "close" });
+    assert.equal(command("line", "M").type, "invalid");
+    const window = { step: { kind: "select", corner: a } };
+    assert.ok(transition("stretch", window, { type: "accept" }).error);
+    assert.deepEqual(command("stretch", "@5,2", { motion: window }), {
+      type: "point",
+      point: { x: 8, y: 6 },
+    });
+    const d = key(start, "D").next;
+    assert.equal(d.step.kind, "displacement");
+    const delta = key(d, "20,-5").apply;
+    assert.deepEqual(delta, { base: origin, to: { x: 20, y: -5 } });
+    assert.deepEqual(key(start, "@20,-5", "stretch").apply, delta);
+    assert.deepEqual(transition("move", key(start, "20,-5").next, { type: "accept" }).apply, delta);
+    const at = key(start, "3,4").next;
+    assert.deepEqual(key(at, "@20,-5").apply.to, { x: 23, y: -1 });
+    assert.ok(key(at, "5", "move", a).error);
+    assert.deepEqual(key(at, "5", "move", { x: 9, y: 4 }).apply.to, { x: 8, y: 4 });
+    assert.deepEqual(coordinate("#20,-5", a, b, true), delta.to);
+    assert.deepEqual(coordinate("20,-5", a, b, true), { x: 23, y: -1 });
+    assert.deepEqual(transition("move", d, { type: "back" }).next, start);
+    assert.equal(key(at, "M", "copy").next.multiple, true);
+    const ref = key(key(at, "R", "rotate").next, "90", "rotate").next;
+    assert.ok(Math.abs(key(ref, "180", "rotate").apply.to.y - 5) < 1e-7);
+    const baseModel = { ...m, layers: [{ id: "l" }], entities: [line, circle], dimensions: [] };
+    const stretch = (x, y, r = 2) => stretchSelection(baseModel, [], { x, y: -r }, { x: y, y: r });
+    assert.deepEqual(stretch(22, 19).ends.get("line"), "END");
+    assert.deepEqual(stretch(19, 22).ids, []);
+    assert.deepEqual(stretch(11, 8).ids, []);
+    assert.deepEqual(stretch(2, -2).ids, ["line"]);
+    assert.deepEqual(stretch(21, -6, 6).ids, ["line", "circle"]);
+    assert.equal(offsetEntity(line, { x: 0, y: -1 }, undefined, 4).start.y, -4);
+  }
   const copy = transformDrawing(m, ids, "copy", [origin], a);
   assert.deepEqual(
-    transformDrawing(m, ids, "stretch", [{ x: 19, y: -1 }, { x: 21, y: 1 }, origin], a).entities.at(-1).end,
+    transformDrawing(m, ids, "stretch", [origin], a, new Map([["line", "END"]])).entities.at(-1).end,
     { x: 23, y: 4 },
   );
   assert.ok(

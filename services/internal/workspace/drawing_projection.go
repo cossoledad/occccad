@@ -74,14 +74,13 @@ func (s *Service) projectPart(ctx context.Context, requestID, direction string, 
 // PartProjection is transient display data. Never publish the HLR map index
 // or treat an interval's array position as an association.
 type PartProjection struct {
-	Suggestions []DrawingSuggestion `json:"suggestions,omitempty"`
-	sources     map[string]modelcore.PersistentSelection
-	branches    map[string]string
-	shapes      map[string]DrawingEntity
-	digest      string
-	RevisionID  string            `json:"revisionId"`
-	Direction   string            `json:"direction"`
-	Curves      []ProjectionCurve `json:"curves"`
+	sources    map[string]modelcore.PersistentSelection
+	branches   map[string]string
+	shapes     map[string]DrawingEntity
+	digest     string
+	RevisionID string            `json:"revisionId"`
+	Direction  string            `json:"direction"`
+	Curves     []ProjectionCurve `json:"curves"`
 }
 
 // A trimmed ellipse accompanies its sampled display path. It supplies
@@ -213,11 +212,6 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 				delete(out.branches, id)
 			}
 		}
-		var part PartModel
-		if err := json.Unmarshal(snap.Model, &part); err != nil {
-			return nil, 0, err
-		}
-		out.Suggestions = dimensionSuggestions(part, out)
 		data, err := json.Marshal(out)
 		if err != nil {
 			return nil, 0, err

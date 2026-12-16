@@ -100,7 +100,13 @@ export type AnchorRole =
   | "QUAD_W"
   | "QUAD_S";
 export type Dimension = Item & {
-  source?: { sketchId: string; constraintId: string; parameterId?: string };
+  source?: {
+    sketchId?: string;
+    constraintId?: string;
+    parameterId?: string;
+    featureId?: string;
+    secondParameterId?: string;
+  };
   anchor?: AnchorRole;
   secondAnchor?: AnchorRole;
   frozen?: Entity[];
@@ -275,7 +281,8 @@ export function parsePoint(text: string, base?: Point, cursor?: Point): Point | 
   const parts = body.split(/[,<]/);
   if (parts.some((p) => !/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(p.trim()) || !Number.isFinite(Number(p)))) return;
   const [a, b] = parts.map(Number);
-  if (parts.length === 1 && base && cursor && a > 0) return add(base, mul(unit(sub(cursor, base)), a));
+  if (parts.length === 1 && base && cursor && !relative && distance(base, cursor) > 1e-7 && a > 0)
+    return add(base, mul(unit(sub(cursor, base)), a));
   if (parts.length !== 2) return;
   return add(relative ? base! : origin, body.includes("<") ? polar(a, (b * Math.PI) / 180) : { x: a, y: b });
 }

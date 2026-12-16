@@ -1,3 +1,4 @@
+import {ComparisonModes,type ComparisonMode} from "../../cad/overlay/comparison-modes";
 import {sketchChain,sketchRoles} from '../../cad/sketch/sketch-links';
 import {Button, Select, Space, Tag} from 'antd';
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -33,6 +34,7 @@ export function repairOptions(issue:Issue,entities:SketchEntity[],target?:Issue)
 }
 
 function GeometryChange({before,after}:{before:SketchEntity[];after:SketchEntity[]}){
+ const [mode,change]=useState<ComparisonMode>("整合对比");
  const layers=[before,after].map(group=>group.map(e=>({id:e.id,role:e.role,points:sampleSketchEntity(e,40)})));
  let x=Infinity,y=Infinity,right=-Infinity,bottom=-Infinity;
  for(const layer of layers)for(const line of layer)for(const [u,v] of line.points){
@@ -40,11 +42,19 @@ function GeometryChange({before,after}:{before:SketchEntity[];after:SketchEntity
  }
  const pad=Math.max(right-x,bottom-y,1e-6)*.08;
  if(!Number.isFinite(pad))return null;
- return <svg aria-label="修复几何预览" role="img" width="100%" height="142" viewBox={[x-pad,y-pad,right-x+2*pad,bottom-y+2*pad].join(' ')}>
-  {layers.map((group,i)=><g key={i} stroke={i?'#169e91':'#df8b40'} fill="none" strokeWidth={i?1.6:3} opacity={i?1:.65}>
-   {group.map(line=><polyline vectorEffect="non-scaling-stroke" strokeDasharray={line.role==='CONSTRUCTION'?'5 4':undefined} key={line.id} points={line.points.map(([x,y])=>[x,-y].join(',')).join(' ')}/>)}
+ const shared=new Map(layers[0].map(line=>[line.id,JSON.stringify(line)]));
+ const unchanged=new Set(layers[1].filter(line=>shared.get(line.id)===JSON.stringify(line)).map(line=>line.id));
+ const overlay=mode==="整合对比";
+ return <><ComparisonModes value={mode} change={change}/>
+ <svg aria-label="修复几何预览" role="img" width="100%" height="142" viewBox={[x-pad,y-pad,right-x+2*pad,bottom-y+2*pad].join(' ')}>
+  {layers.map((group,i)=>mode===(i?"更新前":"更新后")?null:<g key={i} fill="none" strokeWidth={1.6}>
+   {group.map(line=>{
+    const same=overlay&&unchanged.has(line.id);
+    if(same&&!i)return null;
+    return <polyline vectorEffect="non-scaling-stroke" stroke={same?'#8594a6':!overlay?'#20364c':i?'#00786c':'#b4551a'} strokeDasharray={line.role==='CONSTRUCTION'?'8 4':overlay&&!i?'5 3':undefined} key={line.id} points={line.points.map(([x,y])=>[x,-y].join(',')).join(' ')}/>
+   })}
   </g>)}
- </svg>;
+ </svg></>;
 }
 
 const guidance:Record<string,[string,string]>={
@@ -159,13 +169,17 @@ export function SketchRepair(props:SketchReviewProps){
   {error&&<div role="alert">{error}</div>}
   {candidate&&solved&&<>
    <GeometryChange before={sketch.entities} after={solved.entities}/>
-   <div>橙色为原图，绿色为候选 · 自由度 {sketch.solve.definitionStatus==='UNRESOLVED'?'待确定':sketch.solve.degreesOfFreedom} → {blocked?'待确定':solved.solve.degreesOfFreedom}</div>
+   {blocked&&<div role="alert">无法求解，请调整修复方式</div>}
+   {!blocked&&sketch.solve.definitionStatus!==solved.solve.definitionStatus&&<div role="status">自由度 {sketch.solve.definitionStatus==='UNRESOLVED'?'待确定':sketch.solve.degreesOfFreedom} → {solved.solve.degreesOfFreedom}</div>}
+   <details className="sk-impact"><summary>修复影响</summary>
+   <div>自由度 {sketch.solve.definitionStatus==='UNRESOLVED'?'待确定':sketch.solve.degreesOfFreedom} → {blocked?'待确定':solved.solve.degreesOfFreedom}</div>
    <div>可用区域 {solved.profile?.regionCount??'待核验'} · 轮廓问题 {solved.profile?.issues.length??'待核验'}</div>
-   {blocked&&<div role="alert">该修复会产生约束冲突或无法求解，请调整选择。</div>}
+
    {candidate.preview.memberChanges?.map(change=><div key={change.featureId}>{change.name} · {change.role}
     {change.role==="实体边"?` 新增 ${change.added?.length??0} 条，移除 ${change.removed?.length??0} 条`:change.added?.length?` 新增 ${change.added.map(id=>solved.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
     {change.role!=="实体边"&&change.removed?.length?` 移除 ${change.removed.map(id=>sketch.entities.find(e=>e.id===id)?.name??'成员').join('、')}`:''}
    </div>)}
+   </details>
    {candidate.preview.repairRequired?.map(f=><div key={f.featureId} role="alert">{f.name} 将无法更新，请检查{port.dependents.find(d=>d.id===f.featureId)?.holeGroup?"定位草图与孔位":"轮廓或路径"}。</div>)}
    <Space><Button type="primary" disabled={!canEdit||!!blocked} loading={busy} onClick={()=>void apply()}>应用{candidate.repair.label}</Button><Button disabled={busy} onClick={reset}>取消预览</Button></Space>
   </>}

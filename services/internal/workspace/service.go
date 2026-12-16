@@ -83,6 +83,7 @@ func (service *Service) BranchWorkspace(ctx context.Context, documentID string, 
 
 type Service struct {
 	drawingViews             immutableViewCache[*PartProjection]
+	drawingSuggestions       immutableViewCache[*[]DrawingSuggestion]
 	prepared                 preparedCache
 	namingSeeds              immutableViewCache[*namingAssociationSeed]
 	namingViews              namingViewCache

@@ -24,45 +24,47 @@ export type Candidate = {
   key: string;
   title: string;
   viewId: string;
-  sketchId: string;
-  sketchName: string;
+  ownerId: string;
+  ownerName: string;
+  label: string;
+  expression?: string;
+  unit: string;
+  unavailable?: boolean;
+  prefix: string;
+  options?: Point[];
+  existingId?: string;
+  source?: Dimension["source"];
   direction: Direction;
   value: number;
   status: "推荐" | "需确认" | "已有" | "跳过";
   reason?: string;
   dim?: Dimension;
 };
+const identity = (s: NonNullable<Dimension["source"]>) =>
+  s.constraintId
+    ? JSON.stringify(["sketch", s.sketchId, s.constraintId])
+    : JSON.stringify(["parameter", s.featureId, s.parameterId, s.secondParameterId]);
 const size = (kind: string) => kind === "RADIUS" || kind === "DIAMETER";
 export function dimensionCandidates(
   model: Drawing,
   projections: Map<Direction, Projection>,
   layer: string,
   scope?: string,
-  sketchId?: string,
+  preferred?: Map<string, string>,
 ) {
   const { supports, pickable } = sheetGeometry(model, projections);
   const entities = new Map(supports.map((e) => [e.id, e]));
   const visible = new Set(pickable.map((e) => e.id));
   const rows = new Map<string, Candidate>();
-  const reserved = [
-    ...model.dimensions.map((d) => d.position),
-    ...(model.sheet.notes ?? []).map((n) => fromPaper(model.sheet, n.position)),
-  ];
   const k = 1 / model.sheet.scale;
-  const [width, height] = paper(model.sheet);
-  const free = (p: Point) => {
-    const rel = sub(p, model.sheet.center);
-    return (
-      Math.abs(rel.x) < (width / 2 - 14) * k &&
-      Math.abs(rel.y) < (height / 2 - 10) * k &&
-      (model.sheet.noFrame || rel.x < (width / 2 - 192) * k || rel.y > (-height / 2 + 48) * k) &&
-      !reserved.some((r) => Math.abs(p.x - r.x) < 14 * k && Math.abs(p.y - r.y) < 6 * k)
-    );
-  };
+  const concrete = new Set<string>();
+  for (const p of projections.values())
+    for (const s of p.suggestions ?? [])
+      if (s.kind !== "PARAMETER" && s.source.parameterId && !s.source.secondParameterId)
+        concrete.add(s.source.parameterId);
   for (const view of model.views ?? []) {
-    if (scope && view.id !== scope) continue;
     const proj = projections.get(view.direction);
-    if (!proj || view.direction === "ISO") continue;
+    if (!proj) continue;
     const keyFor = (id: string) => supportKey(view.id, id);
     const center = fromPaper(model.sheet, view.position);
     const bounds = projectionBounds(proj);
@@ -72,14 +74,20 @@ export function dimensionCandidates(
     const dx = half(bounds.width, bounds.height),
       dy = half(bounds.height, bounds.width);
     for (const s of proj.suggestions ?? []) {
-      if (sketchId && sketchId !== s.source.sketchId) continue;
-      const key = s.source.sketchId + ":" + s.source.constraintId;
+      if (s.kind === "PARAMETER" && s.source.parameterId && concrete.has(s.source.parameterId)) continue;
+      const key = identity(s.source);
       const prior = rows.get(key);
       const row: Candidate = {
         key,
         viewId: view.id,
-        sketchId: s.source.sketchId,
-        sketchName: s.sketchName ?? s.name,
+        ownerId: s.source.sketchId ?? s.source.featureId ?? "",
+        ownerName: s.featureName ?? s.sketchName ?? s.name,
+        unit: s.unit ?? (s.kind === "PARAMETER" ? "" : "mm"),
+        expression: s.expression,
+        unavailable: s.unavailable,
+        source: s.source,
+        label: s.name,
+        prefix: s.kind === "RADIUS" ? "R" : s.kind === "DIAMETER" ? "Ø" : "",
         direction: view.direction,
         title:
           s.name +
@@ -90,8 +98,15 @@ export function dimensionCandidates(
         status: "跳过",
         reason: s.reason,
       };
-      if (!prior) rows.set(key, row);
-      if (s.reason || !s.entityId || prior?.status === "已有") continue;
+      if (!prior || (prior.status === "跳过" && scope === view.id)) rows.set(key, row);
+      if (
+        s.kind === "PARAMETER" ||
+        view.direction === "ISO" ||
+        s.reason ||
+        !s.entityId ||
+        prior?.status === "已有"
+      )
+        continue;
       const d: Dimension = {
         id: newId(),
         layerId: layer,
@@ -120,10 +135,9 @@ export function dimensionCandidates(
         y === b?.id &&
         role(a, l) === role(a, d.anchor) &&
         role(b, r) === role(b, d.secondAnchor);
-      const exists = model.dimensions.some((old) => {
+      const exists = model.dimensions.find((old) => {
         if (old.frozen) return false;
-        if (old.source?.sketchId === s.source.sketchId && old.source.constraintId === s.source.constraintId)
-          return true;
+        if (old.source && identity(old.source) === key) return true;
         if (
           d.kind === "LENGTH" &&
           old.kind === "LENGTH" &&
@@ -141,7 +155,7 @@ export function dimensionCandidates(
         // A measured span between named endpoints can already dimension a full edge.
         if (
           g.kind !== "LINE" ||
-          d.kind !== "LENGTH" ||
+          (d.kind !== "LENGTH" && !(d.kind === "DISTANCE" && d.source?.featureId)) ||
           old.kind !== "DISTANCE" ||
           projectionOwner(old.entityId) !== view.id ||
           !old.secondId ||
@@ -151,6 +165,30 @@ export function dimensionCandidates(
         const first = entities.get(old.entityId),
           second = entities.get(old.secondId);
         const other = first && second && measurement(first, old, second);
+        // A manually dimensioned pair of extremal points can represent the
+        // very same two cap planes. Only suppress the duplicate in this view.
+        if (
+          other?.kind === "LINE" &&
+          d.source?.featureId &&
+          d.kind === "DISTANCE" &&
+          a.kind === "LINE" &&
+          b?.kind === "LINE" &&
+          old.anchor &&
+          old.secondAnchor
+        ) {
+          const n = normal(unit(sub(a.end, a.start)));
+          const span = (p: Point) => n.x * p.x + n.y * p.y;
+          const u = span(a.start),
+            v = span(b.start),
+            x = span(other.start),
+            y = span(other.end);
+          if (
+            Math.abs(distance(other.start, other.end) - Math.abs(u - v)) < 1e-7 &&
+            Math.abs(Math.min(u, v) - Math.min(x, y)) < 1e-7 &&
+            Math.abs(Math.max(u, v) - Math.max(x, y)) < 1e-7
+          )
+            return true;
+        }
         return (
           other?.kind === "LINE" &&
           [g.start, g.end].every((p) => Math.min(distance(p, other.start), distance(p, other.end)) < 1e-7)
@@ -158,10 +196,12 @@ export function dimensionCandidates(
       });
       if (exists) {
         row.status = "已有";
+        row.existingId = exists.id;
         rows.set(key, row);
         continue;
       }
-      if (prior && prior.status !== "跳过") continue;
+      const preferredView = preferred?.get(key) ?? scope;
+      if (prior && prior.status !== "跳过" && preferredView !== view.id) continue;
       const options: Point[] = [];
       for (let i = 0; i < 6; i++) {
         if (g.kind === "LINE") {
@@ -177,13 +217,9 @@ export function dimensionCandidates(
           }
         }
       }
-      const chosen = options.find(free);
-      if (!chosen) {
-        row.reason = "没有可用的标注位置";
-        continue;
-      }
-      d.position = chosen;
-      reserved.push(chosen);
+      row.options = options;
+      if (!options.length) continue;
+      d.position = options[0];
       row.dim = d;
       row.status = s.datum || s.kind === "RADIUS" || s.kind === "DIAMETER" ? "需确认" : "推荐";
       if (s.datum) row.reason = "草图基准轴与此边重合，请确认基准";
@@ -191,4 +227,38 @@ export function dimensionCandidates(
     }
   }
   return [...rows.values()];
+}
+
+export function layoutCandidates(model: Drawing, rows: Candidate[], picked: Set<string>) {
+  const reserved = [
+    ...model.dimensions.map((d) => d.position),
+    ...(model.sheet.notes ?? []).map((n) => fromPaper(model.sheet, n.position)),
+  ];
+  const k = 1 / model.sheet.scale;
+  const [width, height] = paper(model.sheet);
+  const free = (p: Point) => {
+    const rel = sub(p, model.sheet.center);
+    return (
+      Math.abs(rel.x) < (width / 2 - 14) * k &&
+      Math.abs(rel.y) < (height / 2 - 10) * k &&
+      (model.sheet.noFrame || rel.x < (width / 2 - 192) * k || rel.y > (-height / 2 + 48) * k) &&
+      !reserved.some((r) => Math.abs(p.x - r.x) < 14 * k && Math.abs(p.y - r.y) < 6 * k)
+    );
+  };
+  const placed = new Map<string, Point>();
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  // Insertion order keeps earlier selections fixed across search and hover.
+  for (const key of picked) {
+    const pos = byKey.get(key)?.options?.find(free);
+    if (pos) {
+      reserved.push(pos);
+      placed.set(key, pos);
+    }
+  }
+  return rows.map((r): Candidate => {
+    if (!r.dim) return r;
+    const position = placed.get(r.key) ?? r.options?.find(free);
+    if (!position) return { ...r, dim: undefined, status: "跳过", reason: "没有可用的标注位置" };
+    return { ...r, dim: { ...r.dim, position } };
+  });
 }

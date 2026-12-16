@@ -42,8 +42,14 @@ export type ProjectionCurve = { tangent?: boolean; hidden: boolean; supportId?: 
 );
 export type Suggestion = Pick<
   import("./model").Dimension,
-  "kind" | "entityId" | "secondId" | "anchor" | "secondAnchor"
+  "entityId" | "secondId" | "anchor" | "secondAnchor"
 > & {
+  kind: import("./model").Dimension["kind"] | "PARAMETER";
+  featureName?: string;
+  unit?: string;
+  expression?: string;
+  unavailable?: boolean;
+  hidden?: boolean;
   source: NonNullable<import("./model").Dimension["source"]>;
   value: number;
   name: string;
@@ -51,6 +57,12 @@ export type Suggestion = Pick<
   datum?: boolean;
   reason?: string;
   equivalent?: string[];
+};
+export type SuggestionPage = {
+  revisionId: string;
+  direction: Direction;
+  items: Suggestion[] | null;
+  total: number;
 };
 export type Projection = {
   suggestions?: Suggestion[];

@@ -1749,9 +1749,18 @@ test("engineering Hole counterbore and countersink create, edit expressions and 
  d=await edit(bore.name);await ready(page,d);await d.getByLabel(quantityLabel('沉孔深度','mm'),{exact:true}).fill("4 mm");await ready(page,d);await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);const edited=await current(page,seed.id);expect(edited.part.features.find((f:any)=>f.id===bore.id)).toMatchObject({id:bore.id,recessDepth:4});
  await page.getByRole("button",{name:"撤销",exact:true}).click();await expect(async()=>expect((await current(page,seed.id)).part.features.find((f:any)=>f.id===bore.id).recessDepth).toBe(3)).toPass();await page.getByRole("button",{name:"重做",exact:true}).click();await expect(async()=>expect((await current(page,seed.id)).part.features.find((f:any)=>f.id===bore.id).recessDepth).toBe(4)).toPass();await page.reload();await expect(page.locator("canvas")).toBeVisible();expect((await volume(await current(page,seed.id)))).toBeCloseTo((await volume(edited)),6);
  await revealTree("");await openCommand(page,"倒角");let chamferDialog=page.getByRole("dialog",{name:"创建 倒角",exact:true});
- await clickWorld(page,[-8+4*Math.SQRT1_2,4*Math.SQRT1_2,20]);await expect(chamferDialog.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("1 项",{exact:true})).toBeVisible();await chamferDialog.getByRole("combobox").fill("0.2");await ready(page,chamferDialog);await chamferDialog.getByRole("button",{name:confirmCommandName}).click();await expect(chamferDialog).toHaveCount(0);
- const chamfer=(await current(page,seed.id)).part.features.at(-1);d=await edit(bore.name);await ready(page,d);await d.getByText("锥沉孔",{exact:true}).click();await d.getByRole("combobox",{name:"锥面夹角（°）",exact:true}).fill("90");await ready(page,d);await expect(page.locator(".cad-operation-notification")).toContainText(`下游需要修复：${chamfer.name}`);await page.screenshot({path:testInfo.outputPath("hole-type-switch-repair-warning.png")});await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
- const failed=await current(page,seed.id);expect(failed.part.features.find((f:any)=>f.id===chamfer.id).evaluationStatus).toBe("FAILED");await revealTree(chamfer.name);await page.getByRole("treeitem").filter({hasText:chamfer.name}).first().dblclick();chamferDialog=page.getByRole("dialog",{name:"编辑 倒角",exact:true});await expect(page.locator(".cad-operation-notification")).toBeVisible();await chamferDialog.getByRole("button",{name:"选择边 1",exact:true}).click();await clickWorld(page,[-8+4*Math.SQRT1_2,4*Math.SQRT1_2,20]);await ready(page,chamferDialog);await page.screenshot({path:testInfo.outputPath("countersink-mouth-chamfer-repair.png")});await chamferDialog.getByRole("button",{name:confirmCommandName}).click();await expect(chamferDialog).toHaveCount(0);
+ const pickMouth=async()=>{
+  await expect(chamferDialog.getByRole("group",{name:"边集",exact:true})).toBeVisible();
+  const rim=[-8+4*Math.SQRT1_2,4*Math.SQRT1_2,20];
+  await expect.poll(async()=>page.evaluate(({x,y})=>{
+   const e=(window as any).__cameraEngine,canvas=e.renderer.domElement,box=canvas.getBoundingClientRect();
+   return document.elementFromPoint(x,y)===canvas && e.hitTest(x-box.x,y-box.y)?.kind==='edge';
+  },await worldScreen(page,rim))).toBe(true);
+  await clickWorld(page,rim);
+ };
+ await pickMouth();await expect(chamferDialog.locator(".feature-pick-field").filter({hasText:"边集"}).getByText("1 项",{exact:true})).toBeVisible();await chamferDialog.getByRole("combobox").fill("0.2");await ready(page,chamferDialog);await chamferDialog.getByRole("button",{name:confirmCommandName}).click();await expect(chamferDialog).toHaveCount(0);
+ const chamfer=(await current(page,seed.id)).part.features.at(-1);d=await edit(bore.name);await ready(page,d);await d.getByText("锥沉孔",{exact:true}).click();await d.getByRole("combobox",{name:"锥面夹角（°）",exact:true}).fill("90");await ready(page,d);await expect(d.getByRole("alert")).toContainText(`下游需要修复 · ${chamfer.name}`);await page.screenshot({path:testInfo.outputPath("hole-type-switch-repair-warning.png")});await d.getByRole("button",{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
+ const failed=await current(page,seed.id);expect(failed.part.features.find((f:any)=>f.id===chamfer.id).evaluationStatus).toBe("FAILED");await revealTree(chamfer.name);await page.getByRole("treeitem").filter({hasText:chamfer.name}).first().dblclick();chamferDialog=page.getByRole("dialog",{name:"编辑 倒角",exact:true});await expect(page.locator(".cad-operation-notification")).toBeVisible();await chamferDialog.getByRole("button",{name:"选择边 1",exact:true}).click();await pickMouth();await ready(page,chamferDialog);await page.screenshot({path:testInfo.outputPath("countersink-mouth-chamfer-repair.png")});await chamferDialog.getByRole("button",{name:confirmCommandName}).click();await expect(chamferDialog).toHaveCount(0);
  expect((await current(page,seed.id)).part.features.find((f:any)=>f.id===chamfer.id).evaluationStatus).toBeFalsy();await page.reload();await expect(page.locator("canvas")).toBeVisible();expect(errors).toEqual([]);
 });
 
@@ -1779,6 +1788,10 @@ for(const [holeKind,mode] of [['SIMPLE','CIRCULAR'],['COUNTERBORE','LINEAR'],['C
   await d.getByRole('button',{name:'选择镜像平面',exact:true}).click();await revealTree('YZ');await page.getByRole('treeitem').filter({has:page.getByText('YZ Plane',{exact:true})}).last().click();
  }else{
   await d.getByRole('combobox',{name:'数量',exact:true}).fill('3');
+  if(mode==='LINEAR'){
+   await d.getByRole('button',{name:'选择方向',exact:true}).click();
+   await revealTree('X Axis');await page.getByRole('treeitem').filter({has:page.getByText('X Axis',{exact:true})}).last().click();
+  }
   if(mode==='CIRCULAR')await d.getByLabel('阵列方式').getByText('圆周',{exact:true}).click();else await d.getByRole('combobox',{name:'间距 / 跨度 (mm)',exact:true}).fill('12');
  }
  await ready(page,d);expect((await current(page,seed.id)).document.versionId).toBe(seed.version);await page.screenshot({path:testInfo.outputPath(`${holeKind}-${mode}-preview.png`)});await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);
@@ -1786,7 +1799,7 @@ for(const [holeKind,mode] of [['SIMPLE','CIRCULAR'],['COUNTERBORE','LINEAR'],['C
  if(mode==='LINEAR'){
   // A downstream mouth chamfer is actually picked, invalidated by count, and explicitly repaired.
   await revealTree('');await openCommand(page,'倒角');d=page.getByRole('dialog',{name:'创建 倒角',exact:true});await clickWorld(page,[12+2*Math.SQRT1_2,8+2*Math.SQRT1_2,20]);await expect(d.getByRole('group',{name:'边集',exact:true})).toContainText('1 项');await d.getByRole('combobox',{name:quantityLabel('距离','mm'),exact:true}).fill('0.1');await ready(page,d);await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);const child=(await current(page,seed.id)).part.features.at(-1);
-  const editPattern=async()=>{await revealTree(pattern.name);await tree(pattern).dblclick();const dialog=page.getByRole('dialog',{name:'编辑阵列',exact:true});await expect(dialog).toBeVisible();await dialog.getByRole('combobox',{name:'数量',exact:true}).fill('2');await ready(page,dialog);await expect(page.locator(".cad-operation-notification")).toContainText(`下游需要修复：${child.name}`);await dialog.getByRole('combobox',{name:'数量',exact:true}).fill('0');await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();await dialog.getByRole('combobox',{name:'数量',exact:true}).fill('2');await ready(page,dialog);return dialog};
+  const editPattern=async()=>{await revealTree(pattern.name);await tree(pattern).dblclick();const dialog=page.getByRole('dialog',{name:'编辑阵列',exact:true});await expect(dialog).toBeVisible();await dialog.getByRole('combobox',{name:'数量',exact:true}).fill('2');await ready(page,dialog);await expect(dialog.getByRole("alert")).toContainText(`下游需要修复 · ${child.name}`);await dialog.getByRole('combobox',{name:'数量',exact:true}).fill('0');await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();await dialog.getByRole('combobox',{name:'数量',exact:true}).fill('2');await ready(page,dialog);return dialog};
   const head=(await current(page,seed.id)).document.versionId;d=await editPattern();await d.getByRole('button',{name:/取\s*消/}).click();expect((await current(page,seed.id)).document.versionId).toBe(head);
   d=await editPattern();await page.screenshot({path:testInfo.outputPath('pattern-count-downstream-repair.png')});await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);saved=await current(page,seed.id);expect(saved.part.features.find((f:any)=>f.id===child.id).evaluationStatus).toBe('FAILED');expect(saved.part.features.find((f:any)=>f.id===pattern.id).evaluationStatus).toBeFalsy();
   await revealTree(child.name);await tree(child).dblclick();d=page.getByRole('dialog',{name:'编辑 倒角',exact:true});await expect(page.locator(".cad-operation-notification")).toBeVisible();await d.getByRole('button',{name:'选择边 1',exact:true}).click();await clickWorld(page,[2*Math.SQRT1_2,8+2*Math.SQRT1_2,20]);await ready(page,d);await page.screenshot({path:testInfo.outputPath('pattern-member-explicit-mouth-repair.png')});await d.getByRole('button',{name:confirmCommandName}).click();await expect(d).toHaveCount(0);saved=await current(page,seed.id);expect(saved.part.features.find((f:any)=>f.id===child.id).evaluationStatus).toBeFalsy();expect(saved.part.features.find((f:any)=>f.id===child.id).selections[0].selection.anchor.outputSlot).toMatch(/^MEMBER\/1\//);
@@ -1834,7 +1847,7 @@ test('sketch drawing stays pointer based and categories separate solid generatio
  await expect.poll(async()=>(await sketchView(page,seed.id)).s.entities.length).toBe(5);await settleLiveSketch(page);
  const saved=await sketchView(page,seed.id);expect(saved.s.constraints.filter((c:any)=>['LENGTH','ANGLE','HORIZONTAL_DISTANCE','VERTICAL_DISTANCE','RADIUS'].includes(c.kind))).toHaveLength(0);
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'退出草图',exact:true}).click();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.activeSketchID)).toBeUndefined();
- for(const label of ['实体','测量','参数与接口','视图'])await expect(page.getByRole('tab',{name:label,exact:true})).toBeVisible();await openCommand(page,'拉伸');const dialog=page.getByRole('dialog',{name:'创建 拉伸',exact:true});await ready(page,dialog);await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('2 deg');await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).press('Tab');await expect(page.locator('.cad-operation-notification')).toHaveCount(1);await expect(dialog.getByRole('alert')).toHaveCount(0);await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('thickness');await ready(page,dialog);await expect(page.locator('.cad-operation-notification')).toHaveCount(0);await expect(dialog.getByRole('switch',{name:'显示尺寸手柄',exact:true})).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);await page.screenshot({path:testInfo.outputPath('simple-sketch-extrusion.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
+ for(const label of ['实体','测量','参数与接口','视图'])await expect(page.getByRole('tab',{name:label,exact:true})).toBeVisible();await openCommand(page,'拉伸');const dialog=page.getByRole('dialog',{name:'创建 拉伸',exact:true});await ready(page,dialog);await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('2 deg');await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).press('Tab');await expect(dialog.getByRole('alert')).toContainText('长度仅支持');await expect(page.locator('.cad-operation-notification')).toHaveCount(0);await expect(dialog.getByRole('button',{name:confirmCommandName})).toBeDisabled();await dialog.getByLabel(quantityLabel('长度','mm'),{exact:true}).fill('thickness');await ready(page,dialog);await expect(dialog.getByRole('alert')).toHaveCount(0);await expect(page.locator('.cad-operation-notification')).toHaveCount(0);await expect(dialog.getByRole('switch',{name:'显示尺寸手柄',exact:true})).toHaveCount(0);expect((await current(page,seed.id)).document.versionId).toBe(saved.v.document.versionId);await page.screenshot({path:testInfo.outputPath('simple-sketch-extrusion.png')});await dialog.getByRole('button',{name:confirmCommandName}).click();await expect(dialog).toHaveCount(0);
  const final=await current(page,seed.id);expect(final.part.features.at(-1).length).toBe(4);expect((await measuredArtifactVolume(page,final.artifacts[final.part.bodies[0].geometryKey]))).toBeGreaterThan(3000);expect(errors).toEqual([]);
 });
 
@@ -3424,6 +3437,11 @@ test('SK workflow tiny gap repair is previewed and undone as one operation',asyn
  await panel.getByRole('combobox',{name:'目标端点'}).click();
  await page.locator('.ant-select-item-option').filter({hasText:/0\.003 mm/}).first().click();
  await panel.getByRole('button',{name:'预览端点重合'}).click();
+ await expect(panel.getByText(/可用区域 1 · 轮廓问题 0/)).toBeHidden();
+ await panel.getByRole('button',{name:'更新前',exact:true}).click();
+ await panel.getByRole('button',{name:'更新后',exact:true}).click();
+ await panel.getByRole('button',{name:'整合对比',exact:true}).click();
+ await panel.getByText('修复影响').click();
  await expect(panel.getByText(/可用区域 1 · 轮廓问题 0/)).toBeVisible();
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
  await panel.getByRole('button',{name:'应用端点重合'}).click();
@@ -3580,6 +3598,7 @@ test('SK review regions link to the viewport, tree and features and isolate a br
  await page.getByRole('treeitem').filter({has:page.getByText(other,{exact:true})}).last().click();
  await expect(panel.getByText(/10 mm/).first()).toBeVisible();
  await panel.getByRole('button',{name:'预览补线'}).click();
+ await panel.getByText('修复影响').click();
  await expect(panel.getByText(/可用区域 3 · 轮廓问题 0/)).toBeVisible();
  expect((await current(page,seed.id)).document.versionId).toBe(seed.head);
  await panel.getByRole('button',{name:'应用补线'}).click();

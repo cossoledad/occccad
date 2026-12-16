@@ -107,7 +107,7 @@ export type AssemblyComponentDof = {
 };
 export type CommandPreview = {
   drawingDigest?:string;
-  drawingIssues?:{viewId:string;supportId:string;kind:string;reason:string}[];
+  drawingIssues?:{sheetId:string;viewId:string;supportId:string;kind:string;reason:string}[];
   drawing?:import("./features/drawing/model").DrawingBook;
 
   previewFeatureId?:string;

@@ -14,7 +14,8 @@ import { registerDocumentTab, updateOpenDocumentSummary } from "../workbench/ope
 import { makeConstruction, numberOfInputs, constructionPrompt, resolveConstructions } from "./construction";
 import { type ConstructionInput, constructionTool, pointConstruction, cross, unit, sub } from "./model";
 import { ExtractDialog } from "./extract-dialog";
-import { dimensionCandidates } from "./suggestions";
+import { useDrawingSuggestions } from "./use-drawing-suggestions";
+import { dimensionCandidates, layoutCandidates } from "./suggestions";
 import { ViewProperties } from "./view-properties";
 import { ViewPanel } from "./view-panel";
 import { DrawingUpdateDialog } from "./drawing-update";
@@ -61,7 +62,6 @@ import {
   type Tool,
   aliases,
   toolNames,
-  parsePoint,
   origin,
   distance,
   geometry,
@@ -69,11 +69,17 @@ import {
   newId,
   removeItems,
   fmt,
-  add,
-  polar,
 } from "./model";
 import { dimensionFor, measurement, type Mode } from "./measure";
-import { groupTools, transformDrawing, offsetEntity, trimLine, inside } from "./modify";
+import {
+  groupTools,
+  transformDrawing,
+  offsetEntity,
+  trimLine,
+  stretchSelection,
+  type StretchSelection,
+  type EndMask,
+} from "./modify";
 import { CommandProvider } from "../../cad/command/command-context";
 import {
   builtinCatalog,
@@ -83,6 +89,16 @@ import {
 } from "../../cad/command/workbench-catalog";
 import { WorkbenchCommands } from "../workbench/workbench-commands";
 import { sheetGeometry, annotationTargets, objectSelection, type Placement } from "./sheet-geometry";
+import {
+  interpret,
+  motionHelp,
+  motionOptions,
+  motionTarget,
+  transition,
+  translation,
+  type Motion,
+  type MotionEvent,
+} from "./command-session";
 import "./drawing.css";
 function promptFor(tool: Tool, n: number, chosen: boolean) {
   switch (tool) {
@@ -96,15 +112,6 @@ function promptFor(tool: Tool, n: number, chosen: boolean) {
       return n ? "指定半径或圆周点" : "指定圆心";
     case "arc":
       return ["指定圆心", "指定起点", "指定逆时针终点"][n];
-    case "move":
-    case "copy":
-      return !chosen ? "选择对象" : n ? "指定目标点" : "指定基点";
-    case "rotate":
-      return !chosen ? "选择对象" : n ? "输入逆时针角度或指定方向" : "指定旋转中心";
-    case "mirror":
-      return !chosen ? "选择对象" : n ? "指定镜像轴第二点，保留原图" : "指定镜像轴第一点";
-    case "stretch":
-      return ["框选要拉伸的端点 · 第一角点", "指定对角点", "指定基点", "指定目标点"][n];
     case "offset":
       return chosen ? "指定通过点或输入有向距离" : "选择直线、圆或圆弧";
     case "trim":
@@ -152,8 +159,15 @@ function SheetEditor({ view }: { view: DocumentView }) {
   useEffect(() => {
     setViewBase(undefined);
     setInput("");
+    warn("");
   }, [project]);
-  const [collecting, setCollecting] = useState(false);
+  const [motion, setMotion] = useState<Motion>();
+  const collecting = motion?.step.kind === "select";
+  const [dynamic, setDynamic] = useState(false);
+  const [ends, setEnds] = useState<EndMask>(new Map());
+  const previousWindow = useRef<StretchSelection | undefined>(undefined);
+  const [offsetDistance, setOffsetDistance] = useState<number>();
+  const [distanceMode, setDistanceMode] = useState(false);
   const [hoverView, setHoverView] = useState<string>();
   const [note, setNote] = useState<PaperNote>();
   const [inline, setInline] = useState(false);
@@ -164,8 +178,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const [viewProperties, setViewProperties] = useState<string>();
   const editingView = root.views?.find((v) => v.id === viewProperties);
   const [extract, setExtract] = useState<string>();
-  const [checked, choose] = useState<Set<string>>();
-  const [sketchScope, setSketchScope] = useState("");
+  const [retained, retain] = useState(new Map<string, string>());
+  const [locateRow, locateCandidate] = useState<{ key: string }>();
   const [focusRow, focus] = useState<string>();
   const [sheetProperties, setSheetProperties] = useState(false);
   const [sourceProperties, showSourceProperties] = useState(false);
@@ -201,45 +215,50 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const active = root.views?.find((v) => objects.has(viewKey(v.id)));
   const layer = m.layers.find((l) => l.id === layerID) ?? m.layers[0];
   const annotation = m.layers.find((l) => l.id === "annotation") ?? layer;
-  const sketches = useMemo(() => {
-    const options = new Map<string, string>();
-    if (extract !== undefined)
-      for (const v of m.views ?? [])
-        if (!extract || extract === v.id)
-          for (const s of scene.projections.get(v.direction)?.suggestions ?? [])
-            options.set(s.source.sketchId, s.sketchName ?? s.name);
-    return [...options].map(([value, label]) => ({ value, label }));
-  }, [m, scene.projections, extract]);
+  const query = useDrawingSuggestions(m, scene.projections, extract !== undefined);
+  const picked = useMemo(() => new Set(retained.keys()), [retained]);
   const candidates = useMemo(
     () =>
       extract === undefined
         ? []
-        : dimensionCandidates(m, scene.projections, annotation.id, extract, sketchScope),
-    [m, scene.projections, extract, annotation.id, sketchScope],
+        : layoutCandidates(m, dimensionCandidates(m, query.data, annotation.id, extract, retained), picked),
+    [m, query.data, annotation.id, extract, retained, picked],
   );
-  const picked = checked ?? new Set(candidates.filter((r) => r.status === "推荐").map((r) => r.key));
-  const proposed = candidates.flatMap((r) => (r.dim && picked.has(r.key) ? [r.dim] : []));
-  const focused = candidates.find((r) => r.key === focusRow)?.dim;
+  const proposed = useMemo(
+    () => candidates.flatMap((r) => (r.dim && picked.has(r.key) ? [r.dim] : [])),
+    [candidates, picked],
+  );
+  const currentRow = candidates.find((r) => r.key === focusRow);
+  const focused = currentRow?.dim;
   const previewItems = focused && !picked.has(focusRow!) ? [...proposed, focused] : proposed;
   const closeExtract = () => {
-    setSketchScope("");
     setExtract(undefined);
-    choose(undefined);
+    retain(new Map());
     focus(undefined);
+    locateCandidate(undefined);
   };
   const [refs, setRefs] = useState<ConstructionInput[]>([]);
-  const [points, setPoints] = useState<Point[]>([]),
+  const [draftPoints, setPoints] = useState<Point[]>([]),
     [cursor, setCursor] = useState(origin),
     [tool, setTool] = useState<Tool>("select");
+  const points = useMemo(
+    () =>
+      motion?.step.kind === "target"
+        ? [motion.step.base]
+        : motion?.step.kind === "reference"
+          ? [motion.step.start ?? motion.step.base]
+          : draftPoints,
+    [motion, draftPoints],
+  );
   const preview = useMemo(
     () =>
-      points.length === 1 && groupTools.includes(tool)
+      motion?.step.kind === "target"
         ? (() => {
-            const next = transformDrawing(m, objects, tool, points, cursor);
+            const next = transformDrawing(m, objects, tool, points, motionTarget(motion.step, cursor), ends);
             return resolveConstructions(next, sheetGeometry(next, scene.projections).supports);
           })()
         : undefined,
-    [m, objects, tool, points, cursor, scene.projections],
+    [m, objects, tool, points, cursor, scene.projections, motion, ends],
   );
   const display = preview ?? m;
   const batch = useMemo(() => lineBatch(display, scene.projections), [display, scene.projections]);
@@ -300,10 +319,12 @@ function SheetEditor({ view }: { view: DocumentView }) {
   const [top, bottom] = sceneBackgroundColors(sceneSettings);
   const [treeOpen, showTree] = useState(true),
     [inspectorOpen, showInspector] = useState(true);
-  const { message, modal } = App.useApp();
-  const setWarning = (content: string) => {
-    if (content) void message.warning({ key: "drawing-action", content });
-  };
+  const { modal, message } = App.useApp();
+  const [warning, warn] = useState("");
+  function setWarning(content: string) {
+    if (content && dialogOpen && !project) void message.warning({ key: "drawing-action", content });
+    else warn(content);
+  }
   useOperationFailureNotification(scene.error?.error, "加载投影", {
     retry: () => void scene.error?.refetch(),
   });
@@ -368,7 +389,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
   }, [root.id]);
   function reset(next: Tool = "select") {
     arm(undefined);
-    setCollecting(false);
+    setMotion(undefined);
+    setEnds(new Map());
+    setOffsetDistance(undefined);
+    setDistanceMode(false);
+    warn("");
     centerRef.current = undefined;
     setLineHits([]);
     setInline(false);
@@ -381,6 +406,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
     setInput("");
   }
   function select(ids: string[], extend = false) {
+    previousWindow.current = undefined;
     const next = extend ? new Set(selected) : new Set<string>();
     for (const id of ids) {
       if (extend && objectKey(id) !== id && next.has(objectKey(id))) {
@@ -506,19 +532,30 @@ function SheetEditor({ view }: { view: DocumentView }) {
   }
   function collect(ids: string[], toggle = false) {
     const next = new Set(objects);
+    const mask = new Map(ends);
     for (const key of objectSelection(ids)) {
+      mask.delete(key);
       if (key.startsWith("frame:") || m.constraints.some((c) => c.id === key)) continue;
       if (toggle && next.has(key)) next.delete(key);
       else next.add(key);
     }
+    setEnds(mask);
     setSelected(next);
   }
-  function validGroup(next: Tool) {
+  function validGroup(next: Tool, group = objects) {
+    if (
+      [...m.entities, ...m.dimensions].some(
+        (e) => group.has(e.id) && m.layers.some((l) => l.id === e.layerId && (l.hidden || l.locked)),
+      )
+    ) {
+      setWarning("请选择可编辑图层上的对象");
+      return false;
+    }
     if (
       m.entities.some(
         (e) =>
-          objects.has(e.id) &&
-          e.construction?.inputs.some((r) => r.entityId && !objects.has(objectKey(r.entityId))),
+          group.has(e.id) &&
+          e.construction?.inputs.some((r) => r.entityId && !group.has(objectKey(r.entityId))),
       )
     ) {
       setWarning("请同时选择辅助标注的来源，或直接移动来源");
@@ -528,7 +565,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
       setWarning("投影不支持镜像");
       return false;
     }
-    if ([...objects].some((id) => id.startsWith("frame:") || m.constraints.some((c) => c.id === id))) {
+    if ([...group].some((id) => id.startsWith("frame:") || m.constraints.some((c) => c.id === id))) {
       setWarning("请移除图框或约束符号");
       return false;
     }
@@ -539,11 +576,13 @@ function SheetEditor({ view }: { view: DocumentView }) {
     return true;
   }
   function begin(next: Tool) {
-    if (points.length > 0 && next !== "select") {
+    if ((points.length > 0 || motion?.step.kind === "displacement" || distanceMode) && next !== "select") {
       setWarning("请先完成当前绘制，或按 Esc 取消");
       return;
     }
-    if (groupTools.includes(next) && !validGroup(next)) return;
+    const stretch = next === "stretch" ? previousWindow.current : undefined;
+    const group = stretch ? new Set(stretch.ids) : objects;
+    if (groupTools.includes(next) && !validGroup(next, group)) return;
     if (next !== "select") last.current = next;
 
     if (next === "erase" && selected.size) {
@@ -555,13 +594,14 @@ function SheetEditor({ view }: { view: DocumentView }) {
     else if (![...groupTools, "erase"].includes(next)) select([]);
     reset(next);
     if (groupTools.includes(next)) {
-      setSelected(objects);
-      setCollecting(!objects.size);
+      setSelected(group);
+      setMotion({ step: { kind: group.size ? "base" : "select" } });
+      if (stretch) setEnds(stretch.ends);
     }
   }
   // Pointer motion updates the drawing continuously. Keep registration stable:
   // re-registering publishes synchronous store updates and cancels running commands.
-  const hasPoints = points.length > 0;
+  const hasPoints = points.length > 0 || !!motion || distanceMode;
   const hasSource = !!sourceID;
   const viewCount = root.views?.length ?? 0;
   function applyRelation(kind: Relation, ids: string[], repeat: boolean) {
@@ -787,10 +827,64 @@ function SheetEditor({ view }: { view: DocumentView }) {
       select([]);
     });
   }
+  function takeWindow(w: StretchSelection, extend = false) {
+    if (!w.ids.length) {
+      warn("框内没有可拉伸的对象");
+      setMotion({ step: { kind: "select" } });
+      return;
+    }
+    const ids = extend ? new Set(objects) : new Set<string>(),
+      mask = extend ? new Map(ends) : new Map<string, "START" | "END">();
+    for (const key of w.ids) {
+      ids.add(key);
+      const end = w.ends.get(key);
+      if (end) mask.set(key, end);
+      else mask.delete(key);
+    }
+    if (!validGroup(tool, ids)) return;
+    warn("");
+    setSelected(ids);
+    setEnds(mask);
+    setMotion({ step: { kind: "base" } });
+  }
+  function advance(event: MotionEvent) {
+    if (!motion || pending.current || disabled) return;
+    if (motion.step.kind === "select" && event.type === "accept" && !motion.step.corner) {
+      if (!selected.size) {
+        reset();
+        return;
+      }
+      if (!validGroup(tool)) return;
+    }
+    const result = transition(tool, motion, event);
+    if ("error" in result) {
+      setWarning(result.error);
+      return;
+    }
+    setInput("");
+    warn("");
+    if ("finish" in result) {
+      reset();
+      select([]);
+      return;
+    }
+    if ("next" in result) {
+      setMotion(result.next);
+      return;
+    }
+    const { base, to } = result.apply;
+    save(transformDrawing(m, objects, tool, [base], to, ends), () => {
+      if (tool === "copy" && motion.multiple) {
+        setMotion({ ...motion, step: { kind: "target", base } });
+        return;
+      }
+      reset();
+      select([]);
+    });
+  }
   function finish(close = false) {
-    if (collecting) {
-      if (!selected.size) reset();
-      else if (validGroup(tool)) setCollecting(false);
+    if (motion) {
+      advance({ type: "accept" });
       return;
     }
     if (tool === "line" && points.length >= 2) {
@@ -808,8 +902,25 @@ function SheetEditor({ view }: { view: DocumentView }) {
   }
   function pick(p: Point, item?: string, extend = false, scalar?: number, hit?: SnapHit) {
     if (busy || pending.current) return;
-    if (collecting) {
-      if (item) collect([item], extend);
+    warn("");
+    if (motion?.step.kind === "select") {
+      if (tool === "stretch" && (motion.step.corner || !item)) {
+        if (motion.step.corner) takeWindow(stretchSelection(m, pickable, motion.step.corner, p), extend);
+        else setMotion({ step: { kind: "select", corner: p } });
+      } else if (item) collect([item], extend);
+      return;
+    }
+    if (motion) {
+      if (
+        input.trim() &&
+        motion.step.kind === "target" &&
+        Number.isFinite(Number(input)) &&
+        translation(tool)
+      ) {
+        advance({ type: "text", value: input.trim(), cursor: p, dynamic });
+        return;
+      }
+      advance({ type: "point", point: p });
       return;
     }
     if (item?.startsWith("ink:")) {
@@ -989,7 +1100,11 @@ function SheetEditor({ view }: { view: DocumentView }) {
         setWarning("请选择可见、未锁定的图层");
         return;
       }
-      const offset = offsetEntity(target, p, scalar);
+      if (distanceMode && offsetDistance === undefined) {
+        setWarning("输入偏移距离");
+        return;
+      }
+      const offset = offsetEntity(target, p, scalar, offsetDistance);
       if (!offset) {
         setWarning("请指定有效的偏移距离");
         return;
@@ -1004,43 +1119,6 @@ function SheetEditor({ view }: { view: DocumentView }) {
           layerId: layer.id,
         },
       ]);
-      return;
-    }
-    if (tool === "stretch" && points.length < 2) {
-      if (points.length === 1) {
-        const layers = new Set(m.layers.filter((l) => !l.locked && !l.hidden).map((l) => l.id));
-        const within = (q: Point) => inside(points[0], p, q);
-        const affected = m.entities.filter(
-          (e) =>
-            !e.construction &&
-            layers.has(e.layerId) &&
-            (e.kind === "LINE"
-              ? within(e.start) || within(e.end)
-              : within(e.kind === "POINT" ? e.point : e.center)),
-        );
-        if (!affected.length) {
-          setWarning("框内没有可编辑的端点或圆心");
-          return;
-        }
-        select(affected.map((e) => e.id));
-      }
-      setPoints([...points, p]);
-      return;
-    }
-    if (groupTools.includes(tool) || tool === "stretch") {
-      if (!selected.size) return;
-      if (points.length === (tool === "stretch" ? 2 : 0)) {
-        setPoints([...points, p]);
-        return;
-      }
-      if (distance(p, points.at(-1)!) < 1e-7) {
-        setWarning("指定不同的目标点");
-        return;
-      }
-      save(transformDrawing(m, selected, tool, points, p), () => {
-        reset();
-        select([]);
-      });
       return;
     }
     if (points.length && distance(p, points.at(-1)!) < 1e-7) {
@@ -1063,8 +1141,22 @@ function SheetEditor({ view }: { view: DocumentView }) {
     if (snap) setPrecisePoints(false);
     setSnap(!snap);
   }
-  const canBack = points.length > 0 || (tool === "dimension" && inputs.length > 0);
+  const canBack =
+    !!(motion && (motion.step.kind !== "select" || motion.step.corner)) ||
+    distanceMode ||
+    points.length > 0 ||
+    (tool === "dimension" && inputs.length > 0);
   function back() {
+    if (motion) {
+      advance({ type: "back" });
+      return;
+    }
+    if (distanceMode) {
+      setDistanceMode(false);
+      setOffsetDistance(undefined);
+      warn("");
+      return;
+    }
     if (constructionTool(tool)) {
       const remaining = refs.slice(0, -1);
       setRefs(remaining);
@@ -1078,63 +1170,81 @@ function SheetEditor({ view }: { view: DocumentView }) {
       return;
     }
     if (tool === "line") setLineHits(lineHits.slice(0, -1));
-    if (tool === "stretch" && points.length <= 2) select([]);
     setPoints(points.slice(0, -1));
   }
-  function enter() {
+  function enter(value = input) {
     if (disabled || (dialogOpen && !project)) return;
-    const text = input.trim().toUpperCase();
-    if (project) {
-      if (placement.current?.enter(text, cursor)) {
-        setInput("");
-        setWarning("");
-      } else setWarning("请输入有效坐标");
+    const action = interpret(
+      {
+        tool,
+        motion,
+        points,
+        cursor,
+        dynamic,
+        dimensionInputs: inputs.length,
+        relation: !!relation,
+        project: !!project,
+        offset: { hasTarget: !!target, distanceMode },
+      },
+      value,
+    );
+    if (action.type === "invalid") {
+      setWarning(action.error);
       return;
     }
+    if (action.type === "motion") {
+      advance(action.event);
+      return;
+    }
+    if (action.type === "placement" && !placement.current?.enter(action.text, cursor)) {
+      setWarning("请输入有效坐标");
+      return;
+    }
+    warn("");
     setInput("");
-    if (!text) {
-      finish();
-      return;
+    switch (action.type) {
+      case "start":
+        run(action.tool);
+        return;
+      case "finish":
+        finish();
+        return;
+      case "close":
+        finish(true);
+        return;
+      case "back":
+        back();
+        return;
+      case "point":
+        pick(action.point, undefined, false, action.scalar);
+        return;
+      case "distance":
+        setDistanceMode(true);
+        setOffsetDistance(action.value);
+        return;
+      case "mode":
+        setDimMode(action.mode);
+        return;
+      case "placement":
+        return;
     }
-    if (tool === "line" && text === "U") {
+  }
+  function cancel() {
+    if (
+      motion?.step.kind === "displacement" ||
+      motion?.step.kind === "reference" ||
+      distanceMode ||
+      (motion?.step.kind === "select" && motion.step.corner)
+    ) {
       back();
       return;
     }
-    if (tool === "line" && text === "C" && points.length >= 3) {
-      finish(true);
-      return;
-    }
-    if (tool === "dimension" && inputs.length && ["X", "Y", "A", "R", "D"].includes(text)) {
-      setDimMode(text as Mode);
-      return;
-    }
-    const name = (Object.keys(toolNames) as Tool[]).find(
-      (k) => toolNames[k] === text || k.toUpperCase() === text,
-    );
-    if (name || Object.hasOwn(aliases, text)) {
-      run(name ?? aliases[text]);
-      return;
-    }
-    if (text && Number.isFinite(Number(text))) {
-      if (tool === "rotate" && points.length === 1) {
-        pick(add(points[0], polar(1, (Number(text) * Math.PI) / 180)));
-        return;
-      }
-      if (tool === "offset" && target) {
-        pick(cursor, undefined, false, Number(text));
-        return;
-      }
-    }
-    const p = parsePoint(text, points.at(-1), cursor);
-    if (!p || tool === "select") {
-      setWarning("输入命令或坐标，如 L、30,20、@50<45");
-      return;
-    }
-    pick(p);
+    if (tool === "select" || tool === "dimension") select([]);
+    reset();
   }
   function history(redo = false) {
     if (disabled) return;
-    if (points.length) {
+    if (hasPoints || canBack) {
       if (!redo) back();
       return;
     }
@@ -1157,7 +1267,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
       if (project && !["F3", "F8", "F11"].includes(e.key)) {
         if (e.ctrlKey || e.metaKey || e.altKey || disabled) return;
         if (e.key === "Enter" || e.key === " ") enter();
-        else if (/^[0-9@.,+<-]$/.test(e.key)) {
+        else if (/^[0-9@#.,+<-]$/.test(e.key)) {
           setInput(e.key);
           field.current?.focus();
         } else return;
@@ -1165,8 +1275,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
         return;
       }
       if (e.key === "Escape") {
-        if (tool === "select" || tool === "dimension") select([]);
-        reset();
+        cancel();
       } else if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase()))
         history(e.shiftKey || e.key.toLowerCase() === "y");
       else if (e.key === "F3") toggleSnap();
@@ -1175,8 +1284,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
       else if (disabled || e.ctrlKey || e.altKey || e.metaKey) return;
       else if (e.key === "Delete") run("erase");
       else if (e.key === "Backspace" && canBack) back();
-      else if (e.key === " " || e.key === "Enter") finish();
-      else if (/^[a-zA-Z0-9@.,+-]$/.test(e.key)) {
+      else if (e.key === " " || e.key === "Enter") enter();
+      else if (/^[a-zA-Z0-9@#.,<+-]$/.test(e.key)) {
         setInput(e.key);
         field.current?.focus();
       } else return;
@@ -1186,55 +1295,70 @@ function SheetEditor({ view }: { view: DocumentView }) {
     return () => window.removeEventListener("keydown", key);
   });
   function inputKey(e: ReactKey<HTMLInputElement>) {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.key === "Backspace" && !input && canBack) {
+      e.preventDefault();
+      back();
+      return;
+    }
     if (e.key === "Escape") {
+      warn("");
       if (input) {
         setInput("");
         e.preventDefault();
       } else if (!project) {
-        if (tool === "dimension") select([]);
-        reset();
+        cancel();
       }
       field.current?.blur();
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       enter();
-      field.current?.blur();
+      requestAnimationFrame(() => {
+        if (!field.current?.value) field.current?.blur();
+      });
     }
   }
-  const help = constructionTool(tool)
-    ? constructionPrompt(tool, refs.length)
-    : relation === "MIDPOINT" || relation === "POINT_ON_OBJECT"
-      ? !selected.size
-        ? "选择点"
-        : relation === "MIDPOINT"
-          ? "选择直线"
-          : "选择线或圆弧"
-      : collecting
-        ? "选择对象 · Enter 完成"
-        : relation
-          ? relation === "COINCIDENT"
-            ? selected.size
-              ? "选择第二个点"
-              : "选择端点、点或圆心"
-            : singleRelation(relation)
-              ? relation === "FIXED"
-                ? "选择图元"
-                : "选择直线"
-              : selected.size
-                ? "选择第二个对象"
-                : "选择第一个对象"
-          : tool === "dimension"
-            ? precisePoints && inputs.length < 2
-              ? "选择端点、中点、圆心或象限点"
-              : inputs.length === 0
-                ? "选择图元或捕捉点"
-                : !previewDim
-                  ? "选择第二个对象"
-                  : inputs.length === 1
-                    ? "点空白处放置，或选第二个对象"
-                    : "放置尺寸"
-            : promptFor(tool, points.length, tool === "offset" ? !!target : selected.size > 0);
+  const help = motion
+    ? motionHelp(tool, motion)
+    : distanceMode && tool === "offset"
+      ? offsetDistance === undefined
+        ? "输入偏移距离"
+        : target
+          ? "指定偏移侧"
+          : "选择对象"
+      : constructionTool(tool)
+        ? constructionPrompt(tool, refs.length)
+        : relation === "MIDPOINT" || relation === "POINT_ON_OBJECT"
+          ? !selected.size
+            ? "选择点"
+            : relation === "MIDPOINT"
+              ? "选择直线"
+              : "选择线或圆弧"
+          : collecting
+            ? "选择对象 · Enter 完成"
+            : relation
+              ? relation === "COINCIDENT"
+                ? selected.size
+                  ? "选择第二个点"
+                  : "选择端点、点或圆心"
+                : singleRelation(relation)
+                  ? relation === "FIXED"
+                    ? "选择图元"
+                    : "选择直线"
+                  : selected.size
+                    ? "选择第二个对象"
+                    : "选择第一个对象"
+              : tool === "dimension"
+                ? precisePoints && inputs.length < 2
+                  ? "选择端点、中点、圆心或象限点"
+                  : inputs.length === 0
+                    ? "选择图元或捕捉点"
+                    : !previewDim
+                      ? "选择第二个对象"
+                      : inputs.length === 1
+                        ? "点空白处放置，或选第二个对象"
+                        : "放置尺寸"
+                : promptFor(tool, points.length, tool === "offset" ? !!target : selected.size > 0);
   const structure = useMemo(
     () => (
       <DrawingTree
@@ -1366,25 +1490,42 @@ function SheetEditor({ view }: { view: DocumentView }) {
                         ? relationNames[relation]
                         : toolNames[tool]}
               </b>
-              <span role="status">
+              <span role="status" data-error={!!warning}>
                 {opening
                   ? "正在打开…"
                   : busy
                     ? "正在提交…"
                     : doc.permission === "VIEWER"
                       ? "只读"
-                      : project
-                        ? viewBase
-                          ? "指定目标点"
-                          : "指定基点 · Enter 取中心"
-                        : note
-                          ? note.id === followingNote
-                            ? "指定插入点"
-                            : "编辑文字"
-                          : layersOpen
-                            ? ""
-                            : help}
+                      : warning ||
+                        (project
+                          ? viewBase
+                            ? "指定目标点"
+                            : "指定基点 · Enter 取中心"
+                          : note
+                            ? note.id === followingNote
+                              ? "指定插入点"
+                              : "编辑文字"
+                            : layersOpen
+                              ? ""
+                              : help)}
               </span>
+              {motion &&
+                motionOptions(tool, motion).map(([key, label, on]) => (
+                  <button key={key} aria-pressed={on} disabled={disabled} onClick={() => enter(key)}>
+                    {label} <kbd>{key}</kbd>
+                  </button>
+                ))}
+              {motion?.step.kind === "target" && translation(tool) && (
+                <button disabled={disabled} onClick={() => finish()}>
+                  {motion.multiple ? "结束" : "首点作位移"} <kbd>↵</kbd>
+                </button>
+              )}
+              {tool === "offset" && (
+                <button aria-pressed={distanceMode} onClick={() => enter(distanceMode ? "T" : "D")}>
+                  {distanceMode ? "通过点 T" : "距离 D"}
+                </button>
+              )}
               {canBack && (
                 <button onClick={back} disabled={disabled}>
                   <RollbackOutlined aria-hidden /> 回退
@@ -1429,7 +1570,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
                             ((previewDim.kind === "DIAMETER" && k === "D") ||
                               (previewDim.kind === "RADIUS" && k === "R")))
                         }
-                        onClick={() => setDimMode(k)}
+                        onClick={() => enter(k)}
                       >
                         {{ D: "直径", R: "半径", X: "水平", Y: "竖直", A: "对齐" }[k]}
                       </button>
@@ -1439,7 +1580,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
               <input
                 ref={field}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  warn("");
+                  setInput(e.target.value);
+                }}
                 onKeyDown={inputKey}
                 aria-label="命令行"
                 placeholder={!project && tool === "select" ? "命令" : "坐标或数值"}
@@ -1449,6 +1593,13 @@ function SheetEditor({ view }: { view: DocumentView }) {
               <span className="drawing-coordinates">
                 <em>X</em> {fmt(cursor.x)}　<em>Y</em> {fmt(cursor.y)}　mm
               </span>
+              <button
+                title="动态坐标，后续裸坐标相对基点，# 指定绝对坐标"
+                aria-pressed={dynamic}
+                onClick={() => setDynamic(!dynamic)}
+              >
+                动态输入
+              </button>
               <button aria-pressed={snap} onClick={toggleSnap}>
                 <AimOutlined /> 捕捉 <kbd>F3</kbd>
               </button>
@@ -1518,22 +1669,20 @@ function SheetEditor({ view }: { view: DocumentView }) {
           <ExtractDialog
             model={m}
             rows={candidates}
-            sketches={sketches}
-            sketch={sketchScope}
-            onSketch={(id) => {
-              setSketchScope(id);
-              choose(undefined);
-              focus(undefined);
-            }}
             scope={extract}
-            changeScope={(id) => {
-              setExtract(id);
-              setSketchScope("");
-              choose(undefined);
-              focus(undefined);
-            }}
+            changeScope={setExtract}
+            query={query}
+            find={locateRow}
             picked={picked}
-            choose={choose}
+            choose={(keys) => {
+              const next = new Map<string, string>();
+              const views = new Map(candidates.map((r) => [r.key, r.viewId]));
+              for (const key of keys) {
+                const viewId = views.get(key);
+                if (viewId) next.set(key, viewId);
+              }
+              retain(next);
+            }}
             focus={focus}
             busy={busy}
             close={closeExtract}
@@ -1597,6 +1746,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
         )}
         {revision && (
           <DrawingUpdateDialog
+            frames={view.drawingFrames}
             book={book}
             pageId={root.id}
             id={id}
@@ -1630,6 +1780,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
             }
             extra={extra}
             collecting={collecting}
+            corner={motion?.step.kind === "select" ? motion.step.corner : undefined}
+            offsetDistance={offsetDistance}
             preview={
               extract !== undefined ? { ...m, dimensions: [...m.dimensions, ...previewItems] } : preview
             }
@@ -1696,6 +1848,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
                 />
                 {project && (sourceID || mounts.isPending) && (
                   <ProjectionPreview
+                    dynamic={dynamic}
                     sourceRevision={source?.revisionId}
                     model={root}
                     placement={placement}
@@ -1727,13 +1880,15 @@ function SheetEditor({ view }: { view: DocumentView }) {
             model={m}
             tool={tool}
             points={points}
-            selected={
+            selected={extract === undefined ? selected : new Set(proposed.map((d) => d.id))}
+            attention={
               extract === undefined
-                ? selected
-                : new Set([
-                    ...previewItems.map((d) => d.id),
-                    ...(focused ? [focused.entityId, focused.secondId ?? ""] : []),
-                  ])
+                ? undefined
+                : new Set(
+                    focused
+                      ? [focused.id, focused.entityId, focused.secondId ?? ""]
+                      : [currentRow?.existingId ?? ""],
+                  )
             }
             snap={snap}
             ortho={ortho}
@@ -1741,25 +1896,45 @@ function SheetEditor({ view }: { view: DocumentView }) {
             fit={fit}
             cursor={cursor}
             onCursor={setCursor}
-            pick={dialogOpen ? () => {} : pick}
+            pick={
+              extract !== undefined
+                ? (_, id) => {
+                    if (!id) return;
+                    const r = candidates.find(
+                      (c) =>
+                        c.existingId === id ||
+                        c.dim?.id === id ||
+                        c.dim?.entityId === id ||
+                        c.dim?.secondId === id,
+                    );
+                    if (r) locateCandidate({ key: r.key });
+                  }
+                : dialogOpen
+                  ? () => {}
+                  : pick
+            }
             pointTargets={
               relation === "COINCIDENT" ||
               (!selected.size && (relation === "POINT_ON_OBJECT" || relation === "MIDPOINT"))
             }
             concentric={relation === "CONCENTRIC"}
             showRelations={showRelations}
-            select={(ids, extend) => {
+            select={(ids, extend, stretch) => {
               if (dialogOpen) return;
-              if (collecting) collect(ids, extend);
+              if (collecting && tool === "stretch" && stretch) takeWindow(stretch, extend);
+              else if (collecting) collect(ids, extend);
               else if (relation && ids.length)
                 applyRelation(
                   relation,
                   ids.filter((id) => !!entity(id)),
                   true,
                 );
-              else select(ids, extend);
+              else {
+                select(ids, extend);
+                if (!extend) previousWindow.current = stretch;
+              }
             }}
-            finish={finish}
+            finish={() => enter()}
             pendingDimension={pendingDimension}
             moveDimension={disabled || dialogOpen || !!relation ? undefined : moveDimension}
           />

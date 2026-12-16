@@ -137,9 +137,11 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 	}
 	var hashes []string
 	current, previous := map[string]*PartProjection{}, map[string]*PartProjection{}
+	var snap ModelSnapshot
 	if len(next.Views) > 0 {
 		first := next.Views[0]
-		snap, err := s.ReadModelSnapshot(ctx, first.PartID, first.RevisionID)
+		var err error
+		snap, err = s.ReadModelSnapshot(ctx, first.PartID, first.RevisionID)
 		if err != nil {
 			return nil, "", err
 		}
@@ -182,7 +184,9 @@ func (s *Service) updateDrawingViews(ctx context.Context, prepared preparedDomai
 		}
 	}
 	if update == nil {
-		if err := validateSuggestionSources(before, *next, current); err != nil {
+		if err := validateSuggestionSources(before, *next, func(direction string) ([]DrawingSuggestion, error) {
+			return s.suggestionsFor(ctx, snap, current[direction])
+		}); err != nil {
 			return nil, "", err
 		}
 	}

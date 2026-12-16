@@ -866,6 +866,7 @@ export const mockApi: CadApi = {
  drawingSource: async (id) => getView(id).document,
  drawingMounts: async () => [],
  editDrawingMount: async () => {throw new Error("挂载工程图需要真实服务")},
+ drawingSuggestions:async()=>{throw new Error("尺寸提取需要真实 Worker")},
  previewPartProjection:async()=>{throw new Error("投影视图需要真实 Worker")},
  measure:async()=>{throw new Error('精确测量需要真实 Worker');},
  analyzeSpatial:async()=>{throw new Error("空间分析需要真实 Worker");},

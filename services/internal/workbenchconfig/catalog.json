@@ -333,7 +333,7 @@
     {
       "id": "drawing.extract",
       "name": "从模型提取尺寸",
-      "helpText": "从来源零件草图提取可关联的尺寸。",
+      "helpText": "从零件草图和特征提取关联尺寸。",
       "iconKey": "drawing-extract",
       "repeatable": false,
       "visibleWhen": {

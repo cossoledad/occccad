@@ -88,6 +88,7 @@ export function ReferenceElementEditor({kind,view,id,unit:displayUnit,defaultGeo
    </>;
   })()}
 
+  {feedback.localMessage&&<div className="command-field-error" role="alert">{feedback.localMessage}</div>}
   </fieldset>
  </CommandDialog>
 }

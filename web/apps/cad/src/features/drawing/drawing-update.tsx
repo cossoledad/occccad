@@ -3,30 +3,13 @@ import { useOperationFailureNotification } from "../../cad/command/operation-fee
 import { useQuery } from "@tanstack/react-query";
 import { Select, Modal, Button, Spin } from "antd";
 import { api } from "../../api/client";
-import { type Drawing, type DrawingUpdate, paper } from "./model";
-import { useProjections, Views } from "./view-scene";
-import { sheetGeometry } from "./sheet-geometry";
-import { graphics } from "./vectors";
-function changedMeasurements(
-  root: Drawing,
-  next: Drawing,
-  old: ReturnType<typeof useProjections>,
-  current: ReturnType<typeof useProjections>,
-) {
-  const changes: string[] = [];
-  const values = (page: Drawing, scene: typeof old) =>
-    new Map(
-      graphics(page, sheetGeometry(page, scene.projections).supports).map((g) => [g.id, g.mark.text?.value]),
-    );
-  const updated = values(next, current);
-  for (const [id, a] of values(root, old)) {
-    const b = updated.get(id);
-    if (a && b && a !== b) changes.push(a + " → " + b + (b.endsWith("°") ? "" : " mm"));
-  }
-  return changes;
-}
+import { type DrawingBook, type DrawingUpdate, type Frame } from "./model";
+import { useProjections } from "./view-scene";
+import { ComparisonModes, type ComparisonMode as ReviewMode } from "../../cad/overlay/comparison-modes";
+import { ReviewCanvas } from "./review-canvas";
 type Props = {
-  book: import("./model").DrawingBook;
+  book: DrawingBook;
+  frames?: Record<string, Frame>;
   pageId: string;
   id: string;
   version: string;
@@ -35,12 +18,28 @@ type Props = {
   close: () => void;
   accept: (u: DrawingUpdate) => void;
 };
-export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, busy, accept, close }: Props) {
+export function DrawingUpdateDialog({
+  id,
+  book,
+  frames,
+  pageId,
+  version,
+  revisionId,
+  busy,
+  accept,
+  close,
+}: Props) {
   const pages = book.sheets.filter((s) => s.views?.length);
   const [sheetId, setSheetId] = useState(pageId);
   const root = pages.find((s) => s.id === sheetId) ?? pages[0];
   const old = useProjections(root);
-  const [width, height] = paper(root.sheet);
+  const [mode, setMode] = useState<ReviewMode>("整合对比");
+  const [locate, setLocate] = useState<{
+    viewId: string;
+    supportId: string;
+    sheetId: string;
+    index: number;
+  }>();
   const drawingUpdate = { revisionId };
   const preview = useQuery({
     queryKey: ["drawing-update", id, version, drawingUpdate],
@@ -56,15 +55,16 @@ export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, bus
   const after = data?.drawing?.sheets.find((s) => s.id === root.id);
   const current = useProjections(after);
   const loading = old.loading || current.loading || preview.isPending;
-  const failed = preview.error || old.error || current.error;
+  const failed = preview.error ?? old.error?.error ?? current.error?.error;
   useOperationFailureNotification(failed, "更新工程图");
-  const changes = after ? changedMeasurements(root, after, old, current) : [];
-  const ready = data?.drawingDigest && !failed && !loading;
+  const issues = data?.drawingIssues ?? [];
+  const ready = after && data?.drawingDigest && !failed && !loading && mode !== "更新前";
   return (
     <Modal
       open
       title="更新零件视图"
-      width={920}
+      width="min(1100px, 94vw)"
+      centered
       onCancel={busy ? undefined : close}
       okText={pages.length > 1 ? "更新全部图页" : "接受更新"}
       cancelText="取消"
@@ -79,13 +79,28 @@ export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, bus
               aria-label="更新预览图页"
               value={root.id}
               onChange={setSheetId}
-              options={pages.map((s) => ({ value: s.id, label: s.name }))}
+              options={pages.map((s) => ({
+                value: s.id,
+                label: s.name + (issues.some((i) => i.sheetId === s.id) ? " · 断连" : ""),
+              }))}
             />
           )}
-          <span>
-            <b style={{ color: "#bd6029" }}>原图</b>　/　<b style={{ color: "#006e75" }}>更新后</b>　
-            {root.views?.length} 个视图
-          </span>
+          <ComparisonModes value={mode} change={setMode} />
+          {!!issues.length && (
+            <button
+              className="review-risk"
+              title="定位下一处断连"
+              onClick={() => {
+                const index = ((locate?.index ?? -1) + 1) % issues.length;
+                const issue = issues[index];
+                setSheetId(issue.sheetId);
+                setMode("整合对比");
+                setLocate({ ...issue, index });
+              }}
+            >
+              断连对象不出图 · 定位
+            </button>
+          )}
         </div>
         {failed ? (
           <Button
@@ -96,22 +111,16 @@ export function DrawingUpdateDialog({ id, book, pageId, version, revisionId, bus
         ) : loading ? (
           <Spin />
         ) : (
-          <>
-            {data?.drawingIssues?.length ? (
-              <div className="measurement-changes">
-                {data.drawingIssues.length} 处引用断连 · 断连对象不出图
-              </div>
-            ) : null}
-            {changes.length > 0 && <div className="measurement-changes">{changes.join("　·　")}</div>}
-            <svg data-testid="update-comparison" viewBox={`0 0 ${width} ${height}`}>
-              <g transform={`translate(${width / 2} ${height / 2}) scale(1 -1)`} fill="none">
-                <g className="previous-view" opacity=".55">
-                  <Views showPaper root={root} projections={old.projections} ink="#cd6826" />
-                </g>
-                {after && <Views showPaper root={after} projections={current.projections} ink="#006e75" />}
-              </g>
-            </svg>
-          </>
+          after && (
+            <ReviewCanvas
+              key={root.id}
+              mode={mode}
+              before={{ page: root, projections: old.projections }}
+              after={{ page: after, projections: current.projections }}
+              border={frames?.[root.id]}
+              locate={locate?.sheetId === root.id ? locate : undefined}
+            />
+          )
         )}
       </div>
     </Modal>
