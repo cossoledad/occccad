@@ -1,3 +1,5 @@
+import {orientInOccurrence,followOccurrence} from "./occurrence-camera";
+import {paneRect,detailCamera,matchesPath,within,type DetailPane} from "./viewport-partition";
 import type {InspectionRegion,SketchInspection} from "../cad/sketch/sketch-diagnostics";
 import {makeSurfaceGeometry,SurfaceGeometryPool} from "../cad/rendering/surface-geometry";
 import { ViewportSnapshots } from "./viewport-snapshot";
@@ -742,9 +744,15 @@ export class CadViewportEngine {
     this.studioEnvironment = createStudioEnvironment(this.renderer);
     this.scene.environment = this.studioEnvironment.texture;
     this.renderer.domElement.tabIndex=0;
-    host.appendChild(this.renderer.domElement);
+    host.append(this.renderer.domElement,this.paneSurface);
+    const canvas=this.renderer.domElement;
+    canvas.addEventListener("pointerdown",this.routePane,true);
+    canvas.addEventListener("pointermove",this.routePane,true);
+    canvas.addEventListener("pointerup",this.routePane,true);
+    canvas.addEventListener("pointercancel",this.routePane,true);
+
     this.renderer.domElement.addEventListener("webglcontextlost", this.cancelSnapshots);
-    this.measurementOverlay=new MeasurementOverlay(host,{
+    this.measurementOverlay=new MeasurementOverlay(this.paneSurface,{
       hover:id=>{if(this.featureSelection||!this.view)return;if(id)this.preselect(measurementSelection(this.view,id)??null,true);else if(this.preselected?.kind==='measurement')this.preselect(null,true)},
       select:(id,toggle)=>{if(this.featureSelection||!this.view)return;const selection=measurementSelection(this.view,id);if(!selection)return;this.selectMany(toggle?this.selected.some(s=>selectionKey(s)===selectionKey(selection))?this.selected.filter(s=>selectionKey(s)!==selectionKey(selection)):[...this.selected,selection]:[selection],true)},
     });
@@ -806,8 +814,8 @@ export class CadViewportEngine {
 
     const navigationPicker = this.navigationPicker = new NavigationPicker(
       this.camera,
-      this.renderer.domElement,
-      () => this.content.children,
+      this.paneSurface,
+      () => this.detailFocused?this.detailRoots():this.content.children,
       () => {
         const selected=this.preselected;
         if(this.sketchPlane&&selected?.sketchReference&&["POINT","START","END","CENTER","CONTROL"].includes(selected.sketchReference.subElement)){
@@ -833,8 +841,8 @@ export class CadViewportEngine {
       },
     );
     this.navigation = new NavigationController(this.camera, () => ({
-      width: this.renderer.domElement.clientWidth,
-      height: this.renderer.domElement.clientHeight,
+      width: this.paneSurface.clientWidth,
+      height: this.paneSurface.clientHeight,
     }), () => {
       this.invalidate();
     }, navigationPicker, () => this.visibleContentCenter(), "default",
@@ -883,14 +891,29 @@ export class CadViewportEngine {
       { enabled:()=>Boolean(this.activeSketchID&&this.activeToolID==="select"&&!this.featureSelection),
         preview:(from,to)=>this.showSketchMarquee(from,to),clear:()=>this.clearSketchMarquee(),select:(from,to,additive)=>this.selectSketchMarquee(from,to,additive) },
     );
-    this.sectionManipulator=new SectionManipulator(this.shaders,()=>this.camera,this.renderer.domElement,d=>this.previewSectionClipping(d),()=>this.invalidate());
+    this.sectionManipulator=new SectionManipulator(this.shaders,()=>this.camera,this.paneSurface,d=>this.previewSectionClipping(d),()=>this.invalidate());
     this.interaction = new InteractionRouter(this.tools, this.selectionController, this.navigation,this.sectionManipulator);
     this.sketchModal=new SketchModalInputController(this.interaction,this.navigation,{
       blocked:()=>Boolean(this.repairComparisonActive||this.sketchCommitPending||this.sketchReceipt||this.activeSketchID&&this.pendingVisualSnapshot),
       pick:(request,event)=>request.featureId!==this.activeSketchID?undefined:this.sketchReferenceAt(event.x,event.y,request.pick,request.retained?{target:"ENTITY",entityId:request.retained.id,subElement:"WHOLE"}:undefined,request.allowed)??undefined,
       highlight:(request,reference)=>{if(reference)this.showReferencePreview(reference,request.references,request.slot,request.hoverOverridesRetained);else this.clearReferencePreview();},
     });
-    this.input = new InputManager(this.renderer.domElement, this.sketchModal,{keyDown:this.sketchModal.modalKeyDown,keyUp:this.sketchModal.modalKeyUp,retainNavigationCapture:event=>this.navigation.retainsMouseCapture(event.pointerId,event.buttons)});
+    this.input = new InputManager(this.renderer.domElement, this.sketchModal, {
+      gestureEnd: () => this.finishPeerNavigation(),
+      routeWheel: (event, dispatch) => {
+        const prior = this.detailFocused;
+        try {
+          this.routePane(event);
+          if (!event.cancelBubble) dispatch();
+        } finally {
+          this.focusDetail(prior);
+        }
+      },
+      bounds: () => this.paneSurface.getBoundingClientRect(),
+      keyDown: this.sketchModal.modalKeyDown,
+      keyUp: this.sketchModal.modalKeyUp,
+      retainNavigationCapture: (event) => this.navigation.retainsMouseCapture(event.pointerId, event.buttons),
+    });
     this.input.subscribe(() => this.emitDebugState());
     this.tools.subscribe((toolID) => {
       this.publicationChoiceGeneration++;
@@ -942,6 +965,8 @@ export class CadViewportEngine {
   private visualPrecision = DEFAULT_VISUAL_PRECISION;
   private renderedVisualPrecision = DEFAULT_VISUAL_PRECISION;
   private visuals = new VisualRepository(undefined, DEFAULT_VISUAL_PRECISION);
+  private currentLease?:()=>void;
+  private pendingLease?:()=>void;
   private visualGeneration = 0;
   private pendingVisualSnapshot = false;
   private lastDisplayedSnapshot = "";
@@ -993,6 +1018,7 @@ export class CadViewportEngine {
     const signature = this.geometrySignature(view, editContext);
     const generation = ++this.visualGeneration;
     if (this.renderGeometrySignature === signature && !this.pendingVisualSnapshot && this.view) {
+      this.pendingLease?.();this.pendingLease=undefined;
       this.editContext=editContext;
       this.updateDisplayProjection(view);
       this.syncSectionEdit();
@@ -1026,19 +1052,25 @@ export class CadViewportEngine {
       this.editContext = undefined;
       this.invalidate();
     }
+    const lease=this.visuals.acquire([view,...(editContext?[editContext.view]:[])]);
+    this.pendingLease?.();this.pendingLease=lease;
+    const current=()=>generation===this.visualGeneration&&!this.disposed;
     void Promise.all([
-      this.visuals.hydrate(view),
-      editContext ? this.visuals.hydrate(editContext.view) : Promise.resolve(undefined),
+      this.visuals.hydrate(view,current),
+      editContext ? this.visuals.hydrate(editContext.view,current) : Promise.resolve(undefined),
     ]).then(([display, editing]) => {
       if (generation !== this.visualGeneration) return;
       this.visualError?.remove();
       this.visualError = undefined;
-      this.visuals.retain([view, ...(editContext ? [editContext.view] : [])]);
+
       this.renderReady(display, editContext && editing ? { ...editContext, view: editing } : undefined);
+      this.renewDetail();
+      this.currentLease?.();this.currentLease=lease;this.pendingLease=undefined;
       this.renderGeometrySignature = signature;
       this.pendingVisualSnapshot = false;
       this.syncSectionEdit();
     }).catch(error => {
+      lease();
       if (generation !== this.visualGeneration) return;
       this.visualError?.remove();
       const message = document.createElement("div");
@@ -1145,7 +1177,7 @@ export class CadViewportEngine {
       const saved = this.documentSessions?.read(view.document.id, documentCameraState);
       if (saved) {
         restoredCamera = true;
-        const canvas = this.renderer.domElement;
+        const canvas = this.paneSurface;
         restoreDocumentCamera(this.camera, this.navigation.target, saved, canvas.clientWidth / Math.max(1, canvas.clientHeight));
         this.sketchReturnView = saved.sketchReturn ? documentCameraPose(saved.sketchReturn) : undefined;
         this.navigation.syncCamera(false);
@@ -1253,7 +1285,7 @@ export class CadViewportEngine {
     this.invalidate();
   }
   private switchProjection(projection:SceneSettings["projection"]):void {
-    const next=convertProjection(this.camera,this.navigation.target,projection,this.renderer.domElement.clientWidth/Math.max(1,this.renderer.domElement.clientHeight));
+    const next=convertProjection(this.camera,this.navigation.target,projection,this.paneSurface.clientWidth/Math.max(1,this.paneSurface.clientHeight));
     if(next===this.camera)return;
     this.viewTransition.cancel();this.camera=next;this.navigation.setCamera(next);this.viewTransition.setCamera(next);
     this.navigation.syncCamera(false);this.invalidate();
@@ -1429,6 +1461,7 @@ export class CadViewportEngine {
 
   beginSketch(sketchID: string, plane: SketchPlane, preserveCamera = false): void {
     const entering = this.activeSketchID !== sketchID;
+    if(entering&&this.partition&&!within(this.editContext?.occurrencePath,this.partition.path.canonical)&&!this.partition.maximized)this.focusDetail(false);
     if (entering && !this.sketchReturnView) this.sketchReturnView = saveView(this.camera, this.navigation.target);
     this.navigation.cancel();
     this.activeSketchID = sketchID;
@@ -1536,7 +1569,7 @@ export class CadViewportEngine {
       for(const entity of snapshot.feature.sketch.entities){
         if(entity.suppressed)continue;const points=sampleSketchEntity(entity).map(p=>localToWorld(plane,p));if(!points.length)continue;
         const primitive=points.length===1?new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),this.materials.point(0x418de8,10,false)):makeSketchOverlayLine(points,0x418de8,2.75,true);
-        primitive.renderOrder=SKETCH_FEEDBACK_ORDER.preview;updateHighlightLineResolution(primitive,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);group.add(primitive);
+        primitive.renderOrder=SKETCH_FEEDBACK_ORDER.preview;updateHighlightLineResolution(primitive,this.paneSurface.clientWidth,this.paneSurface.clientHeight);group.add(primitive);
       }
       // Comparison primitives have no selection registration or topology IDs.
       this.repairComparisonGroup=group;this.helpers.add(group);
@@ -1590,10 +1623,10 @@ export class CadViewportEngine {
       const points=sampleSketchEntity(entity).map(point=>localToWorld(this.sketchPlane!,point));if(!points.length)continue;
       const primitive=entity.kind==="POINT"?new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),this.materials.sketchPoint(CATIA_VISUAL_THEME.preview)):makeSketchOverlayLine(points,CATIA_VISUAL_THEME.preview,entity.role==="CONSTRUCTION"?SKETCH_ELEMENT_STYLE.constructionWidth:SKETCH_ELEMENT_STYLE.profileWidth,entity.role==="CONSTRUCTION");
       primitive.renderOrder=entity.kind==='POINT'?SKETCH_FEEDBACK_ORDER.point:entity.role==="CONSTRUCTION"?SKETCH_FEEDBACK_ORDER.construction:SKETCH_FEEDBACK_ORDER.geometry;
-      updateHighlightLineResolution(primitive,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);group.add(primitive);
+      updateHighlightLineResolution(primitive,this.paneSurface.clientWidth,this.paneSurface.clientHeight);group.add(primitive);
       if(frame&&entity.kind==="SPLINE")group.add(makeSplineControlFeedback(
         splineEditablePoints(entity).map(p=>[p.x,p.y]),entity.mode??"FIT",point=>localToWorld(this.sketchPlane!,point),
-        this.materials,{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},CATIA_VISUAL_THEME.preview));
+        this.materials,{width:this.paneSurface.clientWidth,height:this.paneSurface.clientHeight},CATIA_VISUAL_THEME.preview));
     }
     const replacements=new Map(operations.flatMap(operation=>operation.type==="UPDATE_CONSTRAINT"?[[operation.constraintId,operation.constraint] as const]:operation.type==="ADD_CONSTRAINT"?[[operation.constraint.id,operation.constraint] as const]:[]));
     const deleted=new Set(operations.flatMap(operation=>operation.type==="DELETE_CONSTRAINT"?[operation.constraintId]:[]));
@@ -1607,7 +1640,7 @@ export class CadViewportEngine {
       const measured=isDimensionConstraintKind(original.kind)?measureSketchDimension(original.kind,original.references,entities,original.angleSector):undefined;
       const constraint=isDimensionConstraintKind(original.kind)?{...original,value:measured}:original;
       const placed=sketchConstraintOnMovedGeometry(this.displaySketchConstraint(this.sketchView()!.document.id,featureId,constraint),baseline,entities);
-      group.add(makeSketchConstraintRenderable(placed,entities,point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},undefined,true));
+      group.add(makeSketchConstraintRenderable(placed,entities,point=>localToWorld(this.sketchPlane!,point),{width:this.paneSurface.clientWidth,height:this.paneSurface.clientHeight},undefined,true));
     }
     arrangeSketchConstraintBadges(group);
     // Hide only the active occurrence's normal display, never its pick index.
@@ -2000,6 +2033,7 @@ export class CadViewportEngine {
   setStandardView(view: "TOP" | "FRONT" | "RIGHT" | "ISO"): void {
     const destination=this.camera.clone(),target=this.navigation.target.clone();
     standardView(destination,target,view);
+    if(this.detailFocused&&this.detailPose)orientInOccurrence(destination,target,this.detailPose);
     this.animateView(view==="ISO"?this.fittedView(destination,target):saveView(destination,target));
   }
 
@@ -2022,8 +2056,8 @@ export class CadViewportEngine {
     if(constraint.internal||["MIRROR","SAME_SUPPORT"].includes(constraint.kind)){this.callbacks.toolPromptChanged("生成操作的内部关系须通过对应几何编辑显式解除，不能直接改写");return false;}
     this.selectMany([selection]);
     this.callbacks.dimensionEditRequested({ mode: "edit", featureId: selection.featureId, constraintId: constraint.id,
-      value: constraint.value, unit: constraint.unit==="deg"?"deg":"mm", x: x ?? this.renderer.domElement.clientWidth / 2,
-      y: y ?? this.renderer.domElement.clientHeight / 2 });
+      value: constraint.value, unit: constraint.unit==="deg"?"deg":"mm", x: x ?? this.paneSurface.clientWidth / 2,
+      y: y ?? this.paneSurface.clientHeight / 2 });
     return true;
   }
 
@@ -2099,7 +2133,7 @@ export class CadViewportEngine {
     this.updatePointer(x, y);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const worldPerPixel = worldUnitsPerCssPixel(this.camera, this.moveManipulator.object.getWorldPosition(new THREE.Vector3()),
-      viewportMetrics(this.renderer));
+      viewportMetrics(this.renderer,this.paneSurface));
     this.raycaster.params.Line = { threshold: worldPerPixel * 8 };
     this.raycaster.params.Points = { threshold: worldPerPixel * 11 };
     this.datumAxisPickToleranceWorld = worldPerPixel * 1.75;
@@ -2127,7 +2161,7 @@ export class CadViewportEngine {
       const point=this.snapInput?.key===key?this.snapInput.hit.point:hit.point;
       const candidates=exactSnapCandidates(support.descriptor,support.snapHints,group.matrixWorld,point,frame);
       const pixels=(position:THREE.Vector3)=>{
-        const a=position.clone().project(this.camera),b=point.clone().project(this.camera),metrics=viewportMetrics(this.renderer);
+        const a=position.clone().project(this.camera),b=point.clone().project(this.camera),metrics=viewportMetrics(this.renderer,this.paneSurface);
         return Math.hypot((a.x-b.x)*metrics.cssWidth/2,(a.y-b.y)*metrics.cssHeight/2);
       };
       const locked=this.snapLock?.key===key?this.snapLock:undefined;
@@ -2423,6 +2457,12 @@ export class CadViewportEngine {
     this.scene.environment = null;
     this.studioEnvironment.dispose();
     this.renderer.dispose();
+    this.renderer.domElement.removeEventListener("pointerdown",this.routePane,true);
+    this.renderer.domElement.removeEventListener("pointermove",this.routePane,true);
+    this.renderer.domElement.removeEventListener("pointerup",this.routePane,true);
+    this.renderer.domElement.removeEventListener("pointercancel",this.routePane,true);
+
+    this.paneSurface.remove();
     this.renderer.domElement.remove();
   }
 
@@ -2966,7 +3006,7 @@ export class CadViewportEngine {
 
   private addDatumAxis(axis: DatumAxis, parent: THREE.Group, context?: SolidContext): void {
     const reference = makeDatumAxisReference(axis);
-    updateHighlightLineResolution(reference, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+    updateHighlightLineResolution(reference, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
     const pickLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(-0.65, 0, 0), new THREE.Vector3(1, 0, 0),
     ]), new THREE.LineBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
@@ -3001,7 +3041,7 @@ export class CadViewportEngine {
       const points=STANDARD_REFERENCE_RANGE.map(t=>new THREE.Vector3().fromArray(direction).multiplyScalar(t));
       const visibleLine = makeDatumReferenceLine(points, color);
       visibleLine.material.linewidth=1.5;
-      updateHighlightLineResolution(visibleLine, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+      updateHighlightLineResolution(visibleLine, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
       const pickLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
         new THREE.LineBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
       const selection = {
@@ -3096,7 +3136,7 @@ export class CadViewportEngine {
       } else if (primitive.kind === "POLYLINE") {
         geometry.dispose();
         object = makeSketchOverlayLine(points, color, 2.25, construction);
-        updateHighlightLineResolution(object, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+        updateHighlightLineResolution(object, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
       } else if (primitive.kind === "LINE_SEGMENTS") {
         object = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: CATIA_VISUAL_THEME.constraint, depthTest: false }));
       } else {
@@ -3264,13 +3304,13 @@ export class CadViewportEngine {
         if(sampled.length<2)continue;
         const positions=sampled.map((point)=>localToWorld(plane,point));
         object = makeSketchOverlayLine(positions, entityColor, entity.role === "CONSTRUCTION" ? SKETCH_ELEMENT_STYLE.constructionWidth : SKETCH_ELEMENT_STYLE.profileWidth, entity.role === "CONSTRUCTION");
-        updateHighlightLineResolution(object, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+        updateHighlightLineResolution(object, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
         object.renderOrder = entity.role === "CONSTRUCTION" ? SKETCH_FEEDBACK_ORDER.construction : SKETCH_FEEDBACK_ORDER.geometry;
         if (entity.kind === "SPLINE") {
           const controls=makeSplineControlFeedback(
             splineEditablePoints(entity).map(p => [p.x, p.y]), entity.mode ?? "FIT",
             point => localToWorld(plane, point), this.materials,
-            {width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight}, CATIA_VISUAL_THEME.vertex);
+            {width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight}, CATIA_VISUAL_THEME.vertex);
           Object.assign(controls.userData,{...entitySelection,sketchEntityOverlay:true});
           group.add(controls);
         }
@@ -3350,7 +3390,7 @@ export class CadViewportEngine {
         const sampled = sampleSketchEntity(entity);
         if (sampled.length >= 2) {
           object = makeSketchOverlayLine(sampled.map((point) => localToWorld(plane, point)), color, SKETCH_ELEMENT_STYLE.externalWidth, true);
-          updateHighlightLineResolution(object, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+          updateHighlightLineResolution(object, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
         }
       }
       if (object) {
@@ -3382,7 +3422,7 @@ export class CadViewportEngine {
       const issue = sketchAnnotationIssue(feature.sketch!.solve, constraint.id);
       const constraintGroup = makeSketchConstraintRenderable(this.displaySketchConstraint(documentId,feature.id,constraint), [...(feature.sketch?.entities ?? []), ...externalEntities],
         (point) => localToWorld(plane, point),
-        { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
+        { width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight },
         issue);
       if (constraintGroup.children.length === 0) continue;
       constraintGroup.userData = { ...constraintSelection, sketchAnnotation: constraint, sketchAnnotationIssue: issue };
@@ -3476,7 +3516,7 @@ export class CadViewportEngine {
     this.overlayEpoch++;
     context={...context,displayStageFeatureId:artifact.displayStageFeatureId??context.displayStageFeatureId};
     if(context.result&&triangleCount(artifact.mesh))color=CATIA_VISUAL_THEME.engineeringSurface;
-    const geometryLease = this.surfaceGeometries.acquire(artifact.mesh);
+    const geometryLease = this.surfaceGeometries.acquire(artifact.mesh,artifact.previousSurface);
     const geometry = geometryLease.geometry;
     geometry.userData.navigationFaceIds = artifact.mesh.buffers?.faceIds ?? artifact.mesh.faceIds;
     const group = new THREE.Group();
@@ -3593,7 +3633,7 @@ export class CadViewportEngine {
         }
       }
       if (reference) { placement.add(reference); this.helpers.add(placement); if(!preview.showFrame&&!preview.point)this.screenStableReferences.set(reference, preview.axis?DATUM_AXIS_PIXELS:DATUM_PLANE_PIXELS); this.datumPreviewGroup = placement; }
-      updateHighlightLineResolution(placement,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);
+      updateHighlightLineResolution(placement,this.paneSurface.clientWidth,this.paneSurface.clientHeight);
     }
     this.emitDebugState(); this.invalidate();
   }
@@ -3827,7 +3867,7 @@ export class CadViewportEngine {
         }
       });
       this.helpers.add(group);this.loftConnections=group;
-      updateHighlightLineResolution(group,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);
+      updateHighlightLineResolution(group,this.paneSurface.clientWidth,this.paneSurface.clientHeight);
     }
 
     this.preselect(null);
@@ -3872,7 +3912,7 @@ export class CadViewportEngine {
   }
   private selectSketchMarquee(from:SketchScreenPoint,to:SketchScreenPoint,additive:boolean):void {
     if(!this.sketchPlane||!this.activeSketchID||this.pendingVisualSnapshot||this.activeToolID!=="select")return;
-    this.camera.updateMatrixWorld();const metrics=viewportMetrics(this.renderer);
+    this.camera.updateMatrixWorld();const metrics=viewportMetrics(this.renderer,this.paneSurface);
     const selections=this.visibleSketchDeletionEntities().filter(entity=>{
       const selection=this.sketchEntitySelection(entity);
       if(!allowsSelectionInContext(this.captureSettings,selection,this.activeSketchID))return false;
@@ -3894,11 +3934,11 @@ export class CadViewportEngine {
   private hitTest(x: number, y: number, captureManipulatorAnchor = false): Selection {
     if (this.pendingVisualSnapshot) return null;
     this.updateScreenStableReferences();
-    const metrics = viewportMetrics(this.renderer);
+    const metrics = viewportMetrics(this.renderer,this.paneSurface);
     updateScreenLines(this.scene, this.camera, metrics.cssWidth, metrics.cssHeight);
     this.updatePointer(x, y);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const worldPerPixel = worldUnitsPerCssPixel(this.camera, this.navigation.target, viewportMetrics(this.renderer));
+    const worldPerPixel = worldUnitsPerCssPixel(this.camera, this.navigation.target, viewportMetrics(this.renderer,this.paneSurface));
     this.raycaster.params.Line = { threshold: worldPerPixel * 5 };
     this.raycaster.params.Points = { threshold: worldPerPixel * 7 };
     this.datumAxisPickToleranceWorld = worldPerPixel * 1.75;
@@ -3925,6 +3965,7 @@ export class CadViewportEngine {
     // Aggregate fields rank history only within 0.0001 CSS pixels of depth.
     // Keep the normal 5-pixel topology band for all other command fields.
     const hit = this.selectionIndex.pickWithIntersection(this.raycaster, (selection) =>
+      this.detailFocused&&this.partition&&!within(selection.occurrencePath,this.partition.path.canonical)?false:
       this.featureSelection ? !!featureSelectionHit(selection, this.featureSelection) :
       this.activeToolID === "sketch.project"
         ? isExternalProjectionSource(selection, projectionScope) && allowsSelection(this.captureSettings, selection)
@@ -4002,7 +4043,7 @@ export class CadViewportEngine {
     const previewConstraint = { ...this.dimensionDrag.constraint, labelPosition: { x: position[0], y: position[1] } };
     this.referencePreview = makeSketchConstraintRenderable(previewConstraint, sketchReferenceEntities(feature),
       (point) => localToWorld(this.sketchPlane!, point),
-      { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight }, undefined, true);
+      { width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight }, undefined, true);
     this.scene.add(this.referencePreview); this.invalidate();
   }
 
@@ -4020,7 +4061,7 @@ export class CadViewportEngine {
         if (center) useUIPreferences.getState().setSketchLabelPosition(view.document.id,feature.id,drag.constraint.id,
           {x:center[0],y:center[1]},this.sketchLabelAnchor(feature.id,drag.constraint));
         const issue = sketchAnnotationIssue(feature.sketch.solve, drag.constraint.id);
-        const replacement=makeSketchConstraintRenderable(this.displaySketchConstraint(view.document.id,feature.id,drag.constraint),entities,point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},issue);
+        const replacement=makeSketchConstraintRenderable(this.displaySketchConstraint(view.document.id,feature.id,drag.constraint),entities,point=>localToWorld(this.sketchPlane!,point),{width:this.paneSurface.clientWidth,height:this.paneSurface.clientHeight},issue);
         replacement.userData={...drag.selection,sketchAnnotation:drag.constraint,sketchAnnotationIssue:issue};
         const related=this.selectionIndex.objectsFor(drag.selection).filter(object=>object!==drag.root);
         if(drag.root)this.selectionIndex.unregister(drag.selection,drag.root);
@@ -4185,7 +4226,7 @@ export class CadViewportEngine {
     if (!overlay) return;
     overlay.userData.cadTopologyOverlay = true;
     overlay.renderOrder = layer === "selected" ? 102 : 101;
-    updateHighlightLineResolution(overlay, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+    updateHighlightLineResolution(overlay, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
     binding.group.add(overlay);
     (layer === "selected" ? this.selectedOverlays : this.preselectedOverlays).push(overlay);
   }
@@ -4205,13 +4246,13 @@ export class CadViewportEngine {
     const snapEntities = this.visibleSketchReferenceEntities().filter(entity=>entity.id!==excludedEntityId);
     const screen = (local: Vec2) => {
       const projected = localToWorld(this.sketchPlane!, local).project(this.camera);
-      return [(projected.x + 1) * this.renderer.domElement.clientWidth / 2,
-        (1 - projected.y) * this.renderer.domElement.clientHeight / 2] as Vec2;
+      return [(projected.x + 1) * this.paneSurface.clientWidth / 2,
+        (1 - projected.y) * this.paneSurface.clientHeight / 2] as Vec2;
     };
     const first = screen(raw), second = screen([raw[0] + 1, raw[1]]);
     const pixelsPerUnit = Math.max(Math.hypot(second[0] - first[0], second[1] - first[1]), 1.0e-6);
     let snap = this.captureSettings.enabled
-      ? resolveSketchSnap(raw, snapEntities, pixelsPerUnit, geometryOnly || !this.captureSettings.sketch.includes("GRID") ? 1 : adaptiveGridSpacing(this.camera, this.renderer.domElement.clientHeight,localToWorld(this.sketchPlane!,[0,0])),
+      ? resolveSketchSnap(raw, snapEntities, pixelsPerUnit, geometryOnly || !this.captureSettings.sketch.includes("GRID") ? 1 : adaptiveGridSpacing(this.camera, this.paneSurface.clientHeight,localToWorld(this.sketchPlane!,[0,0])),
         SKETCH_INPUT_POLICY.snapThresholdPixels, geometryOnly?this.captureSettings.sketch.filter(kind=>kind!=="GRID"&&kind!=="ORIGIN"&&kind!=="AXIS"):this.captureSettings.sketch, screen, geometryOnly?[]:this.sketchDraftPoints) : undefined;
     this.intersectionTicket = "";
     if (this.captureSettings.enabled && this.captureSettings.sketch.includes("INTERSECTION")
@@ -4242,14 +4283,14 @@ export class CadViewportEngine {
   private exactIntersectionsNear(raw:Vec2,required:readonly string[]=[],onReady=()=>{this.invalidate()},excludedEntityId?:string,skipStraightPairs=false){
     const view=this.sketchView();if(!view||!this.activeSketchID||!this.sketchPlane||!this.callbacks.sketchIntersections)return [];
     const sketchId=this.activeSketchID,versionId=view.document.versionId,documentId=view.document.id;
-    const project=(p:Vec2):Vec2=>{const v=localToWorld(this.sketchPlane!,p).project(this.camera);return[(v.x+1)*this.renderer.domElement.clientWidth/2,(1-v.y)*this.renderer.domElement.clientHeight/2]};
+    const project=(p:Vec2):Vec2=>{const v=localToWorld(this.sketchPlane!,p).project(this.camera);return[(v.x+1)*this.paneSurface.clientWidth/2,(1-v.y)*this.paneSurface.clientHeight/2]};
     return this.sketchIntersections.near(`${documentId}/${versionId}/${sketchId}/${this.editContext?.occurrencePath??""}`,versionId,sketchId,raw,this.visibleSketchReferenceEntities().filter(e=>e.id!==excludedEntityId),project,(entityIds,signal)=>this.callbacks.sketchIntersections!(documentId,{versionId,sketchId,entityIds},signal),onReady,required,skipStraightPairs);
   }
   private showSnapPreview(snap: SketchSnapResult, entities = this.visibleSketchReferenceEntities()): void {
     if (!this.sketchPlane) return;
     this.snapHint ??= new SketchSnapHint();
-    this.snapHint.show(this.host, snap, localToWorld(this.sketchPlane, snap.point), entities);
-    this.snapHint.update(this.camera,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);
+    this.snapHint.show(this.paneSurface, snap, localToWorld(this.sketchPlane, snap.point), entities);
+    this.snapHint.update(this.camera,this.paneSurface.clientWidth,this.paneSurface.clientHeight);
   }
 
   private clearSnapPreview(): void {
@@ -4259,8 +4300,8 @@ export class CadViewportEngine {
   }
 
   private updatePointer(x: number, y: number): void {
-    const width = Math.max(this.renderer.domElement.clientWidth, 1);
-    const height = Math.max(this.renderer.domElement.clientHeight, 1);
+    const width = Math.max(this.paneSurface.clientWidth, 1);
+    const height = Math.max(this.paneSurface.clientHeight, 1);
     this.pointer.set((x / width) * 2 - 1, -(y / height) * 2 + 1);
   }
 
@@ -4270,7 +4311,7 @@ export class CadViewportEngine {
     const points = localPoints.map((point) => localToWorld(plane, point));
     const group=new THREE.Group();
     const line = makeSketchOverlayLine(points,CATIA_VISUAL_THEME.preview,2.5);
-    updateHighlightLineResolution(line,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);
+    updateHighlightLineResolution(line,this.paneSurface.clientWidth,this.paneSurface.clientHeight);
     line.renderOrder=SKETCH_FEEDBACK_ORDER.preview;group.add(line);this.preview=group;this.attachSketchPreview(group);
     this.invalidate();
   }
@@ -4292,16 +4333,16 @@ export class CadViewportEngine {
       const points=sampleSketchEntity(entity).map(point=>localToWorld(this.sketchPlane!,point));if(!points.length)continue;
       const line=points.length===1?new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),this.materials.point(color,12,false)):makeSketchOverlayLine(points,color,dashed?4:2.75,dashed);
       line.renderOrder=dashed?SKETCH_FEEDBACK_ORDER.trim:SKETCH_FEEDBACK_ORDER.preview;
-      updateHighlightLineResolution(line,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);group.add(line);
+      updateHighlightLineResolution(line,this.paneSurface.clientWidth,this.paneSurface.clientHeight);group.add(line);
       if (!dashed && entity.kind === "SPLINE") group.add(makeSplineControlFeedback(
         splineEditablePoints(entity).map(p => [p.x, p.y]), entity.mode ?? "FIT",
         point => localToWorld(this.sketchPlane!, point), this.materials,
-        {width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight}, color, SKETCH_FEEDBACK_ORDER.preview + 3));
+        {width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight}, color, SKETCH_FEEDBACK_ORDER.preview + 3));
     }};
     draw(candidate.entities,CATIA_VISUAL_THEME.preview,false);
     draw(candidate.hitEntities,0xe05252,true);
     (candidate.dimensions??[]).forEach((dimension,index)=>{
-      const renderable=makeSketchConstraintRenderable(dimension,[...candidate.entities,...candidate.dimensionEntities??[],...this.visibleSketchReferenceEntities()],point=>localToWorld(this.sketchPlane!,point),{width:this.renderer.domElement.clientWidth,height:this.renderer.domElement.clientHeight},undefined,true);
+      const renderable=makeSketchConstraintRenderable(dimension,[...candidate.entities,...candidate.dimensionEntities??[],...this.visibleSketchReferenceEntities()],point=>localToWorld(this.sketchPlane!,point),{width:this.paneSurface.clientWidth,height:this.paneSurface.clientHeight},undefined,true);
       renderable.traverse(child=>{if(child.userData.sketchDimensionLabel)child.userData.dimensionInputField=index;});group.add(renderable);
     });
     this.preview=group;this.attachSketchPreview(group);this.updateSketchParameterVisibility();this.invalidate();
@@ -4345,7 +4386,7 @@ export class CadViewportEngine {
       const origin = localToWorld(this.sketchPlane, [0, 0]);
       const direction = localToWorld(this.sketchPlane, reference.target === "SKETCH_X_AXIS" ? [1, 0] : [0, 1]).sub(origin);
       const line = makeSketchReferenceAxis(origin, direction, new THREE.Color(color), 4);
-      updateHighlightLineResolution(line, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+      updateHighlightLineResolution(line, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
       return line;
     }
     const sketchView = this.sketchView();
@@ -4371,7 +4412,7 @@ export class CadViewportEngine {
     const sampled = sampleSketchEntity(entity);
     if (sampled.length < 2) return undefined;
     const line = makeOcclusionVisibleHighlightLine(sampled.map((point) => localToWorld(this.sketchPlane!, point)), color, 4);
-    updateHighlightLineResolution(line, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
+    updateHighlightLineResolution(line, this.paneSurface.clientWidth, this.paneSurface.clientHeight);
     return line;
   }
 
@@ -4408,7 +4449,7 @@ export class CadViewportEngine {
     };
     group.add(makeSketchConstraintRenderable(constraint, sketchReferenceEntities(feature),
       (point) => localToWorld(this.sketchPlane!, point),
-      { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight }, undefined, true));
+      { width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight }, undefined, true));
     this.referencePreview = group;
     this.attachSketchPreview(group);this.updateSketchParameterVisibility();
     this.invalidate();
@@ -4456,8 +4497,8 @@ export class CadViewportEngine {
       },
       showSketchManipulator:(origin,mode,changed)=>this.showSketchManipulator(origin,mode,changed),
       clearSketchManipulator:()=>this.clearSketchManipulator(),
-      sketchManipulatorPointerDown:(id,x,y)=>{this.sketchManipulator?.updateScale(this.camera,viewportMetrics(this.renderer));return this.sketchManipulator?.pointerDown(id,x,y,this.camera,this.renderer.domElement)??false;},
-      sketchManipulatorPointerMove:(id,x,y)=>this.sketchManipulator?.pointerMove(id,x,y,this.camera,this.renderer.domElement)??false,
+      sketchManipulatorPointerDown:(id,x,y)=>{this.sketchManipulator?.updateScale(this.camera,viewportMetrics(this.renderer,this.paneSurface));return this.sketchManipulator?.pointerDown(id,x,y,this.camera,this.paneSurface)??false;},
+      sketchManipulatorPointerMove:(id,x,y)=>this.sketchManipulator?.pointerMove(id,x,y,this.camera,this.paneSurface)??false,
       sketchManipulatorPointerUp:(id,commit)=>this.sketchManipulator?.pointerUp(id,commit)??false,
       reportPreviewFailure:error=>this.callbacks.operationFailed?.(error),
       reportSketchFailure:(message,unknown)=>{if(this.sketchCommandState)this.setSketchCommandState({...this.sketchCommandState,error:message,phase:unknown?"unknown":"failed"});},
@@ -4516,7 +4557,7 @@ export class CadViewportEngine {
       showSplineControlPreview: (points, mode) => {
         if (!this.preview || !this.sketchPlane) return;
         this.preview.add(makeSplineControlFeedback(points, mode, point => localToWorld(this.sketchPlane!, point),
-          this.materials, {width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight},
+          this.materials, {width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight},
           CATIA_VISUAL_THEME.preview, SKETCH_FEEDBACK_ORDER.preview + 3));
         this.invalidate();
       },
@@ -4618,10 +4659,10 @@ export class CadViewportEngine {
           if(!points.length)continue;
           const primitive=entity.kind==="POINT"?new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),this.materials.sketchPoint(CATIA_VISUAL_THEME.preview)):
             makeSketchOverlayLine(points,CATIA_VISUAL_THEME.preview,2.75,entity.role==="CONSTRUCTION");
-          primitive.renderOrder=SKETCH_FEEDBACK_ORDER.preview;updateHighlightLineResolution(primitive,this.renderer.domElement.clientWidth,this.renderer.domElement.clientHeight);group.add(primitive);
+          primitive.renderOrder=SKETCH_FEEDBACK_ORDER.preview;updateHighlightLineResolution(primitive,this.paneSurface.clientWidth,this.paneSurface.clientHeight);group.add(primitive);
           if (entity.kind === "SPLINE") group.add(makeSplineControlFeedback(
             splineEditablePoints(entity).map(p => [p.x, p.y]), entity.mode ?? "FIT", point => localToWorld(this.sketchPlane!, point),
-            this.materials, {width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight},
+            this.materials, {width: this.paneSurface.clientWidth, height: this.paneSurface.clientHeight},
             CATIA_VISUAL_THEME.preview, SKETCH_FEEDBACK_ORDER.preview + 3));
         }
         this.preview=group;this.attachSketchPreview(group);this.invalidate();
@@ -4639,15 +4680,15 @@ export class CadViewportEngine {
       projectSketchPoint:point=>{
         if(!this.sketchPlane)return undefined;
         const p=localToWorld(this.sketchPlane,point).project(this.camera);
-        return [(p.x+1)*this.renderer.domElement.clientWidth/2,(1-p.y)*this.renderer.domElement.clientHeight/2];
+        return [(p.x+1)*this.paneSurface.clientWidth/2,(1-p.y)*this.paneSurface.clientHeight/2];
       },
       requestAssemblyConstraint: (kind, references,members) => this.callbacks.assemblyConstraintRequested(kind, references,members),
       moveManipulatorPointerDown: (pointerId, x, y) => {
-        const handled=!this.moveFinalization&&!this.moveCommitPending&&!this.moveInteraction.hasUncommittedFinal&&this.moveManipulator.pointerDown(pointerId, x, y, this.camera, this.renderer.domElement);
+        const handled=!this.moveFinalization&&!this.moveCommitPending&&!this.moveInteraction.hasUncommittedFinal&&this.moveManipulator.pointerDown(pointerId, x, y, this.camera, this.paneSurface);
         if(handled)this.preselect(null,true); // pivot drags do not start a solve session
         return handled;
       },
-      moveManipulatorPointerMove: (pointerId, x, y) => this.moveManipulator.pointerMove(pointerId, x, y, this.camera, this.renderer.domElement),
+      moveManipulatorPointerMove: (pointerId, x, y) => this.moveManipulator.pointerMove(pointerId, x, y, this.camera, this.paneSurface),
       moveManipulatorPointerUp: (pointerId, commit) => {
         this.manipulatorSnapCache.cancelPending();this.snapInput=undefined;
         const handled=this.moveManipulator.pointerUp(pointerId,commit);
@@ -4660,8 +4701,8 @@ export class CadViewportEngine {
   private sketchReferenceAt(x: number, y: number, kind: SketchReferencePickKind, retained?: SketchGeometryRef,allowed?:(reference:SketchGeometryRef)=>boolean) {
     const sketchView = this.sketchView();
     if (!this.sketchPlane || !sketchView) return null;
-    const width = Math.max(this.renderer.domElement.clientWidth, 1);
-    const height = Math.max(this.renderer.domElement.clientHeight, 1);
+    const width = Math.max(this.paneSurface.clientWidth, 1);
+    const height = Math.max(this.paneSurface.clientHeight, 1);
     const screen = (point: Vec2) => {
       const projected = localToWorld(this.sketchPlane!, point).project(this.camera);
       return { x: (projected.x + 1) * width / 2, y: (1 - projected.y) * height / 2 };
@@ -4705,8 +4746,8 @@ export class CadViewportEngine {
     this.navigationHUD.update(
       snapshot,
       this.camera,
-      this.renderer.domElement.clientWidth,
-      this.renderer.domElement.clientHeight,
+      this.paneSurface.clientWidth,
+      this.paneSurface.clientHeight,
       sceneBackgroundIsLight(this.sceneSettings),
     );
   }
@@ -4739,7 +4780,9 @@ export class CadViewportEngine {
   }
 
   private fittedView(camera=this.camera.clone(),target=this.navigation.target.clone()):SavedView {
+    const restore=this.detailFocused?this.isolateDetail():undefined;
     const box = this.visibleContentBounds();
+    restore?.();
     if (box.isEmpty()||box.getSize(new THREE.Vector3()).length()<1e-9) box.setFromCenterAndSize(box.isEmpty()?new THREE.Vector3():box.getCenter(new THREE.Vector3()), new THREE.Vector3(180, 180, 100));
     if(camera instanceof THREE.PerspectiveCamera)fitPerspectiveView(camera,target,box);
     else fitOrthographicView(camera,target,box);
@@ -4755,18 +4798,22 @@ export class CadViewportEngine {
   }
 
   private captureDocumentView(): void {
-    if (this.view && this.documentSessions) this.documentSessions.write(this.view.document.id, documentCameraState,
-      captureDocumentCamera(this.camera, this.navigation.target, this.sketchReturnView));
+    if (!this.view || !this.documentSessions)return;
+    const id=this.view.document.id,main=this.detailFocused?this.otherPane:undefined;
+    this.documentSessions.write(id,documentCameraState,captureDocumentCamera(main?.camera??this.camera,main?.target??this.navigation.target,this.detailFocused?undefined:this.sketchReturnView));
+    if(this.partition&&this.otherPane){
+      const peer=this.detailFocused?undefined:this.otherPane;
+      this.documentSessions.write(id,detailCamera,{path:this.partition.path.canonical,documentId:this.partition.documentId,camera:captureDocumentCamera(peer?.camera??this.camera,peer?.target??this.navigation.target)});
+    }
   }
-
   captureMotionViewpoint():import('../cad/assembly/motion-study').MotionViewpoint {
-    const canonical=convertProjection(this.camera,this.navigation.target,"ORTHOGRAPHIC",this.renderer.domElement.clientWidth/Math.max(1,this.renderer.domElement.clientHeight));
+    const canonical=convertProjection(this.camera,this.navigation.target,"ORTHOGRAPHIC",this.paneSurface.clientWidth/Math.max(1,this.paneSurface.clientHeight));
     const {sketchReturn:_,projection:__,fov:___,...state}=captureDocumentCamera(canonical,this.navigation.target);
     return state;
   }
   previewMotionViewpoint(state:import('../cad/assembly/motion-study').MotionViewpoint):void {
     this.viewTransition.cancel();
-    restoreDocumentCamera(this.camera,this.navigation.target,state,this.renderer.domElement.clientWidth/Math.max(1,this.renderer.domElement.clientHeight));
+    restoreDocumentCamera(this.camera,this.navigation.target,state,this.paneSurface.clientWidth/Math.max(1,this.paneSurface.clientHeight));
     this.navigation.syncCamera(false);this.invalidate();
   }
 
@@ -4791,18 +4838,299 @@ export class CadViewportEngine {
     if(this.profileRegionOverlay?.visible)bounds.union(new THREE.Box3().setFromObject(this.profileRegionOverlay));
     if(this.repairComparisonGroup?.visible)bounds.union(new THREE.Box3().setFromObject(this.repairComparisonGroup));
     if(this.camera instanceof THREE.PerspectiveCamera)updatePerspectiveClipping(this.camera,this.navigation.target,bounds,()=>{
-      const canvas=this.renderer.domElement;
+      const canvas=this.paneSurface;
       const hit=this.navigationPicker.pickSurface(canvas.clientWidth/2,canvas.clientHeight/2);
       return hit?.point.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3()));
     });
     else updateOrthographicClipping(this.camera, bounds);
   }
 
+  // The canvas is shared. The overlay surface supplies CSS metrics to tools
+  // that expect a local viewport, including the manipulator drag plane.
+  private readonly overlaySurface = document.createElement("div");
+  private get paneSurface() {
+    return this.overlaySurface ?? this.renderer.domElement;
+  }
+  private partition?: DetailPane;
+  private detailFocused = false;
+  private otherPane?: { camera: CadCamera; target: THREE.Vector3 };
+  private detailLease?: () => void;
+  private detailPose?: THREE.Matrix4;
+  // Keep the camera relative to the observed root while retaining the exact
+  // host-space transforms for picking, measurements and downstream commands.
+  private occurrencePose() {
+    const path = this.partition?.path.canonical;
+    if (!path) return;
+    const top = this.instanceGroups.get(path.split("/")[0]);
+    if (!top) return;
+    top.updateWorldMatrix(true, false);
+    if (!path.includes("/")) return top.matrixWorld.clone();
+    const local = top.children.find((o) => o.userData.occurrencePath === path);
+    if (local) {
+      local.updateWorldMatrix(true, false);
+      return local.matrixWorld.clone();
+    }
+    const scope = this.view?.referenceDisplayScopes?.find((s) => s.instancePath.canonical === path);
+    if (scope)
+      return new THREE.Matrix4().compose(
+        new THREE.Vector3().fromArray(scope.translation),
+        new THREE.Quaternion().fromArray(scope.rotation),
+        new THREE.Vector3(1, 1, 1),
+      );
+  }
+  private followDetail() {
+    if (!this.otherPane) return;
+    const pose = this.occurrencePose();
+    if (!pose) return;
+    if (this.detailPose && !pose.equals(this.detailPose)) {
+      if (this.detailFocused) {
+        followOccurrence(this.camera, this.navigation.target, this.detailPose, pose);
+        this.navigation.syncCamera(false);
+      } else followOccurrence(this.otherPane.camera, this.otherPane.target, this.detailPose, pose);
+    }
+    this.detailPose = pose;
+  }
+  private paneRectangle(detail = this.detailFocused) {
+    return paneRect(
+      Math.max(1, this.host.clientWidth),
+      Math.max(1, this.host.clientHeight),
+      this.partition,
+      detail,
+    );
+  }
+  private syncPaneSize() {
+    const rect = this.paneRectangle();
+    Object.assign(this.paneSurface.style, {
+      position: "absolute",
+      pointerEvents: "none",
+      overflow: "hidden",
+      left: rect.x + "px",
+      top: rect.y + "px",
+      width: rect.clientWidth + "px",
+      height: rect.clientHeight + "px",
+    });
+    resizeCamera(this.camera, rect.clientWidth / rect.clientHeight);
+    if (this.otherPane) {
+      const peer = this.paneRectangle(!this.detailFocused);
+      resizeCamera(this.otherPane.camera, peer.clientWidth / peer.clientHeight);
+    }
+    this.renderer.domElement.dataset.pane = this.detailFocused ? "detail" : "main";
+    this.updateNavigationHUD();
+    this.invalidate();
+  }
+  private detailRoots() {
+    const root = this.partition?.path.canonical;
+    if (!root) return this.content.children;
+    const group = this.instanceGroups.get(root.split("/")[0]);
+    return group?.visible ? group.children.filter((c) => within(c.userData.occurrencePath, root)) : [];
+  }
+  private isolateDetail() {
+    const root = this.partition?.path.canonical;
+    const hidden: THREE.Object3D[] = [];
+    if (root) {
+      const top = this.instanceGroups.get(root.split("/")[0]);
+      const hide = (o: THREE.Object3D) => {
+        if (o.visible) {
+          o.visible = false;
+          hidden.push(o);
+        }
+      };
+      for (const group of this.content.children) if (group !== top) hide(group);
+      for (const child of top?.children ?? []) if (!within(child.userData.occurrencePath, root)) hide(child);
+      if (!within(this.editContext?.occurrencePath, root)) {
+        hide(this.helpers);
+        hide(this.sketchContext);
+        if (this.commandPreview) hide(this.commandPreview);
+        for (const preview of [this.sketchPreviewLayer, this.preview, this.referencePreview, this.referenceHover, this.dimensionDefinitionPreview]) {
+          if (preview) hide(preview);
+        }
+        for (const overlay of [...this.selectedOverlays, ...this.preselectedOverlays])
+          if (overlay.parent === this.scene) hide(overlay);
+      }
+    }
+    return () => {
+      for (const group of hidden) group.visible = true;
+    };
+  }
+  private renewDetail() {
+    const pane = this.partition,
+      view = this.view;
+    if (!pane || !view || view.document.id !== pane.path.rootDocumentId) return;
+    const path = pane.path.canonical;
+    const members = view.resolvedInstances?.filter((r) => within(r.occurrencePath, path)) ?? [];
+    const keys = new Set(members.map((r) => r.geometryKey));
+    const lease = this.visuals.acquire([view], (artifact) => keys.has(artifact.geometryKey));
+    this.detailLease?.();
+    this.detailLease = lease;
+    if (this.otherPane) return;
+    const camera = this.camera.clone(),
+      target = new THREE.Vector3(),
+      rect = this.paneRectangle(true);
+    resizeCamera(camera, rect.clientWidth / rect.clientHeight);
+    this.detailPose = this.occurrencePose();
+    const saved = this.documentSessions?.read(view.document.id, detailCamera);
+    if (saved?.path === path && saved.documentId === pane.documentId) {
+      restoreDocumentCamera(camera, target, saved.camera, rect.clientWidth / rect.clientHeight);
+    } else {
+      const restore = this.isolateDetail();
+      try {
+        standardView(camera, target, "ISO");
+        if (this.detailPose) orientInOccurrence(camera, target, this.detailPose);
+        this.fittedView(camera, target);
+      } finally {
+        restore();
+      }
+    }
+    this.otherPane = { camera, target };
+    if (pane.maximized) this.focusDetail(true);
+  }
+  setPartition(pane?: DetailPane) {
+    const previous = this.partition;
+    if (previous === pane) return;
+    this.input.cancelCapturedGesture();
+    this.finishPeerNavigation();
+    if (!pane || previous?.documentId !== pane.documentId || !previous || !matchesPath(previous.path, pane.path)) {
+      if (this.activeSketchID && this.detailFocused && this.otherPane)
+        this.sketchReturnView = saveView(this.otherPane.camera, this.otherPane.target);
+      this.focusDetail(false);
+      this.detailPose = undefined;
+      this.detailLease?.();
+      this.detailLease = undefined;
+      this.otherPane = undefined;
+    }
+    this.partition = pane;
+    if (pane && !this.otherPane) this.renewDetail();
+    if (pane?.maximized) this.focusDetail(true);
+    this.syncPaneSize();
+  }
+  focusDetail(detail: boolean) {
+    if (!this.otherPane || this.detailFocused === detail) return;
+    this.viewTransition.cancel();
+    this.navigation.cancel();
+    const { camera, target } = this.otherPane;
+    this.otherPane = { camera: this.camera, target: this.navigation.target.clone() };
+    this.camera = camera;
+    this.navigation.target.copy(target);
+    this.detailFocused = detail;
+    this.navigation.setCamera(camera);
+    this.viewTransition.setCamera(camera);
+    this.navigation.syncCamera(false);
+    this.syncPaneSize();
+    this.preselect(null, true);
+  }
+  private returnAfterNavigation?: boolean;
+  private ignoredPointer?: number;
+  private finishPeerNavigation() {
+    const previous = this.returnAfterNavigation;
+    this.returnAfterNavigation = undefined;
+    if (previous !== undefined && !this.disposed) this.focusDetail(previous);
+  }
+  private routePane = (event: PointerEvent | WheelEvent) => {
+    // A rejected press must not synthesize a new down when the pointer
+    // crosses the divider, or deliver an unmatched release to a tool.
+    if ("pointerId" in event && this.ignoredPointer === event.pointerId) {
+      if (event.type === "pointerdown" || (event.type === "pointermove" && !event.buttons))
+        this.ignoredPointer = undefined;
+      else {
+        if (!event.buttons) this.ignoredPointer = undefined;
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+    if (event.type === "pointerup" || event.type === "pointercancel") return;
+    if (!this.partition || !this.otherPane) return;
+    if ("pointerId" in event && this.renderer.domElement.hasPointerCapture(event.pointerId)) return;
+    const bounds = this.renderer.domElement.getBoundingClientRect(),
+      rect = this.paneRectangle(true);
+    const detail = event.clientX - bounds.left >= rect.x && event.clientY - bounds.top >= rect.y;
+    if (detail === this.detailFocused) return;
+    const owned = !!this.activeSketchID || this.activeToolID !== "select" || !!this.featureSelection;
+    if (
+      event.type === "pointermove" ||
+      this.navigation.activeAction !== "none" ||
+      this.moveManipulator.isDragging() ||
+      (event.type === "pointerdown" && owned && event.button !== 1)
+    ) {
+      if (event.type === "pointerdown" && "pointerId" in event) this.ignoredPointer = event.pointerId;
+      event.stopImmediatePropagation();
+      return;
+    }
+    // A middle-button navigation gesture can borrow the other camera.
+    // The command keeps its original pane after release, cancel or blur.
+    if (event.type === "pointerdown" && owned) this.returnAfterNavigation = this.detailFocused;
+    this.focusDetail(detail);
+  };
+  private setPaneScissor(detail: boolean) {
+    const r = this.paneRectangle(detail),
+      bottom = this.host.clientHeight - r.y - r.clientHeight;
+    this.renderer.setViewport(r.x, bottom, r.clientWidth, r.clientHeight);
+    this.renderer.setScissor(r.x, bottom, r.clientWidth, r.clientHeight);
+    this.renderer.setScissorTest(true);
+    return r;
+  }
+  private drawOtherPane() {
+    const peer = this.otherPane;
+    if (!peer || this.partition?.maximized) return;
+    const detail = !this.detailFocused;
+    const { clientWidth: w, clientHeight: h } = this.setPaneScissor(detail);
+    const restore = detail ? this.isolateDetail() : undefined;
+    const camera = peer.camera;
+    const decorations = [this.groundGrid.object, this.worldGrid.object, this.sketchGrid.object].filter(
+      (x) => x.visible,
+    );
+    for (const o of decorations) o.visible = false;
+    try {
+      const box = this.visibleContentBounds();
+      if (!box.isEmpty()) {
+        if (camera instanceof THREE.PerspectiveCamera) updatePerspectiveClipping(camera, peer.target, box);
+        else updateOrthographicClipping(camera, box);
+      }
+      // Camera-dependent geometry and the directional shadow map must agree
+      // with this pane's visible occurrence set, even when it has no focus.
+      this.updateScreenStableReferences(camera, {
+        cssWidth: w, cssHeight: h, devicePixelRatio: this.renderer.getPixelRatio(),
+      });
+      this.scene.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      this.scenePresentation.prepareShadows(camera);
+      updateScreenLines(this.scene, camera, w, h);
+      for (const root of [...this.selectedOverlays, ...this.preselectedOverlays])
+        root.traverse((o) => o.userData.cadUpdateContour?.(camera));
+      this.materials.surfaceDepth.render(
+        this.renderer,
+        this.scene,
+        camera,
+        this.sceneSettings.ambientOcclusion && !this.sketchPlane && this.solidDisplay.mode === "shaded",
+        this.sceneSettings.aoIntensity,
+        true,
+      );
+      this.renderer.clear(true, true, true);
+      this.background.render(this.renderer);
+      this.renderer.clearDepth();
+      this.renderer.render(this.scene, camera);
+    } finally {
+      for (const o of decorations) o.visible = true;
+      restore?.();
+    }
+  }
+  viewportStatistics() {
+    const surfaces = new Set([...this.solidBindings.values()].map((v) => v.mesh.geometry));
+    return {
+      ...this.visuals.statistics(),
+      panes: this.otherPane ? 2 : 1,
+      active: this.detailFocused ? "detail" : "main",
+      surfaces: surfaces.size,
+      bvh: new Set([...surfaces].map((g) => g.boundsTree).filter(Boolean)).size,
+      gpuGeometries: this.renderer.info.memory.geometries,
+      current: captureDocumentCamera(this.camera, this.navigation.target),
+      other: this.otherPane && captureDocumentCamera(this.otherPane.camera, this.otherPane.target),
+    };
+  }
   private resize(): void {
     const width = Math.max(this.host.clientWidth, 1);
     const height = Math.max(this.host.clientHeight, 1);
     this.renderer.setSize(width, height, false);
-    resizeCamera(this.camera,width/height);
+    this.syncPaneSize();
     for (const overlay of [...this.preselectedOverlays, ...this.selectedOverlays]) {
       updateHighlightLineResolution(overlay, width, height);
     }
@@ -4838,7 +5166,7 @@ export class CadViewportEngine {
     this.helpers.traverseVisible(object=>{
       if(object.userData.kind==='reference-point')bounds.expandByPoint(object.getWorldPosition(new THREE.Vector3()));
     });
-    if (this.commandPreview) bounds.union(new THREE.Box3().setFromObject(this.commandPreview));
+    if (this.commandPreview?.visible) bounds.union(new THREE.Box3().setFromObject(this.commandPreview));
     return bounds;
   }
 
@@ -4891,13 +5219,18 @@ export class CadViewportEngine {
         if(this.analysisMechanism&&!this.matchesAnalysisPoses(this.analysisMechanism.poses??{})){this.analysisMechanism=undefined;if(this.view)this.addAssemblyConstraintMarkers(this.view);}
         if(this.staticInterferenceReport&&!this.staticInterferenceCompatible(this.staticInterferenceReport))this.showStaticInterference();
         if(this.motionPresentation?.configurationPoses&&!this.matchesAnalysisPoses(this.motionPresentation.configurationPoses))this.showRemainingMotion();
+        this.followDetail();
+        this.drawOtherPane();
+        if(this.otherPane)this.setPaneScissor(this.detailFocused);
+        const restore=this.detailFocused?this.isolateDetail():undefined;
+        try{
         this.updateNavigationHUD();
         if(this.sectionRequested){const s=this.sectionRequested,wanted=this.view?.document.id===s.documentId&&this.view.document.versionId===s.revisionId&&this.sectionSceneReady();if(Boolean(wanted)!==this.sectionManipulator?.root.visible)this.syncSectionEdit()}
-        this.sectionManipulator?.updateScale(viewportMetrics(this.renderer));
-        this.moveManipulator.updateScale(this.camera, viewportMetrics(this.renderer));
-        this.sketchManipulator?.updateScale(this.camera,viewportMetrics(this.renderer));
+        this.sectionManipulator?.updateScale(viewportMetrics(this.renderer,this.paneSurface));
+        this.moveManipulator.updateScale(this.camera, viewportMetrics(this.renderer,this.paneSurface));
+        this.sketchManipulator?.updateScale(this.camera,viewportMetrics(this.renderer,this.paneSurface));
         this.updateScreenStableReferences();
-        const metrics=viewportMetrics(this.renderer);
+        const metrics=viewportMetrics(this.renderer,this.paneSurface);
         this.renderMeasurements(metrics.cssWidth,metrics.cssHeight);
         updateScreenLines(this.scene, this.camera, metrics.cssWidth, metrics.cssHeight);
         this.updateSketchParameterAnchor();
@@ -4920,13 +5253,13 @@ export class CadViewportEngine {
             material.uniforms.uPointSize.value=material.userData.cssPointSize*metrics.devicePixelRatio;
         }
         this.sketchGrid.object.visible = false;
-        if (this.sketchPlane && this.gridVisibility.sketch) this.sketchGrid.update(this.camera, this.renderer.domElement.clientHeight, planeFrame(this.sketchPlane));
+        if (this.sketchPlane && this.gridVisibility.sketch) this.sketchGrid.update(this.camera, this.paneSurface.clientHeight, planeFrame(this.sketchPlane));
         this.renderer.clear(true, true, true);
         this.background.render(this.renderer);
         const sceneGrid=sceneGroundVisible(this.environment.visible,this.gridVisibility.scene,Boolean(this.sketchPlane));
         this.groundGrid.object.visible=false;this.worldGrid.object.visible=false;
-        if(sceneGrid&&this.sceneSettings.grid&&this.sceneSettings.groundMode!=="OFF")this.groundGrid.update(this.camera,this.renderer.domElement.clientHeight,this.groundFrame);
-        if(sceneGrid&&this.sceneSettings.worldGrid&&(this.sceneSettings.groundMode==="OFF"||this.groundHeight!==0||!this.sceneSettings.grid))this.worldGrid.update(this.camera,this.renderer.domElement.clientHeight);
+        if(sceneGrid&&this.sceneSettings.grid&&this.sceneSettings.groundMode!=="OFF")this.groundGrid.update(this.camera,this.paneSurface.clientHeight,this.groundFrame);
+        if(sceneGrid&&this.sceneSettings.worldGrid&&(this.sceneSettings.groundMode==="OFF"||this.groundHeight!==0||!this.sceneSettings.grid))this.worldGrid.update(this.camera,this.paneSurface.clientHeight);
         const footprint=this.groundFootprint;
         this.sceneGridDisplay={ground:this.groundGrid.object.visible,world:this.worldGrid.object.visible,sketch:this.sketchGrid.object.visible,height:this.groundHeight,center:footprint.center.toArray(),halfSize:footprint.halfSize,sketchGridColor:this.sketchColors.grid};
         const sceneMetrics={groundHeight:this.groundHeight,gridSpacing:this.sceneSettings.gridSpacing,modelGroundHeight:this.modelGroundHeight};
@@ -4944,6 +5277,10 @@ export class CadViewportEngine {
           this.renderer.render(this.analysisScene,this.camera);
         }
         this.navigationHUD.render(this.renderer);
+        }finally{
+          restore?.();
+          if(this.otherPane){this.renderer.setScissorTest(false);this.renderer.setViewport(0,0,this.host.clientWidth,this.host.clientHeight)}
+        }
         this.snapshots.captureFrame(this.renderer.domElement, this.host.querySelectorAll<SVGSVGElement>("svg.measurement-overlay"));
         if (this.viewTransition.active) this.invalidate();
       }
@@ -4959,16 +5296,19 @@ export class CadViewportEngine {
     this.callbacks.sketchCommandChanged?.(this.sketchCommandState);
   }
 
-  private updateScreenStableReferences(): void {
+  private updateScreenStableReferences(
+    camera = this.camera,
+    metrics?: ReturnType<typeof viewportMetrics>,
+  ): void {
     if (!this.screenStableReferences.size) return;
-    this.camera.updateMatrixWorld();
-    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+    camera.updateMatrixWorld();
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     this.scene.updateMatrixWorld(true);
-    const metrics = viewportMetrics(this.renderer);
+    metrics ??= viewportMetrics(this.renderer, this.paneSurface);
     const worldPosition = new THREE.Vector3();
     for (const [object, cssPixels] of this.screenStableReferences) {
       object.getWorldPosition(worldPosition);
-      const scale = worldUnitsPerCssPixel(this.camera, worldPosition, metrics) * cssPixels;
+      const scale = worldUnitsPerCssPixel(camera, worldPosition, metrics) * cssPixels;
       if (Number.isFinite(scale) && scale > 0) object.scale.setScalar(scale);
     }
     this.scene.updateMatrixWorld(true);

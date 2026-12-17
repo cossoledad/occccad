@@ -141,6 +141,32 @@ try {
   const { alignPoint, track, dynamicReadout } = await load("precision");
   const { planRelation, relationPoint, relationKinds } = await load("constraints");
   const { builtinCatalog } = await server.ssrLoadModule("/src/cad/command/workbench-catalog.ts");
+  {
+    const { CommandRegistry } = await server.ssrLoadModule("/src/cad/command/command-registry.ts");
+    const { documentCommandCatalog } = await server.ssrLoadModule("/src/cad/command/workbench-catalog.ts");
+    const catalog = documentCommandCatalog(builtinCatalog, true);
+    const registry = new CommandRegistry();
+    registry.registerMany(
+      catalog.commands.filter((c) => !registry.has(c.id)).map(({ id }) => ({ id, execute() {} })),
+    );
+    registry.configure(catalog, () => ({ canEdit: true }));
+    registry.setContext("sheet-a");
+    await registry.execute("drawing.line");
+    await registry.execute("drawing.fit");
+    assert.equal(registry.activeCommandId, "drawing.line");
+    registry.completeTool("select");
+    assert.equal(registry.activeCommandId, undefined);
+    await registry.execute("drawing.sheet");
+    registry.completeForm(true);
+    assert.equal(registry.activeCommandId, "drawing.sheet");
+    registry.completeForm(false);
+    assert.equal(registry.activeCommandId, undefined);
+    await registry.execute("drawing.rotate");
+    registry.setContext("sheet-b");
+    assert.equal(registry.activeCommandId, undefined);
+    for (const c of builtinCatalog.commands)
+      assert.notEqual(c.helpText.replace(/[.…。]+$/u, ""), c.name.replace(/[.…。]+$/u, ""), c.id);
+  }
   for (const kind of relationKinds) {
     const item = builtinCatalog.commands.find((c) => c.id === "drawing.constraint." + kind.toLowerCase());
     assert.equal(item?.repeatable, false, "activate before the first pick, without the double-click delay");
@@ -454,6 +480,43 @@ try {
       "20 (ISO)",
     );
     const { pickable, supports } = sheetGeometry(page, projections);
+    const { sourceChoices } = await load("picking");
+    const wall = (x, y, id = "wall") => ({
+      kind: "LINE",
+      points: [
+        { x, y: 6 },
+        { x: y, y: 6 },
+      ],
+      supportId: id,
+    });
+    const cavity = sheetGeometry(
+      { ...page, views: [front] },
+      new Map([
+        [
+          "FRONT",
+          {
+            supports: [wall(0, 12), wall(0, 12, "other")],
+            curves: [
+              wall(0, 4),
+              wall(8, 12),
+              { ...wall(4, 8), hidden: true, supportId: undefined, candidates: ["wall", "other"] },
+            ],
+          },
+        ],
+      ]),
+    );
+    assert.equal(cavity.supports.length, 2);
+    assert.equal(cavity.pickable.length, 4);
+    const seam = { x: 4, y: 6 };
+    assert.equal(dimensionSnap(cavity.pickable, seam, 0.01, true), undefined);
+    assert.equal(constraintSnap(cavity.pickable, seam, 0.01), undefined);
+    assert.equal(snapPoint(cavity.pickable, seam, 0.01)?.anchor, undefined);
+    assert.equal(dimensionSnap(cavity.pickable, { x: 12, y: 6 }, 0.01, true).role, "X_MAX");
+    assert.equal(
+      sourceChoices(cavity.pickable, { point: { x: 5, y: 6 }, entityId: cavity.supports[0].id, label: "" })
+        .choices.length,
+      2,
+    );
     const [one, two] = supports;
     assert.equal(projectionOwner(one.id), "a");
     assert.equal(projectionOwner(two.id), "b");

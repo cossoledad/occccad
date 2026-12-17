@@ -18,7 +18,6 @@ export type MeshData = {
   edgeProfile?: EdgeProfile;
   readonly contourIncidence?: import('./cad/rendering/mesh-contour-incidence').ContourIncidence;
   buffers?: {positions:Float32Array;indices:Uint32Array;normals?:Float32Array;faceIds:Uint32Array};
-  previousSurface?: WeakRef<MeshData>;
   normals?: Vec3[];
   vertices: Vec3[];
   triangles: [number, number, number][];

@@ -78,7 +78,7 @@ func dimensionSuggestions(part PartModel, p *PartProjection) []DrawingSuggestion
 		params[v.ParameterID] = v
 	}
 	curves := map[string][]ProjectionCurve{}
-	for _, c := range p.Curves {
+	for _, c := range p.measurementCurves() {
 		if c.SupportID == "" || c.Tangent {
 			continue
 		}

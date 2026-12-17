@@ -103,7 +103,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "form"
     },
     {
       "id": "drawing.edit",
@@ -118,7 +118,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "form"
     },
     {
       "id": "drawing.layers",
@@ -133,7 +133,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "form"
     },
     {
       "id": "drawing.project",
@@ -148,7 +148,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "form"
     },
     {
       "id": "drawing.line",
@@ -163,7 +163,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.rectangle",
@@ -178,7 +178,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.circle",
@@ -193,7 +193,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.arc",
@@ -208,7 +208,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.point",
@@ -223,7 +223,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.dimension",
@@ -238,7 +238,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.axis",
@@ -253,7 +253,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.bisector",
@@ -268,7 +268,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.pitch3",
@@ -283,7 +283,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.pitch2",
@@ -298,7 +298,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.mark",
@@ -313,7 +313,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.sharp",
@@ -328,7 +328,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.extract",
@@ -343,7 +343,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "form"
     },
     {
       "id": "drawing.constraint.horizontal",
@@ -358,7 +358,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.vertical",
@@ -373,7 +373,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.parallel",
@@ -388,7 +388,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.perpendicular",
@@ -403,7 +403,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.coincident",
@@ -418,7 +418,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.point_on_object",
@@ -433,7 +433,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.midpoint",
@@ -448,7 +448,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.concentric",
@@ -463,7 +463,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.equal",
@@ -478,7 +478,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.tangent",
@@ -493,7 +493,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.constraint.fixed",
@@ -508,7 +508,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.text",
@@ -523,7 +523,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "form"
     },
     {
       "id": "drawing.move",
@@ -538,7 +538,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.copy",
@@ -553,7 +553,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.rotate",
@@ -568,7 +568,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.mirror",
@@ -583,7 +583,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.stretch",
@@ -598,7 +598,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.offset",
@@ -613,7 +613,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.trim",
@@ -628,7 +628,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.extend",
@@ -643,7 +643,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "drawing.erase",
@@ -658,7 +658,7 @@
       "enabledWhen": {
         "all": []
       },
-      "implementation": "handler"
+      "implementation": "tool"
     },
     {
       "id": "tool.select",
@@ -4920,7 +4920,7 @@
     {
       "id": "edit.delete",
       "name": "删除",
-      "helpText": "删除",
+      "helpText": "删除所选对象并检查依赖",
       "iconKey": "delete",
       "repeatable": false,
       "visibleWhen": {
@@ -4982,7 +4982,7 @@
     {
       "id": "ui.command-search",
       "name": "搜索工具",
-      "helpText": "搜索工具",
+      "helpText": "按名称或用途查找命令",
       "iconKey": "command-search",
       "repeatable": false,
       "visibleWhen": {
@@ -4996,7 +4996,7 @@
     {
       "id": "ui.shortcut-help",
       "name": "快捷键",
-      "helpText": "快捷键",
+      "helpText": "查看当前工作台的键盘操作",
       "iconKey": "command-help",
       "repeatable": false,
       "visibleWhen": {
@@ -5053,6 +5053,20 @@
       },
       "labels": {
         "source": "打开来源"
+      }
+    },
+    {
+      "id": "tree.open-split",
+      "name": "在分屏中查看",
+      "helpText": "在当前装配中独立查看所选实例。",
+      "iconKey": "insert",
+      "repeatable": false,
+      "implementation": "handler",
+      "visibleWhen": {
+        "all": []
+      },
+      "enabledWhen": {
+        "all": []
       }
     },
     {
@@ -5835,7 +5849,7 @@
     {
       "id": "dmu.exit",
       "name": "退出机构",
-      "helpText": "退出机构",
+      "helpText": "返回装配编辑",
       "iconKey": "insert",
       "repeatable": false,
       "visibleWhen": {
@@ -5925,7 +5939,7 @@
     {
       "id": "assembly.section",
       "name": "切割",
-      "helpText": "切割",
+      "helpText": "选择剖切范围，拖动平面查看截面",
       "iconKey": "section",
       "repeatable": false,
       "visibleWhen": {
@@ -5959,7 +5973,7 @@
     {
       "id": "assembly.distance-band",
       "name": "距离和区域分析",
-      "helpText": "距离和区域分析",
+      "helpText": "检查零件间距和指定距离范围",
       "iconKey": "distance",
       "repeatable": false,
       "visibleWhen": {
@@ -6241,7 +6255,7 @@
     {
       "id": "geometry.line",
       "name": "直线",
-      "helpText": "直线",
+      "helpText": "指定端点或方向生成直线",
       "iconKey": "line",
       "repeatable": false,
       "implementation": "form",
@@ -6285,7 +6299,7 @@
     {
       "id": "geometry.circle",
       "name": "圆",
-      "helpText": "圆",
+      "helpText": "指定圆心和半径生成圆",
       "iconKey": "circle",
       "repeatable": false,
       "implementation": "form",
@@ -6373,7 +6387,7 @@
     {
       "id": "geometry.arc",
       "name": "圆弧",
-      "helpText": "圆弧",
+      "helpText": "指定圆弧的端点和形状",
       "iconKey": "arc",
       "repeatable": false,
       "implementation": "form",
@@ -6417,7 +6431,7 @@
     {
       "id": "geometry.spline",
       "name": "样条",
-      "helpText": "样条",
+      "helpText": "依次指定样条通过的点",
       "iconKey": "spline",
       "repeatable": false,
       "implementation": "form",
@@ -6461,7 +6475,7 @@
     {
       "id": "geometry.point-on-curve",
       "name": "曲线上点",
-      "helpText": "曲线上点",
+      "helpText": "沿曲线按距离或比例定位",
       "iconKey": "curve-point",
       "repeatable": false,
       "implementation": "form",
@@ -6505,7 +6519,7 @@
     {
       "id": "geometry.extract",
       "name": "提取",
-      "helpText": "提取",
+      "helpText": "从所选几何提取曲线或曲面",
       "iconKey": "curve-extract",
       "repeatable": false,
       "implementation": "form",
@@ -6549,7 +6563,7 @@
     {
       "id": "geometry.boundary",
       "name": "边界",
-      "helpText": "边界",
+      "helpText": "取曲面的边界曲线",
       "iconKey": "curve-boundary",
       "repeatable": false,
       "implementation": "form",
@@ -6945,7 +6959,7 @@
     {
       "id": "geometry.thicken",
       "name": "加厚",
-      "helpText": "加厚",
+      "helpText": "沿曲面法向指定厚度",
       "iconKey": "thicken",
       "repeatable": false,
       "implementation": "form",
@@ -6989,7 +7003,7 @@
     {
       "id": "geometry.translate",
       "name": "平移",
-      "helpText": "平移",
+      "helpText": "指定方向和距离移动几何",
       "iconKey": "move",
       "repeatable": false,
       "implementation": "form",
@@ -7033,7 +7047,7 @@
     {
       "id": "geometry.rotate",
       "name": "旋转",
-      "helpText": "旋转",
+      "helpText": "绕指定轴旋转几何",
       "iconKey": "rotate",
       "repeatable": false,
       "implementation": "form",
@@ -7077,7 +7091,7 @@
     {
       "id": "geometry.mirror",
       "name": "镜像",
-      "helpText": "镜像",
+      "helpText": "选择对称平面生成镜像",
       "iconKey": "mirror",
       "repeatable": false,
       "implementation": "form",
@@ -7121,7 +7135,7 @@
     {
       "id": "geometry.split",
       "name": "分割",
-      "helpText": "分割",
+      "helpText": "用切割对象划分几何并选择保留侧",
       "iconKey": "curve-split",
       "repeatable": false,
       "implementation": "form",
@@ -7165,7 +7179,7 @@
     {
       "id": "geometry.trim",
       "name": "裁剪",
-      "helpText": "裁剪",
+      "helpText": "选择相交几何各自的保留部分",
       "iconKey": "curve-trim",
       "repeatable": false,
       "implementation": "form",
@@ -7209,7 +7223,7 @@
     {
       "id": "geometry.extend",
       "name": "延伸",
-      "helpText": "延伸",
+      "helpText": "指定边界和延伸长度",
       "iconKey": "curve-extend",
       "repeatable": false,
       "implementation": "form",
@@ -7341,7 +7355,7 @@
     {
       "id": "geometry.project",
       "name": "投影",
-      "helpText": "投影",
+      "helpText": "将几何投影到指定支撑上",
       "iconKey": "curve-project",
       "repeatable": false,
       "implementation": "form",
@@ -7385,7 +7399,7 @@
     {
       "id": "geometry.intersection",
       "name": "交线",
-      "helpText": "交线",
+      "helpText": "求两个支撑的相交曲线",
       "iconKey": "curve-intersection",
       "repeatable": false,
       "implementation": "form",
@@ -8045,7 +8059,7 @@
     {
       "id": "geometry.curvature-analysis",
       "name": "曲率分析",
-      "helpText": "曲率分析",
+      "helpText": "检查曲线或曲面的曲率变化",
       "iconKey": "curvature",
       "repeatable": false,
       "implementation": "form",

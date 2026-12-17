@@ -27,14 +27,14 @@ try{
  const initial={vertices:[],triangles:[],buffers:{positions,normals:new Float32Array(positions.length),indices:new Uint32Array([0,1,2]),faceIds:new Uint32Array([17])}};
  const moved=positions.slice();moved[2]=moved[5]=moved[8]=2;
  const old=pool.acquire(initial),bounds=old.geometry.boundsTree,attr=old.geometry.getAttribute('position');old.release();
- const next={...initial,previousSurface:new WeakRef(initial),buffers:{...initial.buffers,positions:moved}};
- const local=pool.acquire(next);await Promise.resolve();
+ const next={...initial,buffers:{...initial.buffers,positions:moved}};
+ const local=pool.acquire(next,new WeakRef(initial));await Promise.resolve();
  assert.equal(local.geometry.getAttribute('position'),attr);assert.equal(local.geometry.boundsTree,bounds);
  assert.deepEqual(attr.updateRanges,[{start:0,count:1024}]);assert.equal(positions[2],0);
  const movedObject=new T.Mesh(local.geometry,new T.MeshBasicMaterial());movedObject.raycast=acceleratedRaycast;
  const picked=new T.Raycaster(new T.Vector3(.2,.2,5),new T.Vector3(0,0,-1)).intersectObject(movedObject)[0];
  assert.equal(picked.point.z,2);assert.equal(next.buffers.faceIds[picked.faceIndex],17);
  local.release();
- const changedLayout=pool.acquire({...next,previousSurface:new WeakRef(next),buffers:{...next.buffers,positions:moved.slice(),faceIds:new Uint32Array([23])}});
+ const changedLayout=pool.acquire({...next,buffers:{...next.buffers,positions:moved.slice(),faceIds:new Uint32Array([23])}},new WeakRef(next));
  assert.notEqual(changedLayout.geometry.boundsTree,bounds);changedLayout.release();
 }finally{await server.close()}

@@ -1,6 +1,8 @@
+import { PlanarSurface, usePlanarViewport } from "../../cad/viewport2d/planar-viewport";
 import { dimensionFor } from "./measure";
 import { relationNames, type Relation } from "./constraints";
-import { StrokeLayer, pixels } from "./stroke";
+import { StrokeLayer } from "../../cad/viewport2d/stroke-layer";
+import { pixels } from "./stroke";
 import {
   dimensionHitTarget,
   annotationWindow,
@@ -11,7 +13,7 @@ import {
   type Guide,
 } from "./precision";
 import { CadIcon } from "../../cad/overlay/cad-icons";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   fmt,
   type Drawing,
@@ -36,6 +38,7 @@ import { groupTools, stretchSelection, type StretchSelection, offsetEntity } fro
 import {
   type SnapHit,
   closestEdge,
+  sourceChoices,
   dimensionSnap,
   constraintSnap,
   snapPoint,
@@ -61,6 +64,7 @@ type Props = {
   viewBase?: Point;
   editingNote: boolean;
   placeNote?: (at: Point) => void;
+  associating?: boolean;
   pointTargets: boolean;
   concentric: boolean;
   showRelations: boolean;
@@ -93,7 +97,7 @@ type Drag = {
   pointer: number;
   start: Point;
   at: Point;
-  pan?: Point;
+
   id?: string;
   dimension?: Point;
   extend: boolean;
@@ -262,28 +266,39 @@ const SupportTargets = memo(function SupportTargets({
 }) {
   return (
     <>
-      {supports.map((e) => (
-        <g
-          key={e.id}
-          data-item={e.id}
-          data-direction={views?.find((v) => v.id === projectionOwner(e.id))?.direction}
-          data-support={e.id.startsWith("ink:") ? undefined : e.kind}
-          data-ink-stroke={e.id.startsWith("ink:") ? e.kind : undefined}
-          data-hidden={e.layerId === "projection-hidden" || undefined}
-          className={selected.has(e.id) || selected.has(objectKey(e.id)) ? "chosen" : "item"}
-          color={
-            attention?.has(e.id)
-              ? "#008474"
-              : selected.has(e.id) || selected.has(objectKey(e.id))
-                ? "#1269ef"
-                : "transparent"
-          }
-          stroke="currentColor"
-          strokeWidth={attention?.has(e.id) ? 3 : 2}
-        >
-          <MarkView mark={entityMark(e, scale)} hit={11} />
-        </g>
-      ))}
+      {supports.map((e, i) =>
+        e.alternatives && e.id !== e.alternatives[0] ? null : (
+          <g
+            key={e.id + ":" + i}
+            data-item={e.id}
+            data-direction={views?.find((v) => v.id === projectionOwner(e.id))?.direction}
+            data-support={e.alternatives || e.id.startsWith("ink:") ? undefined : e.kind}
+            data-candidates={e.alternatives?.length}
+            data-ink-stroke={e.alternatives || e.id.startsWith("ink:") ? e.kind : undefined}
+            data-hidden={e.layerId === "projection-hidden" || undefined}
+            className={
+              selected.has(e.id) ||
+              e.alternatives?.some((id) => selected.has(id)) ||
+              selected.has(objectKey(e.id))
+                ? "chosen"
+                : "item"
+            }
+            color={
+              attention?.has(e.id)
+                ? "#008474"
+                : selected.has(e.id) ||
+                    e.alternatives?.some((id) => selected.has(id)) ||
+                    selected.has(objectKey(e.id))
+                  ? "#1269ef"
+                  : "transparent"
+            }
+            stroke="currentColor"
+            strokeWidth={attention?.has(e.id) ? 3 : 2}
+          >
+            <MarkView mark={entityMark(e, scale)} hit={11} />
+          </g>
+        ),
+      )}
     </>
   );
 });
@@ -299,6 +314,7 @@ export function DrawingPlane({
   precisePoints,
   pickedPoints,
   placingDimension,
+  associating,
   pointTargets,
   concentric,
   showRelations,
@@ -332,12 +348,8 @@ export function DrawingPlane({
   pendingDimension,
   moveDimension,
 }: Props) {
-  const ref = useRef<SVGSVGElement>(null);
   const crosshair = useUIPreferences((s) => s.drawingCrosshair);
   const [hover, setHover] = useState(false);
-  const [size, setSize] = useState({ x: 900, y: 640 }),
-    [pan, setPan] = useState(origin),
-    [factor, setFactor] = useState(1);
   const [hint, setHint] = useState(""),
     [box, setBox] = useState<[Point, Point]>();
   const acquired = useRef<Point[]>([]);
@@ -347,14 +359,18 @@ export function DrawingPlane({
   const drag = useRef<Drag | undefined>(undefined);
   const s = model.sheet,
     [width, height] = paper(s);
-  const zoom = Math.max(0.00001, Math.min(size.x / (width + 24), size.y / (height + 24)) * s.scale * factor);
-  const center = add(mul(size, 0.5), pan);
-  const pixel = (p: Point) => {
-    const q = sub(p, s.center);
-    return { x: center.x + q.x * zoom, y: center.y - q.y * zoom };
+  const camera = usePlanarViewport(
+    { x: -width / 2 - 12, y: -height / 2 - 12, width: width + 24, height: height + 24 },
+    fit,
+  );
+  const { ref, size, center } = camera;
+  const zoom = camera.scale * s.scale;
+  const pixel = (p: Point) =>
+    camera.pixel({ x: (p.x - s.center.x) * s.scale, y: (s.center.y - p.y) * s.scale });
+  const world = (at: Point) => {
+    const p = camera.world(at);
+    return { x: s.center.x + p.x / s.scale, y: s.center.y - p.y / s.scale };
   };
-  const world = (p: Point) => add(s.center, { x: (p.x - center.x) / zoom, y: (center.y - p.y) / zoom });
-
   const layers = useMemo(() => new Map(model.layers.map((l) => [l.id, l])), [model]);
   const visible = useMemo(
     () => model.entities.filter((e) => !layers.get(e.layerId)?.hidden),
@@ -379,18 +395,6 @@ export function DrawingPlane({
     return [...targets, ...extra, ...draft].filter((e) => !exclude || !selected.has(objectKey(e.id)));
   }, [targets, extra, tool, points, selected]);
   const target = [...visible, ...supports].find((e) => selected.has(e.id) && e.kind !== "POINT");
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    const obs = new ResizeObserver(([entry]) =>
-      setSize({ x: entry.contentRect.width, y: entry.contentRect.height }),
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
-  useLayoutEffect(() => {
-    setPan(origin);
-    setFactor(1);
-  }, [fit]);
   function release() {
     const action = drag.current;
     drag.current = undefined;
@@ -418,6 +422,7 @@ export function DrawingPlane({
     acquiredLine.current = undefined;
   }, [
     tool,
+    associating,
     pointTargets,
     concentric,
     precisePoints,
@@ -443,6 +448,19 @@ export function DrawingPlane({
     setChoices([]);
     setOver(undefined);
   }, [tool, selected]);
+  useEffect(() => {
+    if (!choices.length) return;
+    const dismiss = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      setChoices([]);
+      setOver(undefined);
+      ref.current?.focus();
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [choices]);
   const capture = useRef<SnapHit | undefined>(undefined);
   function closestSnap(p: Point, draft: Point[] = [], preferred?: string) {
     const r = 10 / zoom;
@@ -575,7 +593,7 @@ export function DrawingPlane({
     return result.point;
   }
   function down(e: PointerEvent<SVGSVGElement>) {
-    if (!e.currentTarget.contains(e.target as Node) || drag.current || e.button > 1) return;
+    if (!e.currentTarget.contains(e.target as Node) || drag.current || e.button !== 0) return;
     const at = xy(e);
     if (e.button === 0) {
       if (placingViews) {
@@ -620,7 +638,6 @@ export function DrawingPlane({
       start: world(at),
       id,
       extend: e.shiftKey || e.ctrlKey,
-      pan: e.button === 1 ? pan : undefined,
     };
     // Keep the browser's click and double-click target on a note. Pointer
     // moves and releases still bubble to the sheet during window selection.
@@ -648,10 +665,7 @@ export function DrawingPlane({
     setHover(true);
     const at = xy(e),
       d = drag.current;
-    if (d?.pan) {
-      setPan(add(d.pan, sub(at, d.at)));
-      return;
-    }
+
     if (d && (tool === "select" || collecting) && !d.dimension && distance(at, d.at) > 3) setBox([d.at, at]);
     if (d?.dimension && d.id && distance(at, d.at) > 3) {
       setPlacement({ id: d.id, position: movedDimension(d, at) });
@@ -673,7 +687,7 @@ export function DrawingPlane({
     const d = drag.current;
     if (!d || d.pointer !== e.pointerId) return;
     release();
-    if (d.pan) return;
+
     const at = xy(e);
     if (d.dimension && d.id && distance(at, d.at) > 3) {
       moveDimension?.(d.id, movedDimension(d, at));
@@ -698,12 +712,23 @@ export function DrawingPlane({
     } else {
       const p = locate(at, d.id);
       setOver(undefined);
-      setChoices(capture.current?.choices ?? []);
-      if (capture.current?.choices) return;
+
       const item =
         d.id && model.dimensions.some((dim) => dim.id === d.id)
           ? (closestEdge([...pickable, ...visible], p, 2 / zoom) ?? d.id)
           : d.id;
+      const hit = capture.current;
+      const options =
+        (tool === "dimension" && !placingDimension) || constructionTool(tool) || associating
+          ? sourceChoices(
+              pickable,
+              hit?.entityId || hit?.choices ? hit : { point: p, label: "", entityId: item },
+              item,
+              6 / zoom,
+            ).choices
+          : undefined;
+      setChoices(options ?? []);
+      if (options) return;
       pick(
         p,
         pointTargets ? capture.current?.entityId : concentric ? (capture.current?.entityId ?? item) : item,
@@ -713,7 +738,23 @@ export function DrawingPlane({
       );
     }
   }
+  const ambiguousLabels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const choice of choices) {
+      const e = pickable.find((t) => t.id === choice.entityId && t.alternatives);
+      if (!e) continue;
+      const name = e.domain?.sourceLabel ?? "";
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  }, [choices, pickable]);
   const highlighted = over && targets.find((e) => e.id === over);
+  const emphasized = useMemo(() => {
+    if (!choices.length || !highlighted || !highlighted.related) return attention;
+    const items = new Set(attention);
+    for (const e of pickable) if (e.related === highlighted.related) items.add(e.id);
+    return items;
+  }, [choices, highlighted, pickable, attention]);
   if (
     firstOperand &&
     highlighted &&
@@ -738,19 +779,15 @@ export function DrawingPlane({
   const at = pixel(cursor),
     zero = pixel(origin);
   return (
-    <svg
+    <PlanarSurface
+      camera={camera}
+      pixels
+      busy={() => !!drag.current}
       className="drawing-plane"
       data-tool={tool}
       data-testid="drawing-plane"
       aria-label="二维绘图区"
       tabIndex={0}
-      ref={ref}
-      onWheel={(e) => {
-        if (!e.currentTarget.contains(e.target as Node)) return;
-        const next = Math.min(500, Math.max(0.025, factor * Math.exp(-Math.sign(e.deltaY) * 0.16)));
-        setPan(add(pan, mul(sub(xy(e), center), 1 - next / factor)));
-        setFactor(next);
-      }}
       onContextMenu={(e) => {
         e.preventDefault();
         const node = e.target as Element;
@@ -805,7 +842,7 @@ export function DrawingPlane({
         {!placingViews && (
           <>
             <SupportTargets
-              attention={attention}
+              attention={emphasized}
               views={model.views}
               supports={pickable}
               selected={selected}
@@ -949,9 +986,9 @@ export function DrawingPlane({
         )}
         {!!choices.length && (
           <foreignObject
-            x={Math.max(0, Math.min(size.x - 170, at.x + 12))}
+            x={Math.max(0, Math.min(size.x - 246, at.x + 12))}
             y={Math.max(0, Math.min(size.y - 152, at.y + 10))}
-            width={162}
+            width={238}
             height={150}
             pointerEvents="auto"
             onPointerDown={(e) => e.stopPropagation()}
@@ -959,8 +996,10 @@ export function DrawingPlane({
             onPointerMove={(e) => e.stopPropagation()}
           >
             <div className="drawing-pick-list">
+              {[...ambiguousLabels.values()].some((n) => n > 1) && <div>来源重合，请换视图</div>}
               {choices.map((hit) => {
-                const e = targets.find((t) => t.id === hit.entityId);
+                const e =
+                  supports.find((t) => t.id === hit.entityId) ?? targets.find((t) => t.id === hit.entityId);
                 if (!e) return null;
                 const r =
                   e.kind === "ARC" || e.kind === "CIRCLE"
@@ -969,6 +1008,8 @@ export function DrawingPlane({
                 return (
                   <button
                     key={e.id}
+                    disabled={(ambiguousLabels.get(e.sourceLabel ?? "") ?? 0) > 1}
+                    onFocus={() => setOver(e.id)}
                     onPointerEnter={() => setOver(e.id)}
                     onPointerLeave={() => setOver(undefined)}
                     onClick={() => {
@@ -985,7 +1026,7 @@ export function DrawingPlane({
                         : e.kind === "LINE"
                           ? "直线"
                           : "点"}{" "}
-                    · {hit.label}
+                    · {e.sourceLabel ?? hit.label}
                   </button>
                 );
               })}
@@ -1004,6 +1045,6 @@ export function DrawingPlane({
           />
         )}
       </g>
-    </svg>
+    </PlanarSurface>
   );
 }

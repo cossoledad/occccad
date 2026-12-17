@@ -58,6 +58,8 @@ export function DrawingUpdateDialog({
   const failed = preview.error ?? old.error?.error ?? current.error?.error;
   useOperationFailureNotification(failed, "更新工程图");
   const issues = data?.drawingIssues ?? [];
+  const detached = issues.some((i) => i.reason !== "SUPPORT_OCCLUDED");
+  const occluded = issues.some((i) => i.reason === "SUPPORT_OCCLUDED");
   const ready = after && data?.drawingDigest && !failed && !loading && mode !== "更新前";
   return (
     <Modal
@@ -81,7 +83,13 @@ export function DrawingUpdateDialog({
               onChange={setSheetId}
               options={pages.map((s) => ({
                 value: s.id,
-                label: s.name + (issues.some((i) => i.sheetId === s.id) ? " · 断连" : ""),
+                label:
+                  s.name +
+                  (issues.some((i) => i.sheetId === s.id && i.reason !== "SUPPORT_OCCLUDED")
+                    ? " · 断连"
+                    : issues.some((i) => i.sheetId === s.id)
+                      ? " · 遮挡"
+                      : ""),
               }))}
             />
           )}
@@ -89,7 +97,7 @@ export function DrawingUpdateDialog({
           {!!issues.length && (
             <button
               className="review-risk"
-              title="定位下一处断连"
+              title={occluded ? "定位下一处需复核的轮廓" : "定位下一处断连"}
               onClick={() => {
                 const index = ((locate?.index ?? -1) + 1) % issues.length;
                 const issue = issues[index];
@@ -98,7 +106,9 @@ export function DrawingUpdateDialog({
                 setLocate({ ...issue, index });
               }}
             >
-              断连对象不出图 · 定位
+              {detached ? "断连对象不出图" : ""}
+              {detached && occluded ? " · " : ""}
+              {occluded ? "轮廓被遮挡" : ""} · 定位
             </button>
           )}
         </div>

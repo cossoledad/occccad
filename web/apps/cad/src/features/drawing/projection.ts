@@ -36,7 +36,14 @@ export function ellipseAnchors(e: ProjectionEllipse) {
   }
   return points;
 }
-export type ProjectionCurve = { tangent?: boolean; hidden: boolean; supportId?: string } & (
+export type ProjectionCurve = {
+  candidates?: string[];
+  sourceLabel?: string;
+  related?: string;
+  tangent?: boolean;
+  hidden: boolean;
+  supportId?: string;
+} & (
   | { kind: "LINE" | "POLYLINE"; points: Point[]; ellipse?: ProjectionEllipse }
   | { kind: "CIRCLE" | "ARC"; center: Point; radius: number; startAngle: number; endAngle: number }
 );
@@ -68,6 +75,7 @@ export type Projection = {
   suggestions?: Suggestion[];
   revisionId: string;
   direction: Direction;
+  supports?: ProjectionCurve[];
   curves: ProjectionCurve[];
 };
 type Path = { visible: string; hidden: string };

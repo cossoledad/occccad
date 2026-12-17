@@ -70,8 +70,8 @@ function changedRanges(before: Float32Array, after: Float32Array): {start: numbe
  */
 export class SurfaceGeometryPool {
   private readonly sources = new WeakMap<object, Entry[]>();
-  private revive(mesh: MeshData): Entry | undefined {
-    const before = mesh.previousSurface?.deref()?.buffers;
+  private revive(mesh: MeshData, previous?:WeakRef<MeshData>): Entry | undefined {
+    const before = previous?.deref()?.buffers;
     const after = mesh.buffers;
     if (!before?.normals || !after?.normals || before.positions.length < 8192 ||
         !equalIndices(before.indices, after.indices) || !equalIndices(before.faceIds, after.faceIds)) return;
@@ -109,13 +109,13 @@ export class SurfaceGeometryPool {
     return entry;
   }
 
-  acquire(mesh: MeshData): {geometry: SurfaceGeometry; release: () => void} {
+  acquire(mesh: MeshData, previous?:WeakRef<MeshData>): {geometry: SurfaceGeometry; release: () => void} {
     const packed = mesh.buffers, key = packed?.positions ?? mesh;
     let variants = this.sources.get(key);
     if (!variants) this.sources.set(key, variants = []);
     let entry = variants.find(item => item.indices === packed?.indices && item.normals === packed?.normals);
     if (!entry) {
-      entry = this.revive(mesh);
+      entry = this.revive(mesh,previous);
       if (!entry) {
         const base = makeSurfaceGeometry(mesh, false);
         entry = {indices: packed?.indices, normals: packed?.normals, geometries: [base], free: [base], users: 0};

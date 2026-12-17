@@ -38,6 +38,46 @@ func TestDrawingMechanicalParts(t *testing.T) {
 		}
 		return join(ops)
 	}
+	t.Run("blindCavity", func(t *testing.T) {
+		f := newSketchWorkflowFixture(t)
+		axis := line(SketchPoint2{-5, 0}, SketchPoint2{30, 0})
+		axis.Entity.Role = "CONSTRUCTION"
+		profile := polygon(SketchPoint2{0, 0}, SketchPoint2{6, 0}, SketchPoint2{6, 10}, SketchPoint2{20, 10}, SketchPoint2{20, 15}, SketchPoint2{0, 15})
+		f.edit(append(profile, axis)...)
+		part := f.command(CommandRequest{Type: "CREATE_SOLID_FEATURE", Generator: "REVOLVE", Operation: "ADD", Angle: 360, AxisEntityID: axis.Entity.ID})
+		p, err := f.service.PreviewPartProjection(f.ctx, f.documentID, part.Document.VersionID, "FRONT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var floor DrawingEntity
+		walls := map[int]DrawingEntity{}
+		for _, c := range p.Curves {
+			if c.Kind != "LINE" || c.SupportID == "" {
+				continue
+			}
+			e := p.shapes[c.SupportID]
+			if math.Abs(e.Start.X-e.End.X) > 1e-6 {
+				continue
+			}
+			if c.Hidden && math.Abs(e.Start.X-6) < 1e-6 {
+				floor = e
+			}
+			if !c.Hidden {
+				walls[int(math.Round(e.Start.X))] = e
+			}
+		}
+		if floor.ID == "" {
+			t.Fatalf("missing cavity floor: %+v", p.Curves)
+		}
+		for x, want := range map[int]float64{0: 6, 20: 14} {
+			e := walls[x]
+			d := DrawingDimension{Kind: "DISTANCE", EntityID: floor.ID, SecondID: e.ID}
+			m, err := drawingMeasure(d, floor, e)
+			if err != nil || math.Abs(math.Hypot(m.End.X-m.Start.X, m.End.Y-m.Start.Y)-want) > 1e-6 {
+				t.Fatal(want, m, err)
+			}
+		}
+	})
 	t.Run("turnedHub", func(t *testing.T) {
 		f := newSketchWorkflowFixture(t)
 		axis := line(SketchPoint2{-5, 0}, SketchPoint2{65, 0})

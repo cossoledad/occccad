@@ -80,6 +80,7 @@ type PartProjection struct {
 	digest     string
 	RevisionID string            `json:"revisionId"`
 	Direction  string            `json:"direction"`
+	Supports   []ProjectionCurve `json:"supports,omitempty"`
 	Curves     []ProjectionCurve `json:"curves"`
 }
 
@@ -93,16 +94,19 @@ type ProjectionEllipse struct {
 	End    float64      `json:"end"`
 }
 type ProjectionCurve struct {
-	Tangent    bool               `json:"tangent,omitempty"`
-	Ellipse    *ProjectionEllipse `json:"ellipse,omitempty"`
-	SupportID  string             `json:"supportId,omitempty"`
-	Kind       string             `json:"kind"`
-	Hidden     bool               `json:"hidden"`
-	Points     []SketchPoint2     `json:"points,omitempty"`
-	Center     *SketchPoint2      `json:"center,omitempty"`
-	Radius     float64            `json:"radius,omitempty"`
-	StartAngle float64            `json:"startAngle"`
-	EndAngle   float64            `json:"endAngle"`
+	Related     string             `json:"related,omitempty"`
+	SourceLabel string             `json:"sourceLabel,omitempty"`
+	Candidates  []string           `json:"candidates,omitempty"`
+	Tangent     bool               `json:"tangent,omitempty"`
+	Ellipse     *ProjectionEllipse `json:"ellipse,omitempty"`
+	SupportID   string             `json:"supportId,omitempty"`
+	Kind        string             `json:"kind"`
+	Hidden      bool               `json:"hidden"`
+	Points      []SketchPoint2     `json:"points,omitempty"`
+	Center      *SketchPoint2      `json:"center,omitempty"`
+	Radius      float64            `json:"radius,omitempty"`
+	StartAngle  float64            `json:"startAngle"`
+	EndAngle    float64            `json:"endAngle"`
 }
 
 func projectionCurve(c *workerv1.DrawingCurve) ProjectionCurve {
@@ -137,7 +141,7 @@ func (s *Service) PreviewPartProjection(ctx context.Context, id, revision, direc
 	return *projection, nil
 }
 
-const drawingProjectionPolicy = "drawing-hlr-v7"
+const drawingProjectionPolicy = "drawing-hlr-v8"
 
 // The cache belongs to the running evaluator. It only holds immutable
 // revision-scoped geometry. Callers check source access on every request.
@@ -164,8 +168,6 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 			manifests[b.ID] = m
 		}
 		out := &PartProjection{RevisionID: snap.RevisionID, Direction: direction, branches: map[string]string{}, sources: map[string]modelcore.PersistentSelection{}, shapes: map[string]DrawingEntity{}}
-		// Count every interval, including hidden fragments, before display filtering.
-		counts := map[string]int{}
 		for _, c := range result.Curves {
 			pc := projectionCurve(c)
 			kind, local, branch := modelcore.PersistentTopologyEdge, c.EdgeLocalId, ""
@@ -179,15 +181,20 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 					if sel.Validate() == nil {
 						pc.SupportID = projectionID(c.BodyId, sel.Anchor, branch)
 						out.branches[pc.SupportID] = branch
-						counts[pc.SupportID]++
+						// Related profile contributors are a hover cue only. They never
+						// participate in the persistent selection or in reassociation.
+						if len(sel.Anchor.SourceIDs) == 2 {
+							group, _ := json.Marshal([]any{c.BodyId, sel.Anchor.FeatureID, sel.Anchor.SourceIDs})
+							pc.Related = fmt.Sprintf("%x", sha256.Sum256(group))[:24]
+						}
+
 						out.sources[pc.SupportID] = sel
 					}
 				}
 			}
 			out.Curves = append(out.Curves, pc)
 		}
-		// Discard completely covered duplicates before exposing pickable supports.
-		// Visibility never participates in identity or repairs split intervals.
+		out.resolveDomains()
 		// Optional smooth joins must not occlude real edges when switched off.
 		var edges, joins []ProjectionCurve
 		for _, c := range out.Curves {
@@ -198,14 +205,43 @@ func (s *Service) drawingProjection(ctx context.Context, snap ModelSnapshot, dir
 			}
 		}
 		out.Curves = append(visibleDrawingCurves(joinProjectedRims(edges)), visibleDrawingCurves(joins)...)
-		for i := range out.Curves {
-			c := &out.Curves[i]
-			if counts[c.SupportID] != 1 {
-				c.SupportID = ""
-				continue
-			}
-			out.shapes[c.SupportID] = c.entity()
+		// Emit a separate domain only when the display path cannot carry it.
+		inline := map[string]bool{}
+		counts := map[string]int{}
+		for _, c := range out.Curves {
+			counts[c.SupportID]++
 		}
+		ambiguous := map[string]bool{}
+		for _, c := range out.Curves {
+			if c.SupportID != "" && counts[c.SupportID] == 1 && sameProjectionDomain(c, out.shapes[c.SupportID]) {
+				inline[c.SupportID] = true
+			}
+			for _, id := range c.Candidates {
+				ambiguous[id] = true
+			}
+		}
+		names := map[string]string{}
+		if len(ambiguous) > 0 {
+			var model PartModel
+			if err := json.Unmarshal(snap.Model, &model); err != nil {
+				return nil, 0, err
+			}
+			for _, f := range model.Features {
+				names[f.ID] = f.Name
+			}
+		}
+		distinct := out.Supports[:0]
+		for _, c := range out.Supports {
+			if ambiguous[c.SupportID] {
+				src := out.sources[c.SupportID]
+				c.SourceLabel = names[src.Anchor.FeatureID]
+			}
+			if !inline[c.SupportID] || ambiguous[c.SupportID] {
+				distinct = append(distinct, c)
+			}
+		}
+		clear(out.Supports[len(distinct):])
+		out.Supports = distinct
 		for id := range out.sources {
 			if _, ok := out.shapes[id]; !ok {
 				delete(out.sources, id)

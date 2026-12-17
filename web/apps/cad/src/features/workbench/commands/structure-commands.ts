@@ -5,9 +5,9 @@ import type {ComponentProps} from 'react';
 import type {CadCommand,CadCommandInvocation,CommandOperation} from '../../../cad/command/command-registry';
 import type {SpecificationTree,SpecificationTreeNode} from '../specification-tree';
 type TreeActions=Pick<ComponentProps<typeof SpecificationTree>,
- 'onActivate'|'onOpenDocumentTab'|'onViewResult'|'onMove'|'onInsertAfter'|'onEdit'|'onProperties'|'onCreatePart'|'onReferenceMode'|'onDetach'|'onReconnect'|'onRefresh'|'onUpdate'|'onDelete'|'onToggleConstruction'|'onToggleVisibility'|'onToggleSuppression'>;
+ 'onActivate'|'onOpenSplit'|'onOpenDocumentTab'|'onViewResult'|'onMove'|'onInsertAfter'|'onEdit'|'onProperties'|'onCreatePart'|'onReferenceMode'|'onDetach'|'onReconnect'|'onRefresh'|'onUpdate'|'onDelete'|'onToggleConstruction'|'onToggleVisibility'|'onToggleSuppression'>;
 export type StructureActions={[Action in keyof TreeActions]?: (...args:[...Parameters<NonNullable<TreeActions[Action]>>,operation?:CommandOperation])=>void|Promise<void>};
-export const structureCommandIDs={onActivate:'tree.activate',onOpenDocumentTab:'tree.open-document',onViewResult:'tree.view-result',onEdit:'tree.edit',onMove:'tree.move',onInsertAfter:'tree.insert-after',onProperties:'tree.properties',onCreatePart:'tree.create-part',onReferenceMode:'tree.reference-mode',onDetach:'tree.detach',onReconnect:'tree.reconnect',onRefresh:'tree.refresh',onUpdate:'tree.update',onDelete:'edit.delete',onToggleConstruction:'tree.construction',onToggleVisibility:'tree.visibility',onToggleSuppression:'tree.suppression'} as const;
+export const structureCommandIDs={onActivate:'tree.activate',onOpenSplit:'tree.open-split',onOpenDocumentTab:'tree.open-document',onViewResult:'tree.view-result',onEdit:'tree.edit',onMove:'tree.move',onInsertAfter:'tree.insert-after',onProperties:'tree.properties',onCreatePart:'tree.create-part',onReferenceMode:'tree.reference-mode',onDetach:'tree.detach',onReconnect:'tree.reconnect',onRefresh:'tree.refresh',onUpdate:'tree.update',onDelete:'edit.delete',onToggleConstruction:'tree.construction',onToggleVisibility:'tree.visibility',onToggleSuppression:'tree.suppression'} as const;
 export type StructureInvocation={node?:SpecificationTreeNode;nodeKey?:string;nodes?:SpecificationTreeNode[];referenceMode?:'PINNED'|'FOLLOW_HEAD'|'ADOPT_PINNED';scope?:'DEFINITION'|'OCCURRENCE';visibilityMode?:'SHOW'|'HIDE'|'INHERIT';work?:boolean;modifierType?:HistoricalCreationType};
 export function structureInvocation(invocation?:CadCommandInvocation):StructureInvocation {
  if(!invocation?.payload||typeof invocation.payload!=='object')throw new Error('Missing structure command target');
@@ -33,6 +33,7 @@ export function structureCommands(actions:StructureActions={},currentNodes:reado
  };
  const command=(action:keyof StructureActions,execute:(target:StructureInvocation&{node:SpecificationTreeNode},operation?:CommandOperation)=>void|Promise<void>):CadCommand=>({id:structureCommandIDs[action],isEnabled:invocation=>{
    if(!actions[action])return false;
+   if(action==="onOpenSplit"){try{const {node}=current(invocation);return !!node.instancePath?.canonical&&!!node.documentId&&["INSTANCE","PART","PRODUCT"].includes(node.kind??"")}catch{return false}}
    if(action==="onUpdate"||action==="onReconnect"){try{return Boolean(current(invocation).node.capabilities?.includes(action==="onUpdate"?"UPDATE":"RECONNECT"));}catch{return false;}}
    if(action!=="onEdit"&&action!=="onMove"&&action!=="onInsertAfter")return true;
    try{const {node,nodes}=current(invocation,action==="onMove");return (action!=="onMove"||!nodes?.length||nodes.every(n=>n.presentationRole!=="INPUT_REFERENCE"&&n.capabilities?.includes("MOVE")&&n.documentId===node.documentId&&(nodes.every(organizationalNode)||n.bodyId===node.bodyId)&&(n.selection?.occurrencePath??"")===(node.selection?.occurrencePath??"")))&&node.presentationRole!=="INPUT_REFERENCE"&&Boolean(node.capabilities?.includes(action==="onMove"?"MOVE":action==="onInsertAfter"?"INSERT_AFTER":"EDIT"));}catch{return false;}
@@ -50,6 +51,7 @@ export function structureCommands(actions:StructureActions={},currentNodes:reado
    if(!copied)throw new Error('剪贴板不可用，请从参数列表选择别名复制');show('已复制参数别名');
   }},
   command('onActivate',({node},operation)=>actions.onActivate?.(node,operation)),
+  command('onOpenSplit',({node},operation)=>actions.onOpenSplit?.(node,operation)),
   command('onOpenDocumentTab',({node},operation)=>actions.onOpenDocumentTab?.(node,operation)),
   command('onViewResult',({node,work},operation)=>actions.onViewResult?.(node,work,operation)),
   command('onInsertAfter',({node,modifierType},operation)=>actions.onInsertAfter?.(node,modifierType??(node.kind==='SKETCH'?'EXTRUDE_ADD':'FILLET'),operation)),

@@ -1,7 +1,8 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Drawing, type Frame, type Point, paper, projectionInk } from "./model";
-import { type Projection, type Direction, projectionPaths } from "./projection";
-import { frame } from "./view-scene";
+import { PlanarSurface, PlanarPath, usePlanarViewport } from "../../cad/viewport2d/planar-viewport";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { type Drawing, type Frame, paper } from "./model";
+import { type Projection, type Direction } from "./projection";
+import { frame, ProjectionScene } from "./view-scene";
 import { handles } from "./picking";
 import { sheetGeometry, toPaper } from "./sheet-geometry";
 import { graphics, path } from "./vectors";
@@ -14,6 +15,13 @@ type Box = { x: number; y: number; width: number; height: number };
 const removed = "#b4551a",
   added = "#00786c",
   neutral = "#8594a6";
+function inkKey(c: Projection["curves"][number]) {
+  return JSON.stringify([
+    "points" in c ? c.points : [c.kind, c.center, c.radius, c.startAngle, c.endAngle],
+    c.hidden,
+    c.tangent,
+  ]);
+}
 function detail(scene: Scene) {
   return graphics(scene.page, sheetGeometry(scene.page, scene.projections).supports);
 }
@@ -46,11 +54,11 @@ const ReviewInk = memo(function ReviewInk({
         const stable = new Set(
           q?.curves
             .filter((c) => (!c.hidden || peer?.showHidden) && (!c.tangent || peer?.showTangent))
-            .map((c) => JSON.stringify(c)),
+            .map(inkKey),
         );
         const paths = new Map<boolean, Projection["curves"]>();
         for (const c of p.curves) {
-          const same = !!other && !!q && (q === p || stable.has(JSON.stringify(c)));
+          const same = !!other && !!q && (q === p || stable.has(inkKey(c)));
           if (old && same) continue;
           if (!paths.has(same)) paths.set(same, []);
           paths.get(same)!.push(c);
@@ -58,21 +66,15 @@ const ReviewInk = memo(function ReviewInk({
         return (
           <g key={v.id} data-view={v.id} transform={frame(v)}>
             {[...paths].map(([same, curves]) => {
-              const ps = projectionPaths({ ...p, curves }, v.showTangent);
               return (
                 <g key={String(same)} data-state={same ? "stable" : old ? "removed" : "current"}>
-                  {projectionInk(page).map((l) =>
-                    l.hidden || (l.dashed && !v.showHidden) ? null : (
-                      <path
-                        key={l.id}
-                        stroke={!other ? l.color : same ? neutral : old ? removed : added}
-                        strokeWidth={pixels(l.width)}
-                        strokeDasharray={l.dashed ? "8 4" : old ? "5 3" : undefined}
-                        vectorEffect="non-scaling-stroke"
-                        d={l.dashed ? ps.hidden : ps.visible}
-                      />
-                    ),
-                  )}
+                  <ProjectionScene
+                    root={page}
+                    v={v}
+                    p={{ ...p, curves }}
+                    ink={!other ? undefined : same ? neutral : old ? removed : added}
+                    removed={old}
+                  />
                 </g>
               );
             })}
@@ -96,10 +98,9 @@ const ReviewInk = memo(function ReviewInk({
                   : added;
           return (
             <g key={id} data-object={id} data-detached={g.detached || undefined}>
-              <path
+              <PlanarPath
                 stroke={color}
                 strokeDasharray={layer.dashed ? "8 4" : old ? "5 3" : undefined}
-                vectorEffect="non-scaling-stroke"
                 strokeWidth={pixels(layer.width)}
                 d={path(mark.strokes, (p) => p)}
               />
@@ -151,9 +152,9 @@ export function ReviewCanvas({
   locate?: { viewId: string; supportId: string };
 }) {
   const [w, h] = paper(before.page.sheet);
-  const [box, setBox] = useState<Box>({ x: -w / 2, y: -h / 2, width: w, height: h });
+  const camera = usePlanarViewport({ x: -w / 2, y: -h / 2, width: w, height: h });
   const ink = useRef<SVGGElement>(null);
-  const pan = useRef<{ id: number; at: Point; start: Box } | undefined>(undefined);
+  const setBox = camera.fit;
   const fit = () => {
     if (ink.current) setBox(expand(ink.current.getBBox()));
   };
@@ -212,44 +213,14 @@ export function ReviewCanvas({
       ),
     [before.page, before.projections, after.page, after.projections, mode],
   );
-  const zoom = (factor: number, p = { x: box.x + box.width / 2, y: box.y + box.height / 2 }) => {
-    if (box.width * factor < 0.05 || box.width * factor > 1e6) return;
-    setBox({
-      x: p.x + (box.x - p.x) * factor,
-      y: p.y + (box.y - p.y) * factor,
-      width: box.width * factor,
-      height: box.height * factor,
-    });
-  };
   return (
     <div className="review-canvas">
-      <svg
+      <PlanarSurface
+        camera={camera}
+        leftPan
         data-testid="update-comparison"
         data-mode={mode}
-        viewBox={[box.x, box.y, box.width, box.height].join(" ")}
         onDoubleClick={fit}
-        onWheel={(e) => {
-          const t = e.currentTarget.getScreenCTM();
-          if (t)
-            zoom(e.deltaY > 0 ? 1.16 : 1 / 1.16, t.inverse().transformPoint({ x: e.clientX, y: e.clientY }));
-        }}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          pan.current = { id: e.pointerId, at: { x: e.clientX, y: e.clientY }, start: box };
-        }}
-        onLostPointerCapture={() => {
-          pan.current = undefined;
-        }}
-        onPointerMove={(e) => {
-          const a = pan.current,
-            k = e.currentTarget.getScreenCTM()?.a;
-          if (a?.id === e.pointerId && k)
-            setBox({
-              ...a.start,
-              x: a.start.x + (a.at.x - e.clientX) / k,
-              y: a.start.y + (a.at.y - e.clientY) / k,
-            });
-        }}
       >
         <g fill="none" transform="scale(1 -1)">
           {!before.page.sheet.noFrame && border && (
@@ -275,12 +246,12 @@ export function ReviewCanvas({
         <g ref={ink} fill="none">
           <g transform="scale(1 -1)">{content}</g>
         </g>
-      </svg>
+      </PlanarSurface>
       <div>
-        <button onClick={() => zoom(0.8)} aria-label="放大">
+        <button onClick={() => camera.zoom(1.25)} aria-label="放大">
           ＋
         </button>
-        <button onClick={() => zoom(1.25)} aria-label="缩小">
+        <button onClick={() => camera.zoom(0.8)} aria-label="缩小">
           −
         </button>
         <button onClick={fit}>适合图形</button>

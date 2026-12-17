@@ -1,3 +1,4 @@
+import { PlanarScene } from "../../cad/viewport2d/planar-viewport";
 import { sheetGeometry } from "./sheet-geometry";
 import { pixels } from "./stroke";
 import { memo, useMemo } from "react";
@@ -93,48 +94,38 @@ function Detail({
     </>
   );
 }
-const Source = memo(function Source({
+export const ProjectionScene = memo(function ProjectionScene({
   root,
   v,
   p,
   ink,
+  removed,
+  instanced,
 }: {
   root: Drawing;
   v: DrawingView;
   p: Projection;
   ink?: string;
+  removed?: boolean;
+  instanced?: boolean;
 }) {
-  const paths = useMemo(() => projectionPaths(p, v.showTangent), [p, v.showTangent]);
-  const arcs = useMemo(
-    () => projectionPaths({ ...p, curves: p.curves.filter((c) => !("points" in c)) }),
-    [p],
-  );
-  return (
-    <>
-      {projectionInk(root).map((l) =>
-        l.hidden || (l.dashed && !v.showHidden) ? null : (
-          <g
-            key={l.id}
-            stroke={ink ?? l.color}
-            strokeWidth={pixels(l.width)}
-            strokeDasharray={l.dashed ? "8 4" : undefined}
-          >
-            <path
-              className="drawing-ink-curves"
-              vectorEffect="non-scaling-stroke"
-              d={l.dashed ? arcs.hidden : arcs.visible}
-            />
-            <path
-              className="drawing-ink-all"
-              vectorEffect="non-scaling-stroke"
-              data-ink={l.id}
-              d={l.dashed ? paths.hidden : paths.visible}
-            />
-          </g>
-        ),
-      )}
-    </>
-  );
+  const batches = useMemo(() => {
+    const paths = projectionPaths(p, v.showTangent);
+    const arcs = instanced
+      ? projectionPaths({ ...p, curves: p.curves.filter((c) => !("points" in c)) }, v.showTangent)
+      : undefined;
+    return projectionInk(root)
+      .filter((l) => !l.hidden && (!l.dashed || v.showHidden))
+      .map((l) => ({
+        id: l.id,
+        stroke: ink ?? l.color,
+        width: pixels(l.width),
+        dash: l.dashed ? "8 4" : removed ? "5 3" : undefined,
+        curves: l.dashed ? arcs?.hidden : arcs?.visible,
+        lines: l.dashed ? paths.hidden : paths.visible,
+      }));
+  }, [root, p, v.showHidden, v.showTangent, ink, removed, instanced]);
+  return <PlanarScene batches={batches} />;
 });
 // Parent coordinates are paper millimetres about the sheet centre, Y up.
 const ViewBoundary = memo(function ViewBoundary({ p, scale }: { p: Projection; scale: number }) {
@@ -186,7 +177,7 @@ export function Views({
             {p && (v.id === focused || selected?.has(viewKey(v.id))) && (
               <ViewBoundary p={p} scale={v.scale} />
             )}
-            {p && <Source root={root} p={p} v={v} ink={ink} />}
+            {p && <ProjectionScene instanced root={root} p={p} v={v} ink={ink} />}
           </g>
         );
       })}

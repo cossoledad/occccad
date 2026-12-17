@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -110,7 +111,14 @@ func visibleDrawingCurves(curves []ProjectionCurve) []ProjectionCurve {
 	// the ink once but do not attach a dimension to an arbitrary one of them.
 	duplicate := func(index int, c ProjectionCurve) bool {
 		if index > 0 && result[index-1].SupportID != c.SupportID {
-			result[index-1].SupportID = ""
+			prev := &result[index-1]
+			if prev.SupportID != "" {
+				prev.Candidates = []string{prev.SupportID}
+			}
+			if c.SupportID != "" && len(prev.Candidates) > 0 && !slices.Contains(prev.Candidates, c.SupportID) {
+				prev.Candidates = append(prev.Candidates, c.SupportID)
+			}
+			prev.SupportID = ""
 		}
 		return index != 0
 	}

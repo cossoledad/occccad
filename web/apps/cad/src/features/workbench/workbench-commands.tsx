@@ -55,7 +55,7 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
   const groups = toolbars.filter((toolbar) => toolbar.tabIds?.includes(tabID??""))
     .filter((toolbar) => toolbar.items.some((item) => registry.state(item.commandId).visible));
   const current=new Set(groups.flatMap(group=>group.items.map(item=>item.commandId)));
-  const results=searchOpen?searchCommands(toolbars,query,id=>registry.state(id),current):[];
+  const results=searchOpen?searchCommands(toolbars,query,id=>registry.state(id),current,catalog?.tabs??tabs):[];
   const available=results.filter(item=>item.state.enabled||uiHelp.active);
   const active=available.find(item=>item.commandId===cursor)
     ?? (query.trim()&&available[0]===results[0]?available[0]:undefined);
@@ -120,7 +120,7 @@ export function WorkbenchCommands({ documentSessions, hostDocumentId, toolbars, 
      </div></div>
     </div>
     <Modal width={640} title={declaration("ui.command-search")?.name} open={searchOpen} onCancel={() => setSearchOpen(false)} footer={null} destroyOnHidden
-      focusable={{focusTriggerAfterClose:false}} afterOpenChange={(open) => { if (open) document.getElementById("workbench-tool-search")?.focus(); else if(focusToolAfterSearch.current){focusToolAfterSearch.current=false;if(!document.querySelector('[role="dialog"]')&&!document.activeElement?.closest('[data-quantity-input="true"]'))document.querySelector<HTMLCanvasElement>('canvas')?.focus({preventScroll:true});} }}>
+      focusable={{focusTriggerAfterClose:false}} afterOpenChange={(open) => { if (open) document.getElementById("workbench-tool-search")?.focus(); else if(focusToolAfterSearch.current){focusToolAfterSearch.current=false;if(!document.querySelector('[role="dialog"]')&&!document.activeElement?.closest('[data-quantity-input="true"]'))document.querySelector<HTMLElement>('.drawing-plane, .cad-viewport-canvas canvas')?.focus({preventScroll:true});} }}>
       <Input id="workbench-tool-search" aria-label="搜索工具名称或用途" prefix={<SearchOutlined />} allowClear
         aria-controls="workbench-results" aria-activedescendant={active?'tool-'+active.commandId:undefined}
         placeholder="输入工具名称或用途…" value={query} onChange={event=>{setCursor(undefined);setQuery(event.target.value)}}

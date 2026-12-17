@@ -91,10 +91,11 @@ try {
  engine.editContext=undefined;
  // Even a pending same-snapshot geometry request cannot mount its obsolete
  // constraints after a newer fast-path deletion projection.
- let finish;engine.visuals={hydrate:()=>new Promise(resolve=>{finish=resolve}),retain(){}};
+ let finish,released=0;engine.visuals={hydrate:()=>new Promise(resolve=>{finish=resolve}),acquire(){return ()=>{released++}}};
  engine.view=view([]);engine.renderGeometrySignature=engine.geometrySignature(engine.view);
  const old={...view([c]),product:{...view([c]).product,instances:[{id:"a",translation:[3,0,0]},{id:"b",translation:[10,0,0]}]}};
  engine.render(old);engine.render(view([]));finish(old);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(released,1,"superseded pending frame releases its consumer");
  assert.equal(rebuilds,0,"late hydration may not restore obsolete constraint collection");
  assert.equal(engine.assemblyConstraintMarkers.size,0);
 } finally {await server.close();}

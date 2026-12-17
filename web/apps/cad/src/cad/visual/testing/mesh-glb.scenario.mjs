@@ -40,10 +40,47 @@ const originalFetch=globalThis.fetch;
 try{
  globalThis.fetch=async()=>{calls++;return new Response(glb)};
  const repository=new VisualRepository();
- const [first,second]=await Promise.all([repository.hydrate(view),repository.hydrate(view)]);
+ const left=repository.acquire([view]),right=repository.acquire([view]);
+ const sharedPending=[repository.hydrate(view),repository.hydrate(view)];
+ left();
+ const [first,second]=await Promise.all(sharedPending);
+ assert.equal(repository.statistics().decodes,1);
+ assert.equal(repository.statistics().leases,1);
+ assert.ok(repository.statistics().bufferBytes>0);
+ right();right();
+ assert.equal(repository.statistics().entries,0);
  assert.equal(calls,1,"deduplicate artifact downloads");assert.equal(first.artifact.mesh,second.artifact.mesh);
  assert.equal(view.artifact.mesh,undefined,"keep server/query state lightweight");assert.deepEqual(first.artifact.mesh,mesh);
  repository.dispose();
+ // Releasing one pane during an in-flight transfer preserves its peer. The
+ // last release aborts the request and cannot erase a new lease for the key.
+ const interrupted=new VisualRepository();
+ const mainRelease=interrupted.acquire([view]),detailRelease=interrupted.acquire([view]);
+ let signal;
+ globalThis.fetch=(_url,options)=>new Promise((_resolve,reject)=>{
+  signal=options.signal;
+  signal.addEventListener("abort",()=>reject(new DOMException("Aborted","AbortError")),{once:true});
+ });
+ const interruptedLoad=assert.rejects(interrupted.hydrate(view),{name:"AbortError"});
+ mainRelease();
+ assert.equal(signal.aborted,false);
+ detailRelease();
+ assert.equal(signal.aborted,true);
+ globalThis.fetch=async()=>{calls++;return new Response(glb)};
+ const reopened=interrupted.acquire([view]);
+ await Promise.all([interruptedLoad,interrupted.hydrate(view)]);
+ assert.equal(interrupted.statistics().entries,1);
+ const updated={...view,artifact:{...descriptor,representations:{VISUAL:{...descriptor.representations.VISUAL,objectId:"new"}}}};
+ const newer=interrupted.acquire([updated]);
+ const [oldFrame,newFrame]=await Promise.all([interrupted.hydrate(view),interrupted.hydrate(updated)]);
+ assert.notEqual(oldFrame.artifact.mesh,newFrame.artifact.mesh);
+ assert.equal(interrupted.statistics().entries,2);
+ newer();
+ assert.equal((await interrupted.hydrate(view)).artifact.mesh,oldFrame.artifact.mesh);
+ assert.equal(interrupted.statistics().entries,1);
+ reopened();
+ assert.equal(interrupted.statistics().entries,0);
+ interrupted.dispose();
  // A verified preview can become the committed display without another GET or
  // decode, even after its transient download scope has been disposed.
  const main=new VisualRepository();

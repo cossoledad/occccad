@@ -9,14 +9,19 @@ const apiBaseURL = (import.meta.env?.VITE_API_BASE_URL ?? "").replace(/\/$/, "")
 
 export type DisplayArtifact = Artifact & {
     mesh: MeshData;
+    previousSurface?: WeakRef<MeshData>;
 };
 export type DisplayDocumentView = Omit<DocumentView, "artifact" | "artifacts"> & {
     artifact?: DisplayArtifact;
     artifacts?: Record<string, DisplayArtifact>;
 };
-// One viewport owns the decoded working set. No geometry is put in query/server state.
+// One authenticated workbench owns the decoded working set. No geometry enters query state.
 export class VisualRepository {
     private entries = new Map<string, Promise<LoadedVisual>>();
+    private leases = new Set<Set<string>>();
+    private loads = new Map<string, AbortController>();
+    private resident = new Map<string, LoadedVisual>();
+    private counters = {downloads:0,decodes:0};
     private decoder = new VisualDecoder();
     private bases = new Map<string, RawBase>();
     private generation = 0;
@@ -36,10 +41,11 @@ export class VisualRepository {
     }
     private key(a: Artifact): string {
         const ref = a.representations.VISUAL;
-        return `${ref?.objectId}:${ref?.digest}:${this.variant(a) ?? ""}`;
+        return JSON.stringify([ref?.schemaVersion,ref?.objectId,ref?.digest,this.variant(a),this.variant(a)?a.geometryKey:undefined]);
     }
-    async hydrate(view: DocumentView): Promise<DisplayDocumentView> {
+    async hydrate(view: DocumentView, valid:()=>boolean=()=>true): Promise<DisplayDocumentView> {
         const load = async (a: Artifact): Promise<DisplayArtifact> => {
+            if(!valid()||this.abort.signal.aborted)throw new DOMException("Display canceled","AbortError")
             const ref = a.representations.VISUAL;
             if (!ref)
                 throw new Error("Missing visual artifact");
@@ -61,14 +67,17 @@ export class VisualRepository {
                 this.entries.set(key, pending);
             }
             if (!pending) {
+                const controller=new AbortController()
+                this.loads.set(key,controller)
+                this.counters.downloads++
                 pending = (async () => {
                     const base = (this.owner ?? this).bases.get(scope);
                     const delta = !variant && base && base.digest !== ref.digest && ref.size >= 4096 && ref.size <= 64*1024*1024 && globalThis.crypto?.subtle && path.startsWith(`/api/documents/${encodeURIComponent(view.document.id)}/representations/`);
                     const requestPath = delta ? `${path}${path.includes('?') ? '&' : '?'}base=${encodeURIComponent(base.path)}` : path;
-                    let response = await fetch(requestPath.startsWith("/") ? `${apiBaseURL}${requestPath}` : requestPath, { credentials: "include", signal: this.abort.signal, headers: delta ? {Accept: `${VISUAL_DELTA_TYPE}, model/gltf-binary`} : undefined });
+                    let response = await fetch(requestPath.startsWith("/") ? `${apiBaseURL}${requestPath}` : requestPath, { credentials: "include", signal: controller.signal, headers: delta ? {Accept: `${VISUAL_DELTA_TYPE}, model/gltf-binary`} : undefined });
                     // The optional base may have expired or lost authorization
                     // while the target remains valid. Retry only the full target.
-                    if (delta && [400,403,404,409,410].includes(response.status)) response = await fetch(path.startsWith("/") ? `${apiBaseURL}${path}` : path, {credentials: "include", signal: this.abort.signal});
+                    if (delta && [400,403,404,409,410].includes(response.status)) response = await fetch(path.startsWith("/") ? `${apiBaseURL}${path}` : path, {credentials: "include", signal: controller.signal});
                     if (!response.ok)
                         throw new Error(`Display artifact download failed (${response.status})`);
                     const digest = variant ? /^"([a-f0-9]{64})"$/.exec(response.headers.get("ETag") ?? "")?.[1] : ref.digest;
@@ -87,32 +96,35 @@ export class VisualRepository {
                         if (hash !== digest)
                             throw new Error("Display artifact digest mismatch");
                     }
-                    const result = await (this.owner ?? this).decoder.decode(buffer, !this.owner, this.abort.signal);
-                    if (this.abort.signal.aborted) throw new DOMException("Preview canceled", "AbortError");
+                    this.counters.decodes++;
+                    const result = await (this.owner ?? this).decoder.decode(buffer, !this.owner, controller.signal);
+                    if (controller.signal.aborted) throw new DOMException("Preview canceled", "AbortError");
                     return result;
                 })();
                 this.entries.set(key, pending);
                 pending.catch(() => { if (this.entries.get(key) === pending)
-                    this.entries.delete(key); });
+                    {this.entries.delete(key);this.loads.delete(key)} });
             }
             const loaded = await pending, decoded = loaded.decoded;
-            if (this.abort.signal.aborted) throw new DOMException("Display canceled", "AbortError");
+            if (this.abort.signal.aborted||this.entries.get(key)!==pending) throw new DOMException("Display canceled", "AbortError");
+            this.resident.set(key, loaded);
             if ((a.representations.NAMING || decoded.association?.geometryId) && decoded.association?.geometryId !== a.geometryId) throw new Error("Visual geometry identity mismatch");
             if ((a.visualNamingDigest || a.representations.NAMING?.digest || decoded.association?.namingDigest) && decoded.association?.namingDigest !== (a.visualNamingDigest ?? a.representations.NAMING?.digest)) throw new Error("Visual Naming digest mismatch");
             if (variant && decoded.visualization?.precision !== variant) throw new Error("Visual precision mismatch");
+            let previousSurface:WeakRef<MeshData>|undefined;
             if (!this.owner && this.latest.get(scope) === generation) {
                 const previous = this.surfaces.get(scope);
-                if (previous && previous.deref() !== decoded.mesh) decoded.mesh.previousSurface = previous;
+                if (previous && previous.deref() !== decoded.mesh) previousSurface = previous;
                 this.surfaces.delete(scope);
                 this.surfaces.set(scope, new WeakRef(decoded.mesh));
                 if (this.surfaces.size > 512) this.surfaces.delete(this.surfaces.keys().next().value!);
             }
             if(!this.owner && !decoded.mesh.contourIncidence && decoded.mesh.buffers?.indices.length){
-                loaded.contours??=this.decoder.prepareContours(decoded.mesh,this.abort.signal).then(graph=>{
+                loaded.contours??=this.decoder.prepareContours(decoded.mesh,this.loads.get(key)?.signal??this.abort.signal).then(graph=>{
                     if(graph&&!decoded.mesh.contourIncidence)Object.defineProperty(decoded.mesh,'contourIncidence',{value:graph});
                 }).catch(error=>{loaded.contours=undefined;throw error;});
                 await loaded.contours;
-                if(this.abort.signal.aborted)throw new DOMException("Display canceled","AbortError");
+                if (this.abort.signal.aborted || this.entries.get(key) !== pending) throw new DOMException("Display canceled","AbortError");
             }
             if (this.owner) this.owner.reusablePreview = {key, loaded};
             else if (!variant && this.latest.get(scope) === generation && a.representationKind === 'PERSISTENT' && loaded.buffer && loaded.buffer.byteLength <= 64*1024*1024 && /^[a-f0-9]{64}$/.test(ref.digest)) {
@@ -124,7 +136,7 @@ export class VisualRepository {
                     while (bytes > 64*1024*1024) {const oldest = this.bases.keys().next().value!; bytes -= this.bases.get(oldest)!.buffer.byteLength; this.bases.delete(oldest);}
                 }
             }
-            return { ...a, mesh: decoded.mesh, visualization: decoded.visualization ?? a.visualization };
+            return { ...a, mesh: decoded.mesh,previousSurface, visualization: decoded.visualization ?? a.visualization };
         };
         const artifact = view.artifact ? await load(view.artifact) : undefined;
         const artifacts: Record<string, DisplayArtifact> = {};
@@ -137,11 +149,52 @@ export class VisualRepository {
         } }));
         return { ...view, artifact, artifacts };
     }
-    retain(views: DocumentView[]): void {
-        const active = new Set(views.flatMap(view => [...(view.artifact ? [view.artifact] : []), ...Object.values(view.artifacts ?? {})]).map(a => this.key(a)));
-        for (const key of this.entries.keys())
-            if (!active.has(key))
-                this.entries.delete(key);
+    // Reserve the entire frame before starting bounded asynchronous loads.
+    // A superseded frame may release its claim while another is still decoding.
+    acquire(views: DocumentView[], include?: (artifact: Artifact) => boolean): () => void {
+        const lease = new Set<string>();
+        for (const view of views)
+            for (const a of [...(view.artifact ? [view.artifact] : []), ...Object.values(view.artifacts ?? {})])
+                if (!include || include(a)) lease.add(this.key(a));
+        this.leases.add(lease);
+        return () => {
+            if (!this.leases.delete(lease)) return;
+            const retained = new Set<string>();
+            for (const consumer of this.leases) for (const key of consumer) retained.add(key);
+            for (const key of this.entries.keys())
+                if (!retained.has(key)) {
+                    this.loads.get(key)?.abort();
+                    this.loads.delete(key);
+                    this.entries.delete(key);
+                    this.resident.delete(key);
+                }
+        };
     }
-    dispose(): void { this.abort.abort(); this.decoder.dispose(); this.entries.clear(); this.bases.clear(); this.latest.clear(); this.surfaces.clear(); this.clearReusablePreview(); }
+    statistics() {
+        const buffers = new Set<ArrayBufferLike>();
+        const add = (value: unknown) => {
+            if (ArrayBuffer.isView(value)) buffers.add(value.buffer);
+            else if (value instanceof ArrayBuffer) buffers.add(value);
+        };
+        for (const { decoded, buffer } of this.resident.values()) {
+            add(buffer);
+            Object.values(decoded.mesh.buffers ?? {}).forEach(add);
+            Object.values(decoded.mesh.contourIncidence ?? {}).forEach(add);
+            Object.values(decoded.mesh.edgeProfile ?? {}).forEach(add);
+        }
+        for (const base of this.bases.values()) add(base.buffer);
+        return {
+            ...this.counters,
+            leases: this.leases.size,
+            entries: this.entries.size,
+            buffers: buffers.size,
+            bufferBytes: [...buffers].reduce((n, b) => n + b.byteLength, 0),
+        };
+    }
+    dispose(): void {
+        this.abort.abort()
+        for(const controller of this.loads.values())controller.abort()
+        this.loads.clear();this.leases.clear();this.resident.clear()
+        this.decoder.dispose(); this.entries.clear(); this.bases.clear(); this.latest.clear(); this.surfaces.clear(); this.clearReusablePreview();
+    }
 }

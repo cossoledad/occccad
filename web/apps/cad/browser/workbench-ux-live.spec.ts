@@ -1,5 +1,6 @@
+import {writeFile} from 'node:fs/promises';
 import {searchTool as tool} from './command-helpers';
-import {confirmCommandName} from "./command-labels";
+import {confirmCommandName,quantityLabel} from "./command-labels";
 import {expect,test,type Page} from '@playwright/test';
 import {treeNavigator} from './tree-helpers';
 import {observeViewport,worldScreen} from './camera-helpers';
@@ -386,4 +387,204 @@ test('updating a published face refreshes its glyph, anchors and face highlights
  await row.click();await expect.poll(()=>page.evaluate(()=>(window as any).__cameraEngine.selectedOverlays.length)).toBe(2);
  expect(await page.evaluate(()=>{const e=(window as any).__cameraEngine,entry=[...e.assemblyConstraintMarkers.entries()].find(([,m]:any)=>m.selection.id===e.selected[0].id) as any;if(!entry)return false;return e.assemblyConstraintReferences.get(entry[0]).every((s:any)=>e.selectionIndex.objectsFor(s.highlightTarget??s).includes(entry[1].group))})).toBe(true);
  await expect(page.locator('.ant-message-notice')).toHaveCount(0);await page.screenshot({path:info.outputPath('updated-constraint-face-bindings.png')});expect(errors).toEqual([]);
+});
+
+
+test("Product 分屏复用实例、独立相机、选中与编辑目标", async ({ page }, info) => {
+  test.setTimeout(240000);
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const login = await page.request.post("/api/auth/login", {
+    data: {
+      email: process.env.OCCCCAD_ADMIN_EMAIL ?? "admin@occccad.local",
+      password: process.env.OCCCCAD_ADMIN_PASSWORD,
+    },
+  });
+  expect(login.ok()).toBeTruthy();
+  await page.goto("/");
+  const seed = await page.evaluate(async () => {
+    // @ts-ignore real Vite application module
+    const { restApi: api } = await import("/src/api.ts");
+    const tag = Date.now();
+    const cube = async (name: string, length: number) => {
+      let v = await api.createDocument("PART", name + " " + tag);
+      v = await api.command(v.document.id, { type: "CREATE_SKETCH", plane: "XY" });
+      const sketch = v.part!.features[0].id;
+      v = await api.command(v.document.id, {
+        type: "EDIT_SKETCH",
+        sketchId: sketch,
+        operations: [{ type: "ADD_RECTANGLE", first: { x: 0, y: 0 }, second: { x: 10, y: 10 } }],
+      });
+      v = await api.command(v.document.id, {
+        type: "CREATE_SOLID_FEATURE",
+        sketchId: sketch,
+        generator: "LINEAR_EXTRUDE",
+        operation: "ADD",
+        length,
+      });
+      return v;
+    };
+
+    const part = await cube("Pane part", 10);
+    let sub = await api.createDocument("PRODUCT", "Pane sub " + tag);
+    sub = await api.command(sub.document.id, { type: "INSERT_INSTANCE", referencedDocumentId: part.document.id });
+    let root = await api.createDocument("PRODUCT", "Pane assembly " + tag);
+    const id = root.document.id;
+    for (const referencedDocumentId of [part.document.id, part.document.id, sub.document.id])
+      root = await api.command(id, { type: "INSERT_INSTANCE", referencedDocumentId });
+    const [first, second, child] = root.product!.instances.map((i) => i.id);
+    root = await api.command(id, {
+      type: "MOVE_INSTANCE",
+      instanceId: second,
+      translation: [40, 0, 0],
+      rotation: [0, 0, 0, 1],
+    });
+    root = await api.command(id, {
+      type: "MOVE_INSTANCE",
+      instanceId: child,
+      translation: [0, 35, 0],
+      rotation: [0, 0, 0, 1],
+    });
+    return {
+      id,
+      first,
+      second,
+      child,
+      version: root.document.versionId,
+      part: part.document.id,
+      secondName: root.product!.instances[1].name,
+      feature: part.part!.features[1].id,
+    };
+  });
+  await page.goto("/documents/" + seed.id);
+  const canvas = page.locator(".cad-viewport-canvas canvas");
+  await expect(canvas).toBeVisible();
+  await observeViewport(page);
+  const stats = () => page.evaluate(() => (window as any).__cameraEngine.viewportStatistics());
+  await expect.poll(async () => (await stats()).surfaces).toBe(3);
+  const cdp = await page.context().newCDPSession(page);
+  const heap = async () => {
+    await cdp.send("HeapProfiler.collectGarbage");
+    return cdp.send("Runtime.getHeapUsage");
+  };
+  const initialHeap = await heap();
+  const before = await stats();
+  // Check the actual scene pass. A correctly filtered mesh list can still
+  // display a stale floor shadow from the other camera.
+  await page.evaluate(() => {
+    const engine = (window as any).__cameraEngine;
+    const scene = engine.scene;
+    const previous = scene.onBeforeRender;
+    const counts: number[] = [];
+    (window as any).__shadowCounts = counts;
+    scene.onBeforeRender = function (...args: unknown[]) {
+      if (engine.otherPane) {
+        counts.push(engine.scenePresentation.casters.size);
+        if (counts.length === 2) scene.onBeforeRender = previous;
+      }
+      return previous.apply(this, args);
+    };
+  });
+  const open = async (id: string) => {
+    const node = page.locator(`[role=treeitem][data-tree-key$="/instance:${id}"]`).first();
+    await node.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "在分屏中查看", exact: true }).click();
+    await expect(page.getByRole("separator", { name: "调整分屏" })).toBeVisible();
+    await expect.poll(async () => (await stats()).panes).toBe(2);
+  };
+  const close = async () => {
+    await page.getByRole("button", { name: "关闭分屏" }).click();
+    await expect.poll(async () => (await stats()).panes).toBe(1);
+  };
+  await open(seed.second);
+  await expect(canvas).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => (window as any).__shadowCounts)).toEqual([1, 3]);
+  const splitHeap = await heap();
+  const shared = await stats();
+  expect(shared.decodes).toBe(before.decodes);
+  expect(shared.bufferBytes).toBe(before.bufferBytes);
+  expect(shared.bvh).toBe(before.bvh);
+  expect(shared.leases).toBe(2);
+  const r = (await canvas.boundingBox())!,
+    x = r.x + r.width * 0.75,
+    y = r.y + r.height * 0.5;
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -135);
+  await expect.poll(async () => (await stats()).other).not.toEqual(shared.other);
+  const zoomed = await stats();
+  expect(zoomed.current.position).toEqual(before.current.position);
+  expect(zoomed.active).toBe("main");
+  await page.mouse.click(x, y);
+  await expect.poll(async () => (await stats()).active).toBe("detail");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__cameraEngine.selected?.map((s: any) => s.occurrencePath)))
+    .toContain(seed.second);
+  await page.screenshot({ path: info.outputPath("split.png") });
+  await page.getByRole("button", { name: "上下分屏" }).click();
+  await page.getByRole("button", { name: "最大化分屏" }).click();
+  await page.getByRole("button", { name: "还原分屏" }).click();
+  await close();
+  expect((await stats()).leases).toBe(1);
+  await open(seed.child);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__cameraEngine
+          .detailRoots()
+          .map((o: any) => o.userData.occurrencePath)
+          .join(","),
+      ),
+    )
+    .toContain(seed.child + "/");
+  await close();
+  expect((await current(page, seed.id)).document.versionId).toBe(seed.version);
+  const cycles = [];
+  for (let i = 0; i < 20; i++) {
+    await open(seed.second);
+    await close();
+    const now = await stats();
+    expect(now.decodes).toBe(before.decodes);
+    expect(now.bufferBytes).toBe(before.bufferBytes);
+    cycles.push(now);
+  }
+  const closedHeap = await heap();
+  await cdp.detach();
+  const metrics = info.outputPath("viewport-resources.json");
+  await writeFile(
+    metrics,
+    JSON.stringify({ initialHeap, splitHeap, closedHeap, before, shared, zoomed, cycles }, null, 2),
+  );
+  await info.attach("resources", { path: metrics, contentType: "application/json" });
+  await open(seed.second);
+  await page.getByRole("button", { name: "激活编辑目标", exact: true }).click();
+  await expect(page.getByRole("button", { name: "当前编辑目标", exact: true })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__cameraEngine.editContext?.occurrencePath))
+    .toBe(seed.second);
+  await treeNavigator(page)(seed.secondName);
+  await page
+    .locator(`[role=treeitem][data-tree-key*="instance:${seed.second}"][data-tree-key$="pad:${seed.feature}"]`)
+    .dblclick();
+  const edit = page.getByRole("dialog", { name: "编辑 拉伸", exact: true });
+  await edit.getByRole("combobox", { name: quantityLabel("长度", "mm"), exact: true }).fill("14");
+  const ok = edit.getByRole("button", { name: confirmCommandName });
+  await expect(ok).toBeEnabled();
+  await ok.click();
+  await expect(edit).toHaveCount(0);
+  const length = async () =>
+    (await current(page, seed.part)).part.features.find((f: any) => f.id === seed.feature).length;
+  await expect.poll(length).toBe(14);
+  const displayed = () =>
+    page.evaluate(() => (window as any).__cameraEngine.editContext?.view.part.features.at(-1).length);
+  await expect.poll(displayed).toBe(14);
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect.poll(length).toBe(10);
+  await expect.poll(displayed).toBe(10);
+  await page.getByRole("button", { name: "重做", exact: true }).click();
+  await expect.poll(displayed).toBe(14);
+  expect((await stats()).panes).toBe(2);
+  await close();
+  expect(page.url()).toContain(seed.id);
+  expect(errors).toEqual([]);
 });

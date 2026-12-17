@@ -13,7 +13,14 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return target.isContentEditable || Boolean(target.closest("input, textarea, select, button, [role='button'], [role='tree'], [role='menu'], [role='menuitem'], [role='tab'], [role='listbox'], [role='combobox'], [role='dialog'], [contenteditable='true']"));
 }
 
-export type ModalInputHandlers={keyDown?:(event:KeyboardEvent)=>InputResult;keyUp?:(event:KeyboardEvent)=>InputResult;retainNavigationCapture?:(event:PointerEvent)=>boolean};
+export type ModalInputHandlers = {
+  gestureEnd?: () => void;
+  routeWheel?: (event: WheelEvent, dispatch: () => void) => void;
+  bounds?: () => DOMRect;
+  keyDown?: (event: KeyboardEvent) => InputResult;
+  keyUp?: (event: KeyboardEvent) => InputResult;
+  retainNavigationCapture?: (event: PointerEvent) => boolean;
+};
 
 export class InputManager {
   private readonly state = new InputStateTracker();
@@ -72,7 +79,7 @@ export class InputManager {
   }
 
   private localPoint(event: PointerEvent | WheelEvent): { x: number; y: number } {
-    const bounds = this.surface.getBoundingClientRect();
+    const bounds = this.modalInput.bounds?.()??this.surface.getBoundingClientRect();
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   }
 
@@ -130,6 +137,7 @@ export class InputManager {
     if (event.button === 3 || event.button === 4) return;
     const result = this.sink.pointerUp?.(this.pointerEvent(event, "up")) ?? InputResult.Ignored;
     if (result === InputResult.ReleaseCapture || event.buttons === 0) this.releasePointer(event.pointerId);
+    if (!event.buttons) this.modalInput.gestureEnd?.();
     if (isHandled(result)) event.preventDefault();
     if (event.button === 1) event.stopImmediatePropagation();
   };
@@ -159,7 +167,11 @@ export class InputManager {
     if (isHandled(this.sink.auxiliaryClick?.(event) ?? InputResult.Ignored) || event.button === 1) event.preventDefault();
   };
 
-  private onWheel = (event: WheelEvent): void => {
+  private onWheel = (event:WheelEvent):void=>{
+    if(this.modalInput.routeWheel)this.modalInput.routeWheel(event,()=>this.dispatchWheel(event));
+    else this.dispatchWheel(event)
+  };
+  private dispatchWheel = (event: WheelEvent): void => {
     const point = this.localPoint(event);
     const state = this.state.updatePointer(point.x, point.y, event.buttons, modifiersFromEvent(event));
     const result = this.sink.wheel?.({ x: point.x, y: point.y, deltaX: event.deltaX,
@@ -221,10 +233,15 @@ export class InputManager {
     }
   }
 
+  cancelCapturedGesture(): void {
+    if (this.capturedPointers.size) this.resetInput();
+  }
+
   private resetInput(): void {
     for (const pointerId of [...this.capturedPointers]) this.releasePointer(pointerId);
     this.sink.cancel?.();
     this.publishControlState(this.state.reset());
+    this.modalInput.gestureEnd?.();
   }
 
   private publishControlState(state: InputState): void {

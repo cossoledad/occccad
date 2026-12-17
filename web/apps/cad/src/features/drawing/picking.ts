@@ -78,6 +78,38 @@ function near(e: Entity, p: Point, r: number) {
     p.y <= Math.max(e.start.y, e.end.y) + r
   );
 }
+// Only roles of the analytic domain that are incident on the displayed
+// interval can be picked. A centre is accessible from every visible arc.
+function incident(ink: Entity, point: Point) {
+  return !ink.domain || (near(ink, point, 1e-7) && (ink.kind !== "ARC" || onArc(ink, point)));
+}
+export function sourceChoices(entities: Entity[], hit: SnapHit, preferred?: string, tolerance = 1e-6) {
+  const id = hit.entityId ?? preferred;
+  if (!id || hit.choices) return hit;
+  const alternatives =
+    entities.find(
+      (e) =>
+        e.id === id &&
+        e.alternatives &&
+        near(e, hit.point, tolerance) &&
+        (e.kind !== "ARC" || onArc(e, hit.point)),
+    )?.alternatives ??
+    entities.find(
+      (e) => e.id === id && e.alternatives && "center" in e && distance(e.center, hit.point) < 1e-7,
+    )?.alternatives;
+  if (!alternatives) return hit;
+  const choices: SnapHit[] = [];
+  for (const entityId of alternatives) {
+    const domain = entities.find((e) => e.id === entityId)?.domain;
+    if (!domain) continue;
+    if (hit.role) {
+      const q = anchorPosition(domain, hit.role);
+      if (!q || distance(q, hit.point) > 1e-7) continue;
+    }
+    choices.push({ ...hit, entityId, label: domain.sourceLabel || "来源" });
+  }
+  return choices.length > 1 ? { point: hit.point, label: "选择轮廓", choices } : (choices[0] ?? hit);
+}
 // The coincidence solver currently accepts line ends, explicit points and centres.
 // Never advertise a midpoint or quadrant and then constrain an unrelated end.
 export function constraintSnap(
@@ -94,10 +126,11 @@ export function constraintSnap(
       r = d;
     }
   };
-  for (const e of entities) {
+  for (const ink of entities) {
+    const e = ink.domain ?? ink;
     if (e.kind === "LINE") {
-      offer(e.id, e.start, "端点");
-      offer(e.id, e.end, "端点");
+      if (incident(ink, e.start)) offer(e.id, e.start, "端点");
+      if (incident(ink, e.end)) offer(e.id, e.end, "端点");
     } else if (e.kind === "POINT") offer(e.id, e.point, "点");
     else offer(e.id, e.center, "圆心");
   }
@@ -135,22 +168,25 @@ export function dimensionSnap(
 ): SnapHit | undefined {
   // The picked path owns its interior. A neighbouring long edge's endpoint
   // must not turn a short line into a point at sheet-fit zoom.
-  const own = preferred && entities.find((e) => e.id === preferred);
+  const picked = entities.find((e) => e.id === preferred);
+  const own = picked?.domain ?? picked;
   if (!precise && own && own.kind === "LINE") {
     const q = foot(own, p);
     if (q && Math.min(distance(q, own.start), distance(q, own.end)) > distance(own.start, own.end) * 0.25)
       return { point: p, entityId: own.id, label: "直线" };
   }
   let best: SnapHit | undefined;
-  for (const e of entities) {
+  for (const ink of entities) {
+    const e = ink.domain ?? ink;
     const offer = (point: Point, label: string, role?: AnchorRole, limit = radius) => {
+      if (role !== "CENTER" && !incident(ink, point)) return;
       const dist = distance(p, point);
       if (dist > Math.min(radius, limit)) return;
       if (best && distance(point, best.point) < 1e-8 && best.entityId !== e.id) {
         if (preferred === e.id) best = { point, entityId: e.id, role, label };
         else if (!preferred || preferred !== best.entityId) {
           const choices = best.choices ?? [best];
-          choices.push({ point, entityId: e.id, role, label });
+          if (!choices.some((x) => x.entityId === e.id)) choices.push({ point, entityId: e.id, role, label });
           best = { point, label: "重叠点 · 选择轮廓", choices };
         }
       } else if (!best || dist < distance(best.point, p)) best = { point, entityId: e.id, role, label };
@@ -230,7 +266,7 @@ export function snapPoint(
     const d = distance(q, p);
     if (d > r) return;
     const cost = d + penalty * r;
-    const supportId = anchor && e?.id.startsWith("projected-") ? e.id : undefined;
+    const supportId = anchor && !e?.alternatives && e?.id.startsWith("projected-") ? e.id : undefined;
     if (best?.supportId && supportId && best.supportId !== supportId && distance(q, best.point) < 1e-8) {
       best.supportId = undefined;
       best.anchor = undefined;
@@ -264,17 +300,23 @@ export function snapPoint(
         if (q) candidate(q, "近似点", undefined, undefined, 0.85);
         continue;
       }
-      candidate(e.start, "端点", e, lineRole(e, true));
-      candidate(e.end, "端点", e, lineRole(e, false));
-      candidate(mid(e.start, e.end), "中点", e, "MID");
+      const domain = e.domain?.kind === "LINE" ? e.domain : e;
+      if (incident(e, domain.start)) candidate(domain.start, "端点", e, lineRole(domain, true));
+      if (incident(e, domain.end)) candidate(domain.end, "端点", e, lineRole(domain, false));
+      const middle = mid(domain.start, domain.end);
+      if (incident(e, middle)) candidate(middle, "中点", e, "MID");
       nearest = foot(e, p);
       const q = base && foot(e, base);
       if (q && base && distance(q, base) > 1e-8) candidate(q, "垂足");
     } else {
-      if (e.kind === "ARC") {
-        candidate(onCircle(e, e.startAngle), "端点", e, "ARC_START");
-        candidate(onCircle(e, e.endAngle), "端点", e, "ARC_END");
-        candidate(onCircle(e, (e.startAngle + e.endAngle) / 2), "弧中点");
+      const domain = e.domain ?? e;
+      if (domain.kind === "ARC") {
+        const first = onCircle(domain, domain.startAngle),
+          last = onCircle(domain, domain.endAngle),
+          middle = onCircle(domain, (domain.startAngle + domain.endAngle) / 2);
+        if (incident(e, first)) candidate(first, "端点", e, "ARC_START");
+        if (incident(e, last)) candidate(last, "端点", e, "ARC_END");
+        if (incident(e, middle)) candidate(middle, "弧中点");
       }
       for (const t of Object.values(quadrants)) {
         const q = onCircle(e, t + (e.basis ?? 0));

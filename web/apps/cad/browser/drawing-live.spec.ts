@@ -946,6 +946,26 @@ test("零件投影预览、挂载、三视图补绘与改孔后更新与断连",
     '[data-direction="TOP"][data-hidden=true][data-support=LINE] path:first-child',
   );
   await expect(virtual).toHaveCount(2);
+  // Two pairs of aligned small holes produce four distinct ink spans.
+  // Each is drawn once and exposes two named sources only after picking.
+  const overlapping=plane.locator('[data-direction="TOP"][data-hidden=true][data-candidates="2"] path:first-child');
+  await expect(overlapping).toHaveCount(4);
+  const coincidence=await overlapping.first().evaluate(el=>{
+    const path=el as SVGPathElement;
+    const {x,y}=path.getPointAtLength(path.getTotalLength()/2).matrixTransform(path.getScreenCTM()!);
+    return {x,y}
+  })
+  await root.getByRole("button",{name:"标注",exact:true}).click();
+  await page.mouse.click(coincidence.x,coincidence.y)
+  const choices=plane.locator(".drawing-pick-list button");
+  await expect(choices).toHaveCount(2)
+  expect(new Set(await choices.allTextContents()).size).toBe(2)
+  await choices.first().hover()
+  await page.keyboard.press("Escape")
+  await expect(choices).toHaveCount(0)
+  await expect(plane).toHaveAttribute("data-tool","dimension")
+  await page.keyboard.press("Escape")
+
   const walls = await virtual.evaluateAll((els) =>
     els.map((el) => {
       const path = el as SVGPathElement;

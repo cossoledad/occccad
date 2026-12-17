@@ -57,6 +57,11 @@ export const constructionTool = (tool: string): tool is ConstructionKind =>
   Object.hasOwn(constructionNames, tool);
 export const pointConstruction = (tool: string) => tool === "axis" || tool === "pitch2" || tool === "pitch3";
 type Item = {
+  // Projection hit geometry only. Never copied to authored sheet objects.
+  domain?: Entity;
+  alternatives?: string[];
+  sourceLabel?: string;
+  related?: string;
   construction?: Construction;
   isometric?: boolean;
   basis?: number;

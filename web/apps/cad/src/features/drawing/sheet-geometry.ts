@@ -1,4 +1,5 @@
 import {
+  fmt,
   type Drawing,
   type DrawingView,
   type Entity,
@@ -13,7 +14,13 @@ import {
   supportKey,
   objectKey,
 } from "./model";
-import { ellipseAnchors, type Projection, type Direction } from "./projection";
+import {
+  directions,
+  ellipseAnchors,
+  type Projection,
+  type Direction,
+  type ProjectionCurve,
+} from "./projection";
 import { graphics } from "./vectors";
 
 export const fromPaper = (s: Sheet, p: Point) => add(s.center, mul(p, 1 / s.scale));
@@ -47,23 +54,62 @@ export function sheetGeometry(m: Drawing, projections: Map<Direction, Projection
     pickable: Entity[] = [],
     snappable: Entity[] = [];
   const layers = projectionInk(m);
+  // A side silhouette and a normal-view hole can share profile evidence.
+  // Show the normal-view coordinates for disambiguation only.
+  const relatedLabels = new Map<string, string>();
+  for (const v of m.views ?? []) {
+    const projection = projections.get(v.direction);
+    for (const c of projection?.curves ?? []) {
+      if (c.related && c.kind === "CIRCLE" && !c.hidden && !c.tangent && !relatedLabels.has(c.related))
+        relatedLabels.set(
+          c.related,
+          directions[v.direction] + " (" + fmt(c.center.x) + ", " + fmt(c.center.y) + ")",
+        );
+    }
+  }
   for (const v of m.views ?? []) {
     const basis = v.rotation ?? 0;
     const point = (p: Point) =>
       fromPaper(m.sheet, add(v.position, mul(rotated(sub(p, v.origin), basis), v.scale)));
-    for (const c of projections.get(v.direction)?.curves ?? []) {
+    const projection = projections.get(v.direction);
+    if (!projection) continue;
+    const domains = new Map<string, Entity>();
+    function emit(c: ProjectionCurve, domainOnly = false) {
       const l = layers.find((l) => l.dashed === !!c.hidden)!;
       const stable = c.kind !== "POLYLINE" && c.supportId;
       const base = {
         basis,
+        sourceLabel: c.related ? (relatedLabels.get(c.related) ?? c.sourceLabel) : c.sourceLabel,
+        related: c.related,
         sourceScale: v.scale,
         isometric: v.direction === "ISO",
         layerId: l.id,
         id: stable ? supportKey(v.id, stable) : "ink:" + v.id + ":" + pickable.length,
       };
       function include(e: Entity) {
-        if (stable) supports.push(e);
+        if (stable && !domains.has(e.id)) {
+          domains.set(e.id, e);
+          supports.push(e);
+        }
+        if (domainOnly) return;
+        const domain = domains.get(e.id);
+        if (domain && domain !== e) e = { ...e, domain };
         if ((c.tangent && !v.showTangent) || l.hidden || (l.dashed && !v.showHidden)) return;
+        if (c.candidates?.length) {
+          const alternatives = c.candidates.map((id) => supportKey(v.id, id)).filter((id) => domains.has(id));
+          for (const id of alternatives) {
+            const hit = {
+              ...e,
+              id,
+              alternatives,
+              domain: domains.get(id),
+              related: domains.get(id)?.related,
+            };
+            pickable.push(hit);
+            if (!l.noSnap) snappable.push(hit);
+          }
+          if (alternatives.length) return;
+        }
         pickable.push(e);
         if (!l.noSnap) snappable.push(e);
       }
@@ -92,6 +138,8 @@ export function sheetGeometry(m: Drawing, projections: Map<Direction, Projection
           endAngle: c.endAngle + basis,
         });
     }
+    for (const c of projection.supports ?? []) emit(c, true);
+    for (const c of projection.curves ?? []) emit(c);
   }
   return { supports, pickable, snappable };
 }

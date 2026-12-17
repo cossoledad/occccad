@@ -1,0 +1,72 @@
+.viewport-partition,
+.viewport-detail {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.viewport-divider {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  background: #768daa29;
+  z-index: 5;
+}
+.viewport-divider:hover,
+.viewport-divider:focus-visible {
+  background: #487cf866;
+}
+.viewport-partition[data-layout="columns"] .viewport-divider {
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  margin-left: -3px;
+  cursor: col-resize;
+  border-inline: 1px solid #768daa40;
+}
+.viewport-partition[data-layout="rows"] .viewport-divider {
+  left: 0;
+  right: 0;
+  height: 6px;
+  margin-top: -3px;
+  cursor: row-resize;
+  border-block: 1px solid #768daa40;
+}
+.viewport-detail-bar {
+  display: flex;
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 96%;
+  background: var(--color-surface, #fff);
+  box-shadow: 0 1px 5px #20365425;
+  border-radius: 6px;
+  padding: 2px;
+  pointer-events: auto;
+}
+.viewport-detail-bar button {
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
+  border: 0;
+  border-radius: 4px;
+  min-width: 25px;
+  padding: 3px 6px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+}
+.viewport-detail-bar button:first-child {
+  flex: auto;
+  font-size: 12px;
+}
+.viewport-detail-bar button:disabled {
+  cursor: default;
+  color: #315a99;
+}
+.viewport-detail-bar button:enabled:hover {
+  background: #4174ef1a;
+}

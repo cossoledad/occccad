@@ -72,7 +72,7 @@ func sketchSuggestions(part PartModel, p *PartProjection) []DrawingSuggestion {
 	}
 	edges := map[key]string{}
 	var lines []DrawingEntity
-	for _, curve := range p.Curves {
+	for _, curve := range p.measurementCurves() {
 		id := curve.SupportID
 		if id == "" || curve.Hidden || curve.Tangent {
 			continue

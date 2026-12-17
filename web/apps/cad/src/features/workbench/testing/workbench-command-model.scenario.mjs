@@ -24,6 +24,12 @@ try {
   assert.equal(searchCommands(part, "不存在", state).length, 0);
   assert.equal(searchCommands(contextualToolbars(catalog, "SKETCHER"), "拉伸", state).length, 0);
   assert.equal(searchCommands([...part, ...part], "", state).length, 2);
+  const duplicated = ["solid", "surface"].map(id => ({
+    section:id,tabIds:[id],name:"创建",items:[{name:"拉伸",commandId:id}]
+  }));
+  const labels = [{id:"solid",name:"实体"},{id:"surface",name:"曲面"}];
+  const byTab = searchCommands(duplicated,"曲面 拉伸",()=>({visible:true,enabled:true}),undefined,labels);
+  assert.deepEqual(byTab.map(item=>item.toolbarName),["曲面 · 创建"],"show the configured tab label, not the section key");
   const ranked = [{name:"建模",items:[
     {name:"说明",commandId:"help",helpText:"如何拉伸"},
     {name:"薄壁拉伸",commandId:"thin"},

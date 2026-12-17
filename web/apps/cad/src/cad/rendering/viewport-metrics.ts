@@ -2,8 +2,8 @@ import * as THREE from "three";
 
 export type ViewportMetrics = { cssWidth: number; cssHeight: number; devicePixelRatio: number };
 
-export function viewportMetrics(renderer: THREE.WebGLRenderer): ViewportMetrics {
-  return { cssWidth: Math.max(renderer.domElement.clientWidth, 1), cssHeight: Math.max(renderer.domElement.clientHeight, 1),
+export function viewportMetrics(renderer: THREE.WebGLRenderer,surface:HTMLElement=renderer.domElement): ViewportMetrics {
+  return { cssWidth: Math.max(surface.clientWidth, 1), cssHeight: Math.max(surface.clientHeight, 1),
     devicePixelRatio: renderer.getPixelRatio() };
 }
 

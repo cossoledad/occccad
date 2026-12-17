@@ -380,6 +380,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
     setSelected(new Set());
   }, [doc.versionId]);
   useLayoutEffect(() => {
+    registry.setContext(JSON.stringify([id, root.id]));
     setSheetId(root.id);
     setLayerID((root.layers.find((l) => !l.hidden && !l.locked) ?? root.layers[0]).id);
     setFit((x) => x + 1);
@@ -646,6 +647,8 @@ function SheetEditor({ view }: { view: DocumentView }) {
     m.dimensions.some((d) => selected.has(d.id))
   );
   const commands = {
+    dialogOpen,
+    blocked: points.length > 0 || motion?.step.kind === "displacement" || distanceMode,
     canExtract:
       !!m.views?.length && !scene.loading && !scene.error && !annotation.locked && !annotation.hidden,
     openExtract: () => {
@@ -746,13 +749,17 @@ function SheetEditor({ view }: { view: DocumentView }) {
         ...(Object.keys(toolNames) as Tool[]).map((k) => ({
           id: "drawing." + k,
           execute: () => latest.current.begin(k),
-          isEnabled: () => k === "select" || !latest.current.disabled,
+          isEnabled: () =>
+            !latest.current.dialogOpen &&
+            (k === "select" || (!latest.current.disabled && !latest.current.blocked)),
           isActive: () => !latest.current.relation && latest.current.tool === k,
         })),
       ]),
     [registry],
   );
   useLayoutEffect(() => {
+    registry.completeForm(dialogOpen);
+    registry.completeTool(relation ?? tool);
     registry.notifyStateChanged();
   }, [
     registry,
@@ -1256,7 +1263,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (revision || (!project && document.querySelector('[role="dialog"]'))) return;
+      if (e.keyCode === 229 || revision || (!project && document.querySelector('[role="dialog"]'))) return;
       if (
         e.isComposing ||
         e.defaultPrevented ||
@@ -1302,6 +1309,10 @@ function SheetEditor({ view }: { view: DocumentView }) {
       return;
     }
     if (e.key === "Escape") {
+      if (!project || input) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       warn("");
       if (input) {
         setInput("");
@@ -1913,6 +1924,7 @@ function SheetEditor({ view }: { view: DocumentView }) {
                   ? () => {}
                   : pick
             }
+            associating={!!relation}
             pointTargets={
               relation === "COINCIDENT" ||
               (!selected.size && (relation === "POINT_ON_OBJECT" || relation === "MIDPOINT"))

@@ -1496,7 +1496,7 @@
         "composition.trimmed-arc.support-domain-eligibility": "c643884ba09a6f54fbd74fbaf5431c1bd5c53cdd45ea036fcea0422d4e5db34b",
         "composition.trimmed-arc.production-ui-eligibility": "618cf467711640e28cb54b1af0043db5f147604aaa65df4b3cf23077feb0117a",
         "composition.edit-intent.production-ui": "059824b7c6e3691721b72f8990404e6b26b2cc61403faf8b84b0a4602d22b532",
-        "composition.constraint-display.incremental-ui": "cd8a53c29767be28e90fedc165b217ded22d8410b21d2558c3f1e0bc2bb96e82",
+        "composition.constraint-display.incremental-ui": "a630048f1ea2b3dfcfd0aee71c0c0905d1a04e483d713f72612c46c0032b9bd9",
         "composition.preview-candidate.strict-diagnostics": "9120e5088fc7ba88f5cee1c5339cee3b432c984a1a6f6e543cf0264cae6b3f5e",
         "coincidence.plane-plane.edit-preview-commit": "ad67a19d9ada7081bfbd65590846a120e860979eb969dc66980d57892000798d",
         "composition.constraint-display.accepted-occurrences": "ad67a19d9ada7081bfbd65590846a120e860979eb969dc66980d57892000798d",

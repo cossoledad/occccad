@@ -279,6 +279,7 @@ func (s *Service) retargetDrawing(ctx context.Context, before DrawingModel, page
 		views[v.ID] = v
 	}
 	resolved := map[string]string{}
+	wasDisplayed, displayed := before.displayedSupports(previous), page.displayedSupports(current)
 	var issues []DrawingIssue
 	bind := func(key string) (string, error) {
 		if !projected(key) {
@@ -314,6 +315,9 @@ func (s *Service) retargetDrawing(ctx context.Context, before DrawingModel, page
 				reason = "SUPPORT_UNAVAILABLE"
 			}
 			issues = append(issues, DrawingIssue{ViewID: id, SupportID: key, Kind: old.shapes[raw].Kind, Reason: reason})
+		}
+		if target != "" && wasDisplayed[key] && !displayed[target] {
+			issues = append(issues, DrawingIssue{ViewID: id, SupportID: key, Kind: old.shapes[raw].Kind, Reason: "SUPPORT_OCCLUDED"})
 		}
 		resolved[key] = target
 		return target, nil

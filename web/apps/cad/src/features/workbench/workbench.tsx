@@ -1,3 +1,5 @@
+import {useDocumentState} from "../../cad/document/document-session-context";
+import {documentPartition,matchesPath,type DetailPane} from "../../viewport/viewport-partition";
 import { DrawingWorkbench } from "../drawing/drawing-workbench";
 import {booleanSuggestion,creationCommand,creationInputs,creationName,isSolidCreation,reuseDimensions,solidSuggestions} from "./solid-creation";
 import {defaultRegionIDs} from './profile-region-selection';
@@ -209,6 +211,9 @@ export function Workbench() {
 function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDocument>}) {
   const { documentID = "" } = useParams();
   const documentSessions = useDocumentSessions();
+  const [partition,setPartition]=useDocumentState(documentSessions,documentID,documentPartition,()=>null);
+  const changePartition=(pane?:DetailPane)=>setPartition(pane??null);
+
   const navigate = useAppNavigation();
   const replaceRouteQuery = useReplaceRouteQuery();
   const newSketchSession = useRef<NewSketchSession | undefined>(undefined);
@@ -905,6 +910,27 @@ function ModelWorkbench({document}: {document: ReturnType<typeof useWorkbenchDoc
     if (drawingBranch && roots.length===1) roots[0].children=[...(roots[0].children??[]),drawingBranch];
     return roots;
   }, [drawingBranch,view, motionDraft, motionJobs.data, motionDisplay, motionOpen, motionCommandActive, editingView, editSession, store.activeSketchID, activeInstancePath, treeVisibilityOverrides]);
+  const paneNode = useMemo(() => {
+    if (!partition || partition.path.rootDocumentId !== documentID) return;
+    function find(nodes: SpecificationTreeNode[]): SpecificationTreeNode | undefined {
+      for (const node of nodes) {
+        if (
+          node.documentId === partition!.documentId &&
+          node.instancePath &&
+          ["INSTANCE", "PART", "PRODUCT"].includes(node.kind ?? "") &&
+          matchesPath(partition!.path, node.instancePath)
+        )
+          return node;
+        const child = node.children && find(node.children);
+        if (child) return child;
+      }
+    }
+    return find(treeNodes);
+  }, [treeNodes, partition, documentID]);
+  useEffect(() => {
+    if (partition && view?.document.id === documentID && !motionDisplay && treeNodes.length && !paneNode)
+      changePartition();
+  }, [partition, view, treeNodes, paneNode, motionDisplay, documentID]);
   useEffect(()=>{
     normalViewRequest.current+=1;
     return ()=>{normalViewRequest.current+=1;};
@@ -1674,6 +1700,10 @@ onViewResult:async(node,asWork,operation)=>{
                 viewport.current?.clearCommandPreview();setFeatureInputs([result.artifact]);setHistoryResult(String(node.entityId));
               }).catch(error=>{if(historyGeneration.current===generation&&(!operation||operation.current))operationFeedback(error,"查看步骤结果");});
             },
+onOpenSplit:node=>{
+  if(!node.instancePath?.canonical||!node.documentId||node.instancePath.rootDocumentId!==documentID)return
+  changePartition({path:node.instancePath,documentId:node.documentId,ratio:partition?.ratio??.5,axis:partition?.axis??"columns"})
+},
 onOpenDocumentTab:async(node,operation) => {
               const targetDocumentId = node.kind === "INSTANCE" ? node.documentId : node.sourceDocumentId;
               if (targetDocumentId) await openDocumentTab(targetDocumentId, client, api.openDocument, path=>{if(!operation||operation.current)navigate(path);})
@@ -2080,6 +2110,7 @@ onToggleConstruction:(node)=>{
               setMountedDrawingKey(nodes.length === 1 && nodes[0].openDocument ? nodes[0].key : undefined);
               if (!viewport.current?.captureToolSelections(selections)) store.setSelections(selections);
             }}
+            onOpenSplit={view.product&&!motionDisplay?node=>executeTree("onOpenSplit",{node}):undefined}
             onOpenDocumentTab={node=>executeTree("onOpenDocumentTab",{node})}
             onActivate={node=>executeTree("onActivate",{node})}
 			onEdit={node=>executeTree("onEdit",{node})}
@@ -2153,7 +2184,15 @@ onToggleConstruction:(node)=>{
           type="warning" showIcon message="当前几何暂不能用于关联建模"
           description="当前几何的引用信息暂不可用，请重新计算或重新选择。"
           action={repairableImport && canEdit ? <Button size="small" loading={command.isPending} onClick={() => command.mutate(() => api.command(editingView!.document.id, {type:"REPAIR_IMPORT_NAMING",targetId:repairableImport.id}))}>修复导入引用</Button> : undefined} />}
-        <Suspense fallback={<div className="viewport-loading"><Spin size="large" /></div>}><CadViewport ref={viewport} measurementLayouts={measurementLayouts?.documentId===documentID?measurementLayouts:undefined} onDocumentDisplayed={(documentId,revisionId)=>setAssistantDisplayed({documentId,revisionId})} onSceneMetrics={globalOptions?.setMetrics} applicationDisplay={motionOpen||motionRepair||restoringMechanism?applicationDisplay(motionDisplay?.view??view,mechanismDefinition??restoringMechanism,motionDisplay,motionPosePreview,motionAcceptedFrame??restoringPoses):undefined} view={replacementPreview?.document.versionId===view.document.versionId?replacementPreview:motionDisplay?.view??view} motionDisplay={motionDisplay} mechanism={motionOpen||motionRepair?mechanismDefinition:undefined} mechanismSelection={store.selection?.kind==="kinematic-object"?store.selection.id:undefined} documentSessions={documentSessions}
+        <Suspense fallback={<div className="viewport-loading"><Spin size="large" /></div>}><CadViewport ref={viewport}
+          partition={partition&&paneNode?.instancePath&&!motionDisplay?{
+            pane:partition,title:paneNode.instancePath.segments.at(-1)?.instanceName||paneNode.instancePath.display,
+            editing:activeInstancePath===partition.path.canonical&&activeID===partition.documentId,
+            pinned:!!pinnedReferenceInPath(view.structureTree,partition.path.canonical),
+            shared:!!view.resolvedInstances?.some(r=>r.documentId===partition.documentId&&r.occurrencePath!==partition.path.canonical),
+            change:changePartition,activate:()=>executeTree("onActivate",{node:paneNode}),
+          }:undefined}
+          measurementLayouts={measurementLayouts?.documentId===documentID?measurementLayouts:undefined} onDocumentDisplayed={(documentId,revisionId)=>setAssistantDisplayed({documentId,revisionId})} onSceneMetrics={globalOptions?.setMetrics} applicationDisplay={motionOpen||motionRepair||restoringMechanism?applicationDisplay(motionDisplay?.view??view,mechanismDefinition??restoringMechanism,motionDisplay,motionPosePreview,motionAcceptedFrame??restoringPoses):undefined} view={replacementPreview?.document.versionId===view.document.versionId?replacementPreview:motionDisplay?.view??view} motionDisplay={motionDisplay} mechanism={motionOpen||motionRepair?mechanismDefinition:undefined} mechanismSelection={store.selection?.kind==="kinematic-object"?store.selection.id:undefined} documentSessions={documentSessions}
           editingView={motionDisplay?undefined:replacementPreview?.document.versionId===view.document.versionId&&baseEditingView&&activeInstancePath?acceptedContextView(baseEditingView,replacementPreview,activeInstancePath):editingView} activeInstancePath={motionDisplay?undefined:activeInstancePath} activeInstanceTranslation={replacementPreview?.resolvedInstances?.find(i=>i.occurrencePath===activeInstancePath)?.translation??activeResolvedInstance?.translation}
           liveDefinitionProjection={Boolean(canEdit && editSession?.hostDocumentId===view.document.id && activeInstancePath &&
             !pinnedReferenceInPath(view.structureTree,activeInstancePath))}

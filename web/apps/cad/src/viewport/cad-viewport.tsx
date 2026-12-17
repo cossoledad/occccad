@@ -1,3 +1,4 @@
+import {PartitionControls,type PartitionControlsProps} from "./partition-controls";
 import type {SketchInspection} from "../cad/sketch/sketch-diagnostics";
 import type {CurveInputSession} from "../cad/interaction/curve-input-feedback";
 import type { SceneSettings } from "../cad/rendering/scene-settings";
@@ -69,6 +70,7 @@ export type CadViewportHandle = {
 };
 
 type Props = {
+  partition?:PartitionControlsProps;
   measurementLayouts?:{documentId:string;layouts:import("../cad/measurement/annotation-layout").AnnotationLayouts;save?:(id:string,position:[number,number,number]|undefined)=>void};
   onSceneMetrics?:(metrics:import("../cad/rendering/scene-settings").SceneMetrics)=>void;
   onDocumentDisplayed?:(documentId:string,revisionId:string)=>void;
@@ -262,6 +264,7 @@ export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadView
   useEffect(() => { engine.current?.setCaptureSettings(props.captureSettings); }, [props.captureSettings]);
   useEffect(() => { engine.current?.setTreeVisibilityOverrides(props.treeVisibilityOverrides); }, [props.treeVisibilityOverrides]);
 
+  useEffect(()=>{engine.current?.setPartition(props.partition?.pane)},[props.partition?.pane]);
   useImperativeHandle(ref, () => ({
     captureScreenshot: () => engine.current?.captureScreenshot() ?? Promise.reject(new Error("视口尚未就绪")),
     retryDocumentDisplay:()=>{
@@ -310,7 +313,7 @@ export const CadViewport = forwardRef<CadViewportHandle, Props>(function CadView
     beginExternalReconnect: (externalID,queue) => engine.current?.beginExternalReconnect(externalID,queue),
   }), []);
 
-  return <><div ref={host} className="cad-viewport-canvas" data-property-preview={props.propertyPreview?.versionId} />
+  return <>{props.partition&&<PartitionControls {...props.partition} activate={()=>{engine.current?.focusDetail(true);props.partition?.activate()}}/>}<div ref={host} className="cad-viewport-canvas" data-property-preview={props.propertyPreview?.versionId} />
     {props.activeSketchID&&props.activeToolID==="sketch.project"&&toolPrompt&&
       <div className="sketch-projection-prompt" role="status">{toolPrompt}</div>}
     {props.activeSketchID&&!dimensionEditor&&sketchCommand?.presentation==="advanced"&&<SketchCommandPanel state={sketchCommand} prompt={toolPrompt} onAction={action=>engine.current?.commandAction(action)} />}

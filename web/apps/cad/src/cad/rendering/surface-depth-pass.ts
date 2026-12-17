@@ -191,13 +191,14 @@ export class SurfaceDepthPass {
     if(!transparent&&!ao&&!resolve){this.invalidate();this.inputs.clear();this.scene.clear();return;}
     const size=renderer.getDrawingBufferSize(this.size);
     if(!size.equals(this.uniforms.uCadDepthSize.value)){this.target.setSize(size.x,size.y);this.uniforms.uCadDepthSize.value.copy(size)}
+    const area=renderer.getViewport(new THREE.Vector4()).multiplyScalar(renderer.getPixelRatio()).round();
     const c=camera as THREE.PerspectiveCamera|THREE.OrthographicCamera;
     this.aoUniforms.uCadAONearFar.value.set(c.near,c.far);
     this.aoUniforms.uCadAOPerspective.value=c instanceof THREE.PerspectiveCamera?1:0;
-    this.aoUniforms.uCadAOScale.value=c instanceof THREE.PerspectiveCamera?2*Math.tan(THREE.MathUtils.degToRad(c.fov/2))/c.zoom/size.y:(c.top-c.bottom)/c.zoom/size.y;
+    this.aoUniforms.uCadAOScale.value=c instanceof THREE.PerspectiveCamera?2*Math.tan(THREE.MathUtils.degToRad(c.fov/2))/c.zoom/Math.max(1,area.w):(c.top-c.bottom)/c.zoom/Math.max(1,area.w);
     this.aoUniforms.uCadAOPixelRadius.value=12*renderer.getPixelRatio();
     const changed=this.inputs.update(renderer,source,camera,meshes,size,ao&&!transparent,this.visibleMaterial.clippingPlanes??[]);
-    if(this.caching&&this.valid&&!changed){this.statistics.hits++;return;}
+    if(this.caching&&this.valid&&!changed&&this.target.viewport.equals(area)){this.statistics.hits++;return;}
     this.statistics.misses++;this.valid=false;
     this.scene.clear();
     for(const mesh of meshes){
@@ -211,13 +212,13 @@ export class SurfaceDepthPass {
     }
     const target=renderer.getRenderTarget(),viewport=renderer.getViewport(new THREE.Vector4()),scissor=renderer.getScissor(new THREE.Vector4()),scissorTest=renderer.getScissorTest();
     try {
-      renderer.setRenderTarget(this.target);renderer.setScissorTest(false);renderer.clear(true,true,false);renderer.render(this.scene,camera);this.statistics.passes++;
+      this.target.viewport.copy(area);renderer.setRenderTarget(this.target);renderer.setScissorTest(false);renderer.clear(true,true,false);renderer.render(this.scene,camera);this.statistics.passes++;
       this.opaqueUniforms.uCadOpaqueDepth.value=this.target.depthTexture;
       if(resolve&&transparent){
         if(!this.opaqueTarget){this.opaqueTarget=new THREE.WebGLRenderTarget(1,1,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true});this.opaqueTarget.depthTexture=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);}
         if(this.opaqueTarget.width!==size.x||this.opaqueTarget.height!==size.y)this.opaqueTarget.setSize(size.x,size.y);
         for(const mesh of meshes){const proxy=this.proxies.get(mesh)!;const depth=(m:THREE.Material)=>opaque(m)?this.visibleMaterial:this.invisibleMaterial;proxy.material=Array.isArray(mesh.material)?mesh.material.map(depth):depth(mesh.material);}
-        this.visibleMaterial.colorWrite=false;renderer.setRenderTarget(this.opaqueTarget);renderer.clear(true,true,false);renderer.render(this.scene,camera);this.statistics.passes++;this.opaqueUniforms.uCadOpaqueDepth.value=this.opaqueTarget.depthTexture;
+        this.visibleMaterial.colorWrite=false;this.opaqueTarget.viewport.copy(area);renderer.setRenderTarget(this.opaqueTarget);renderer.clear(true,true,false);renderer.render(this.scene,camera);this.statistics.passes++;this.opaqueUniforms.uCadOpaqueDepth.value=this.opaqueTarget.depthTexture;
       }
       this.valid=true;
     }

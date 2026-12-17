@@ -92,6 +92,7 @@ export function SpecificationTree(props: {
   activeDocumentId?: string; activeInstancePath?: string; workingBodyId?: string;workingGeometricalSetId?:string;
   onSelect: (nodes: SpecificationTreeNode[]) => void; onHover?: (node?: SpecificationTreeNode) => void;
   onActivate?: (node: SpecificationTreeNode) => void;
+  onOpenSplit?: (node:SpecificationTreeNode)=>void;
   onOpenDocumentTab?: (node: SpecificationTreeNode) => void;
   onViewResult?: (node:SpecificationTreeNode,work?:boolean)=>void;
   allowWorkPosition?:boolean;
@@ -113,7 +114,7 @@ export function SpecificationTree(props: {
   onToggleVisibility?: (node: SpecificationTreeNode, scope: "DEFINITION" | "OCCURRENCE", mode?: "SHOW" | "HIDE" | "INHERIT") => void;
   onToggleSuppression?: (node: SpecificationTreeNode) => void;
 }) {
-  const { documentSessions, hostDocumentId, nodes, selectedKeys, ancestorHintKeys, selectionToken, highlightedKey, highlightedKeys, editSession, activeDocumentId, activeInstancePath, workingBodyId, workingGeometricalSetId, allowHistoricalCreation, onSelect, onActivate, onOpenDocumentTab, onViewResult, onEdit, onReplace, onMove, onInsertAfter, onProperties, onCreatePart, onReferenceMode, onDetach, onReconnect, onRefresh, onUpdate, onHover, onDelete, onToggleConstruction, onToggleVisibility, onToggleSuppression } = props;
+  const { documentSessions, hostDocumentId, nodes, selectedKeys, ancestorHintKeys, selectionToken, highlightedKey, highlightedKeys, editSession, activeDocumentId, activeInstancePath, workingBodyId, workingGeometricalSetId, allowHistoricalCreation, onSelect, onActivate, onOpenSplit, onOpenDocumentTab, onViewResult, onEdit, onReplace, onMove, onInsertAfter, onProperties, onCreatePart, onReferenceMode, onDetach, onReconnect, onRefresh, onUpdate, onHover, onDelete, onToggleConstruction, onToggleVisibility, onToggleSuppression } = props;
   const {highlightedKey:_highlightedKey,highlightedKeys:_highlightedKeys,...rowInputs}=props;
   const stableInputs=useRef(rowInputs);
   if(!shallow(stableInputs.current,rowInputs))stableInputs.current=rowInputs;
@@ -304,6 +305,9 @@ export function SpecificationTree(props: {
             node.detachDocument?{key:"detach",icon:menuIcon("tree.detach"),label:"取消挂载",onClick:()=>{setContextMenu(undefined);node.detachDocument?.()}}:null,
             node.onEditNode?{key:"edit",icon:menuIcon("tree.edit"),label:menuLabel("tree.edit"),onClick:()=>invokeDefault(node)}:null,
             node.onUpdateNode?{key:"update-source",disabled:node.updateDisabled,icon:menuIcon("tree.update"),label:menuLabel("tree.update"),onClick:()=>{setContextMenu(undefined);node.onUpdateNode?.()}}:null,
+            node.instancePath?.canonical && node.documentId && ["INSTANCE","PART","PRODUCT"].includes(node.kind??"") && onOpenSplit ? {
+              key:"open-split",icon:menuIcon("tree.open-split"),label:menuLabel("tree.open-split"),
+              onClick:()=>{setContextMenu(undefined);onOpenSplit(node)} } : null,
             node.kind === "INSTANCE" && node.documentId && onOpenDocumentTab ? {
               key: "open-document-tab", icon: menuIcon('tree.open-document'), label: menuLabel('tree.open-document'),
               onClick: () => { setContextMenu(undefined); onOpenDocumentTab(node); } } : null,
